@@ -1,0 +1,79 @@
+# 需求：LLM 网关统一状态码适配（B端 TUI + ACP 传递）
+
+> 活文档：随时更新、不签认（git 留痕）；意图确认由 design 签认承载。
+> 需求输入：C 端网关团队的统一状态码规范文档（线下提供，**不入库**；本地副本见批次目录
+> `reference/llm-telemetry-status.md`，仅供本机开发参考——库内以 design 映射表与
+> `desktop-integration.md` 为准）。
+
+## 背景与问题
+
+C 端（bocsoft CSAS LLM 代理网关）已定义统一状态码规范：同一请求在各遥测表中 `status` 一列数值完全一致，
+并给出面向客户端的中文错误文案（规范原文线下提供，不入库）。本端（B端 TUI，AIxCoding/iCode）
+作为网关的 OpenAI 兼容客户端，当前对该规范的适配存在缺口：
+
+1. **流内错误帧未识别**：网关统一流式错误结束帧（`event:stream_error`，§4.2.4）以含 `error` 对象的 SSE 帧
+   到达，OpenAI SDK 抛成裸 `APIError`（body=error 对象）。其数值统一码（408/502/403/418/499…）与
+   字符串 errCode（`STREAM_DATA_ERROR`/`UPSTREAM_STREAM_TIMEOUT`/`EMITTER_TIMEOUT`…）无任何映射，
+   分类落为 UNKNOWN：重试语义可能错误、展示无统一状态码。
+2. **数值统一码到不了桌面端**：经 ACP 的失败响应 `data` 中，带内流式错误的 `statusCode` 恒为 null；
+   且 iCode 未发送桌面端 §3.0 wire contract 约定的 `httpStatus`/`providerCode`/`requestId` 字段，
+   桌面只能从 message 文本 sniff（`Error code: 429` 正则）兜底。
+3. **日志缺失**：统一状态码（status + errCode + traceId）的失败记录无专门落点。
+
+**约束（责任人裁决，2026-11-30）**：桌面端（agent_studio_new）代码**完全不改**；若需桌面团队配合，
+以说明文档交接（见 `desktop-integration.md`）。
+
+## 目标与非目标
+
+- 目标：
+  - TUI 正确识别网关统一状态码与 errCode，给出正确分类（kind/retryable）与展示（网关中文文案）。
+  - ACP `session/prompt` 失败响应 `data` 携带：数值统一状态码 + errCode + traceId（有则传），
+    字段名对齐桌面端既有读取逻辑（`httpStatus`/`providerCode`/`requestId`），桌面端零改动可达。
+  - 失败链路记录日志（detail 技术通道：status / errCode / traceId / model）。
+  - 既有行为不回归：QUEUE_FULL 可重试、QUEUE_TIMEOUT/QUEUE_CANCELLED 终态不可重试、
+    非网关错误（直连 OpenAI/Anthropic 等）分类与展示不受影响。
+  - 向前兼容网关后续新增码（文档 §三 建议码 409/404 等）：未知 errCode 按数值码归类。
+- 非目标：
+  - 不改桌面端任何代码（含映射表与 UI）；桌面端增强仅以建议形式写入交接文档。
+  - 不落库遥测表（那是 C 端职责）；B端仅客户端侧识别/展示/日志。
+  - 不透出上游原始 detail（`error.detail`/异常链原文）到 ACP wire——仅进 detail 日志，
+    保持对外契约最小（engineMessage 已承载网关中文文案）。
+  - 不处理网关建议码的 C 端落地（§三 是 C 端侧改动建议）。
+
+## 用户场景
+
+1. **流式 502**：用户发起对话，上游流内返回 `event:stream_error`（502/`STREAM_DATA_ERROR`/中文文案）。
+   现状：流以 UNKNOWN 失败、重试语义靠兜底、桌面只见笼统"执行失败"。
+   期望：TUI 展示网关中文文案；重试按 SERVER_ERROR（可重试）；桌面收到 `httpStatus=502` +
+   `providerCode=STREAM_DATA_ERROR` + 中文 engineMessage，落 `prompt.turn_failed` 桶。
+2. **排队 403**：无模型权限（`MODEL_PERMISSION_DENIED`）。期望：TUI 展示"您没有该模型的访问权限"，
+   不可重试；桌面收到 `httpStatus=403` → 现有映射落 `auth.required`（零改动即达）。
+3. **排队 429**：队列满（`QUEUE_FULL`）。期望：保持既有 wire 重试退避；桌面收到 `httpStatus=429` →
+   现有映射落 `model.rate_limited`。
+4. **审计**：开发人员从 `aixcoding.detail.gateway_status` 日志按 traceId/errCode 检索一次失败的全貌。
+
+## 验收标准
+
+- [ ] 流内错误帧（502/`STREAM_DATA_ERROR`、408/`UPSTREAM_STREAM_TIMEOUT` 等代表样本）使流以
+      显式 kind + retryable 的错误终止；TUI 展示网关中文 message。
+- [ ] 403 errCode（`MODEL_PERMISSION_DENIED`/`MODEL_TIME_WINDOW_VIOLATION`）分类 kind=auth_failed、
+      retryable=false。
+- [ ] `QUEUE_FULL` 仍可重试（既有 wire 退避行为不回归）；`QUEUE_TIMEOUT`/`QUEUE_CANCELLED` 仍终态不可重试。
+- [ ] 未知 errCode 按数值统一码经 `status_kind` 归类（文档 §三 新码 409/404 样本验证）。
+- [ ] ACP `session/prompt` 失败响应 `data` 含 `httpStatus`（100–599 整数，数值统一码）、
+      `providerCode`（errCode，桌面白名单 `^[A-Za-z0-9._:-]{1,64}$` 可通过）、`requestId`（traceId，有则传）；
+      既有字段（`code`/`message`/`kind`/`retryable`/`statusCode`/`hint`）不变。
+- [ ] 非流式 JsonResult 契约 B 错误：中文 message 可达展示（`ProviderErrorPayload.read` 顶层读取，已验证）。
+      **范围调整（2026-11-30 评审 F1 处置；责任人已追认）**：结构化 `httpStatus` 的非流式透传**本轮不做**
+      ——facts 层无法区分网关非流式与任意 provider 的 HTTP 4xx/5xx，强行透出会把三字段泄漏到非网关失败
+      并打红上游精确字段集测试；区分需新增非流式路径接线点（R2 扩面），收益低（TUI 主链路为流式，
+      非流式桌面侧仍走既有 message sniff 兜底）。
+- [ ] 失败链路写入 `aixcoding.detail.gateway_status`（status/errCode/traceId/model），主卷无技术事件。
+- [ ] 非网关错误路径回归：既有定制测试 + 上游相关测试全绿。
+- [ ] 桌面端零改动：`desktop-integration.md` 交付并经责任人确认。
+
+## 开放问题
+
+- （已答，留档）桌面端是否需配合？——责任人裁决：完全不需要；出说明文档交接。
+- `Error.code`（引擎词，如 `executor_error`）与网关 errCode 的关系：前者是 iCode 事件词汇、后者走
+  `providerCode` 通道，二者并存不冲突（桌面分表读取）。
