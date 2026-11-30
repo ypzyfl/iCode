@@ -466,3 +466,60 @@ Smart Test 的范围内，由上面的单列命令覆盖。
 
 **环境性说明**：临时副本上 `tests/app/cli/test_app.py` 有 7 个读取仓库构建文件（`.github/workflows/*.yml`、
 `uv.lock`）的静态扫描用例失败，原因是这些文件未导出到副本；同一组用例在完整仓库中为 50 passed。
+
+## 2026-11-26 三次评审处置验证（N1 / N2 / N4）
+
+**N1 复现**（不入库探针，真实 `build_http_hooks` + MockTransport，gzip 响应；策略在 `before_response` 去掉
+`Content-Encoding`，`before_response_body` 记录收到的 body 前 4 字节）：
+
+```text
+响应形态                       旧行为下 body 回调   回调看到         最终交给 SDK 的 content
+预置 content=（评审复现路径）   被调用 1 次          b'orig'          明文（构造时已解码）
+stream= 真实流式 wire           被调用 1 次          b'\x1f\x8b\x08\x00'   压缩字节（未解压）
+对照：策略保留该头              未调用               —               明文
+```
+
+评审只观察到第一行；第二行说明后果更重：框架把压缩字节当作 identity 处理，且 httpx 之后不再解压，模型调用会
+解析失败。
+
+**N1 修复与变异验证**（修复：`_handle_response` 在调用 `before_response` 之前快照线上的 `Content-Encoding`）：
+
+```text
+修复后   test_response.py::test_wire_encoding_decides_passthrough_before_header_callback[True/False]  2 passed
+变异     把快照读取挪回回调之后（旧行为）  同一用例 2 failed / 其余 10 passed
+         [True]  回调收到 b'original'（框架错误处理了本应直通的内容）
+         [False] 回调收到完整 gzip 字节 b'\x1f\x8b...'
+```
+
+**回归**（本机 Windows；完整定制套件在 PowerShell 通道运行，其余在 Git Bash 通道，均带 `PYTHONUTF8=1`、不带
+`-W ignore`）：
+
+```text
+本批 + diagnostics        155 passed（原 153：test_response.py +2）
+上游 50 项组合            50 passed
+wait inventory            57 passed；生成器 2952 waits / 0 reopened，manifest 无 diff（N1 未引入新的 await）
+完整 aixcoding/tests      1116 passed / 56 skipped，exit 0（1114 + 2）
+ruff check                All checks passed（aixcoding/ 与三个定制源码目录）
+ruff format --check       535 files already formatted
+ty linux/darwin/win32     All checks passed x3
+compileall / 导入边界      OK
+gen_customizations --strict  130 rows / 205 markers / 0 warnings
+check_docs --closure      OK
+check_r2_diff / check_r3_markers  OK（base = 上游 fork 点 2fd777f6）
+git diff --check          通过
+Smart Test                Summary: PASSED (exit 0)
+                          tests 10719 passed / 332 skipped；architecture 324 passed
+```
+
+Smart Test 的 `--paths` 为本轮 7 个改动文件；本轮未改 wait manifest，所以架构测试目标少于上一轮。
+
+**环境性说明**（均与本批改动无关，已逐一验证根因）：
+
+- `aixcoding/tests/telemetry/test_binary_cd.py::test_resource_package_preserves_binary_and_build_facts` 的 6 个实例在
+  Git Bash 通道下失败：该用例取 `shutil.which("git")` 上两级目录拼 `bin/bash.exe`，Git Bash 的 PATH 第一个 git 在
+  `ucrt64/bin`，拼出的路径不存在。把 `Git/cmd` 提到 PATH 最前后 6 个实例通过。
+- 同一用例在不设 `PYTHONUTF8` 时失败：`read_text()` 按系统默认 GBK 读含中文的 workflow YAML，解码失败。
+- `aixcoding/tests/guard/test_guard_core.py` 的 2 条 `PytestUnhandledThreadExceptionWarning`：设 `PYTHONUTF8=1` 时
+  `text=True` 的子进程按 UTF-8 解码 `cmd /c mklink` 的 GBK 中文输出，读线程报解码错误；用例本身通过，不设该变量
+  时无警告。本机没有让上述三项同时干净的条件，故采用“PowerShell 通道 + `PYTHONUTF8=1`”的组合，仅余 2 条警告。
+- 上表之外的运行（Git Bash 通道完整套件 6 failed / 1110 passed）为上述环境问题的原始记录，保留以备核对。

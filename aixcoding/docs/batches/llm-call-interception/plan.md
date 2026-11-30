@@ -1,12 +1,13 @@
 # 计划：llm-call-interception
 
-状态：**PR #153 二次评审处置已实施并完成本地回归，待提交、CI 复验后合并**。二次评审（head `089f52cc`）结论为
-Request changes，处置内容：合并主干 `b2385928`（wait manifest 用官方生成器重生成）、SSE 事件边界支持 CR 行结束符、
-默认启动路径子进程守卫、活文档同步、ADR 原地修订例外留痕。处置后本批与启动接线回归 153 passed，完整定制
-1114 passed / 56 skipped，上游 50 项组合 50 passed，上游 `tests` 全量含 TUI 37499 passed / 701 skipped（合并主干后），
-Smart Test 见 verification.md。惰性化（安装由策略注册触发，启动组合零改动）与首轮评审处置已推送且 CI 全绿；原启动
-安装任务在真实启动路径上的净增量约 18–20 ms（此前记录的 200 ms 系测量条件缺陷，已更正，见 self-review.md）。
-self-review 已由周彬于 2026-11-25 签认。
+状态：**三次评审处置已实施并完成本地回归，待提交推送；二次评审处置已随 `905946c2` 推送，CI 结论以 PR checks 为准**。
+二次评审（head `089f52cc`）结论为 Request changes，处置内容：合并主干 `b2385928`（wait manifest 用官方生成器重生成）、
+SSE 事件边界支持 CR 行结束符、默认启动路径子进程守卫、活文档同步、ADR 原地修订例外留痕。三次评审（head
+`905946c2`）结论为“代码与文档通过，合并前只剩 PR 描述更新”，处置内容：压缩判定改读线上 `Content-Encoding`
+快照、CR 结尾事件的延迟下发写入 design 与 docstring、子进程用例补 `stdin`、活文档同步。处置后的回归结果见
+verification.md。惰性化（安装由策略注册触发，启动组合零改动）与首轮评审
+处置已推送；原启动安装任务在真实启动路径上的净增量约 18–20 ms（此前记录的 200 ms 系测量条件缺陷，已更正，见
+self-review.md）。self-review 已由周彬于 2026-11-25 签认。
 
 ## 任务清单
 
@@ -19,7 +20,7 @@ self-review 已由周彬于 2026-11-25 签认。
 - [x] 新增 `aixcoding/tests/llm_call_interception/`，conftest 在每个测试前后恢复未包装的工厂
 - [x] 验证落盘 verification.md（定制测试、Smart Test、ruff/format、规范校验、零上游手写行为文件及 manifest 例外）
 - [x] 双 AI 评审并形成 self-review.md，责任人签认后完成文档闭环
-- [ ] 提交：特性分支 + PR（所有 Git 写操作逐条请示授权）→ 已推送并建 PR #153，首轮评审处置与惰性化改动已推送且 CI 全绿；二次评审处置（合并主干、SSE CR 边界、默认启动守卫、文档同步）待提交推送，待 CI 复验后合并
+- [ ] 提交：特性分支 + PR（所有 Git 写操作逐条请示授权）→ PR #153 已建；首轮评审处置、惰性化改动、二次评审处置均已推送，CI 结论以 PR checks 为准；三次评审处置（压缩判定快照、CR 延迟说明、子进程 stdin、文档同步）待提交推送，PR 描述待更新为最终态
 
 ## 续接入口
 

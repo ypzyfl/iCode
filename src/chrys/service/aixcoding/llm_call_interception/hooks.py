@@ -97,12 +97,14 @@ async def _handle_response(response: httpx.Response, *, provider: str, model: st
         log_failure("response_setup", context)
         return
 
+    # Read the wire encoding before the header callback: a policy may rewrite ``Content-Encoding``
+    # for the SDK, but that must not make the framework treat compressed bytes as identity.
+    encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
     if header_handler is not None:
         await _handle_response_headers(response, context, header_handler)
     if body_handler is None and event_handler is None:
         return
 
-    encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
     if encoding not in ("", "identity"):
         content_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
         log_passthrough("sse" if content_type == "text/event-stream" else "response_body", context)

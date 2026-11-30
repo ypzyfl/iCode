@@ -180,7 +180,8 @@ response hook 先处理 status/headers，再按**实际 body 内容**选择普�
 ### 有限前缀分类与回放
 
 1. 非 identity `Content-Encoding` 不做内容分类，记录 detail 并原样直通；策略可在 request 阶段自行协商
-   `Accept-Encoding: identity`，框架不隐式改写请求。
+   `Accept-Encoding: identity`，框架不隐式改写请求。该判定读取**服务端实际发送**的 `Content-Encoding`，在调用
+   `before_response` 之前快照：策略在响应头阶段改写或删除该头只影响下游 SDK，不改变框架“压缩内容不处理”的行为。
 2. 对 identity 内容只考察前 **512 字节**分类窗口，与上游 stream sniff 窗口一致；跳过前导 UTF-8 BOM 和空白，
    以 `{`、`[`、`<` 开头判为普通文档，以字段冒号判为 SSE，EOF 或窗口内无法形成 SSE 则判为普通内容。
    若网络 chunk 跨越窗口边界，必须保留并回放完整 chunk，因此单次实际读取和回放可超过 512 字节。
@@ -198,7 +199,8 @@ response hook 先处理 status/headers，再按**实际 body 内容**选择普�
 实际内容为 SSE 且存在 `before_sse_event` 时，累积至完整事件边界后逐事件处理。事件边界是空行，即两个连续的
 行结束符；行结束符可以是 LF、CRLF 或 CR，与两个 pinned SDK 的 SSE 解码器口径一致，单个 CRLF 是一个行结束符，
 不得拆成两个。缓冲区末尾的 CR 可能是跨网络 chunk 的 CRLF 的前半字节：该边界须推迟到下一 chunk 到达后再判定，
-流结束时才按 CR 定案。处理契约：`None` 原样转发，修改结果替换当前事件，`Block` 终止剩余流；策略异常只回退
+流结束时才按 CR 定案。后果是以 CR 结尾的事件要等到下一 chunk 到达或流结束才下发给 SDK；LF 与 CRLF 结尾的事件
+不受影响，仍立即下发。处理契约：`None` 原样转发，修改结果替换当前事件，`Block` 终止剩余流；策略异常只回退
 当前事件，已转发事件不撤回。网络 chunk 可能拆分或合并事件，不得视为完整响应。缓冲 SSE 也按相同事件契约处理，
 不得因存在 `_content` 而跳过。结束、提前关闭、取消和底层异常均关闭原始流，不重复提交缓冲事件；尾部不完整
 事件原始字节仅直通一次。

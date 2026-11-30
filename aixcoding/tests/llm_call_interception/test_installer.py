@@ -225,6 +225,7 @@ def test_default_startup_in_a_fresh_process_never_touches_interception(tmp_path:
         check=False,
         cwd=tmp_path,
         env=env,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         timeout=120,

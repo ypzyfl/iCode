@@ -86,6 +86,43 @@ async def test_encoded_response_passes_through() -> None:
 
 
 @pytest.mark.parametrize("buffered", [True, False])
+async def test_wire_encoding_decides_passthrough_before_header_callback(buffered: bool, caplog) -> None:
+    """A policy that drops ``Content-Encoding`` in ``before_response`` must not make the
+    framework hand compressed bytes to the body callback; the wire encoding decides."""
+    calls = []
+
+    class StripEncodingPolicy:
+        async def before_response(self, context, status_code, headers):
+            kept = httpx.Headers(headers)
+            kept.pop("content-encoding", None)
+            return HttpChange(headers=kept)
+
+        async def before_response_body(self, context, status_code, headers, body):
+            calls.append(body)
+            return HttpChange(body=b"changed")
+
+    set_http_policy(StripEncodingPolicy())
+    compressed = gzip.compress(b"original")
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if buffered:
+            return httpx.Response(200, content=compressed, headers={"Content-Encoding": "gzip"})
+        return httpx.Response(200, stream=ChunkStream([compressed]), headers={"Content-Encoding": "gzip"})
+
+    hooks = build_http_hooks(provider="openai", model="model-test")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle), event_hooks=hooks) as client:
+        response = await client.get("http://llm.test")
+
+    assert calls == []
+    assert "response_body" in caplog.text
+    assert "reason=unsupported_content_encoding" in caplog.text
+    # The policy's header change still reaches the SDK. A buffered MockTransport response was
+    # decoded when it was built, so only the streamed shape shows what the SDK receives on the wire.
+    assert "content-encoding" not in response.headers
+    assert response.content == (b"original" if buffered else compressed)
+
+
+@pytest.mark.parametrize("buffered", [True, False])
 async def test_content_sniff_dispatches_mislabelled_json_to_body_policy(buffered: bool) -> None:
     set_http_policy(ResponseMutation())
     body = b'{"value":"original"}'

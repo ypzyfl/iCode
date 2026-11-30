@@ -30,13 +30,16 @@ class HttpPolicy(Protocol):
 
     ``before_sse_event`` gets one complete event, ending with the blank line that terminates
     it (two line endings, each LF, CRLF or CR); a replacement body must keep that terminator
-    or it will stick to the next event.
+    or it will stick to the next event. An event that ends with CR is held until the next
+    network chunk arrives or the stream ends, because that CR may be the first half of a CRLF.
 
     ``headers`` is an ``httpx.Headers`` mapping with lower-case keys. Replace an existing
     header by assigning it on an ``httpx.Headers`` copy: adding a differently cased key to a
     ``dict`` sends that header twice. Response body and SSE callbacks only run on identity
     responses, so a policy that must read or rewrite a response body negotiates
-    ``Accept-Encoding: identity`` in ``before_request``.
+    ``Accept-Encoding: identity`` in ``before_request``. The framework decides that from the
+    ``Content-Encoding`` the server sent, so removing it in ``before_response`` does not turn
+    on those callbacks; it only leaves the SDK with compressed bytes.
     """
 
     async def before_request(
