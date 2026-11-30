@@ -91,7 +91,7 @@ from chrys.app.tui.widgets.chat.tool_call import ToolGroup
 from chrys.app.tui.widgets.chat.tool_registry import ToolGroupRegistry
 from chrys.app.tui.widgets.chat.transcript_panel import ChatTranscriptPanelMarker
 from chrys.app.tui.widgets.chat.transcript_reader import TranscriptReader
-from chrys.app.tui.widgets.chat.waiting_row import WaitingRow, waits_after
+from chrys.app.tui.widgets.chat.waiting_row import QueueNoteChanged, WaitingRow, waits_after
 from chrys.app.tui.widgets.sidebar.toc_types import TocItem
 from chrys.app.tui.widgets.welcome import WelcomeWidget
 
@@ -537,6 +537,11 @@ class ChatPanel(VerticalScroll, ChatTranscriptPanelMarker, can_focus=True):
         """Whether a running turn waits with nothing in the transcript moving."""
         if not self.agent_running or self.replay_in_progress:
             return False
+        # AIxCoding queue-progress: queued turn waits behind status cards
+        row = self._chrome.waiting_row
+        if row is not None and row.parent is self and row.queue_note:
+            # A queue note remains visible behind retry and error cards until release.
+            return True
         last: Widget | None = None
         latest = 0
         for row in self._process_controller.folded_live_rows():
@@ -604,6 +609,12 @@ class ChatPanel(VerticalScroll, ChatTranscriptPanelMarker, can_focus=True):
         for widget, stamp in zip(widgets, slots, strict=True):
             self._transcript_seqs[widget] = stamp
         self._schedule_selection_reprojection()
+        self._sync_waiting_row()
+
+    # AIxCoding queue-progress: queued turn waits behind status cards
+    def on_queue_note_changed(self, event: QueueNoteChanged) -> None:
+        """The queue note changed without a transcript move; the row's visibility follows it alone."""
+        event.stop()
         self._sync_waiting_row()
 
     def transcript_seq(self, widget: Widget) -> Fraction | None:

@@ -88,6 +88,9 @@ from chrys.foundation.models.workspace import Workspace, session_workdirs
 from chrys.foundation.models.workspace_operations import WorkspaceOperation
 from chrys.foundation.platform import get_platform
 from chrys.foundation.trajectory.ids import new_analytics_id
+
+# AIxCoding queue-progress: headless event type (the event class lives in the customization package)
+from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
 from chrys.orchestration.engine.assembly import assemble_agent_engine
 from chrys.orchestration.engine.engine import AgentEngine
 from chrys.orchestration.workflows.catalog import WorkflowCatalog
@@ -138,6 +141,8 @@ _HEADLESS_RUN_EVENT_TYPES = (
     InvocationSteered,
     AgentRuntimeUpdated,
     TurnStarted,
+    # AIxCoding queue-progress: headless event type
+    GatewayQueueStatus,
     UnansweredInputDropped,
     ApprovalModeUpdated,
     ApprovalRequest,

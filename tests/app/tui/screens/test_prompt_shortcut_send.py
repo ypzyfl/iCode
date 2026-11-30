@@ -228,6 +228,8 @@ class Builds:
         *,
         request_role: RequestRole | None = None,
         request_scope: RequestScope | None = None,
+        # AIxCoding queue-progress: test double accepts the callback
+        on_queue_status: Any = None,
     ) -> ScriptedModel:
         self.profiles.append(profile.id)
         hold, self.hold = self.hold, None
