@@ -4,10 +4,10 @@
 
 ## 状态
 
-**批次完成，待提 PR**——全部代码与文档就绪：双 AI 自审收敛（self-review.md 已签认）、R2 四行清单
-全部批准（含 manifest 生成物，已刷新，架构测试 57 passed）、非流式范围调整已追认、design.md
-确认意见已由责任人更新（2026-11-30）。待办仅剩：git 提交/push/PR（按逐条授权执行），
-交付报告按 §7 固定格式组装进 PR 描述。
+**PR #157 已建（open），带外观察增补已实施**——主交付（commit `2c407a1f`）+ CI govern 修复
+（`45b9f6ba`，登记表锚去反引号）均已推送。2026-11-30 责任人复核确认流式路径解析/透传/日志
+全齐后，口头批准方案 A 增补：带外 HTTP 错误观察（纯定制零上游，`OutbandGatewayObserver`
++ 启动任务接线），已实施并通过全部门禁（见 verification.md §9）。
 
 ## 待办
 
@@ -22,7 +22,13 @@
 - [x] 双 AI 自审 2 轮收敛 → self-review.md（已签认）
 - [x] R2 增补批准 + trajectory_wait_manifest.json 刷新（架构测试复绿 57 passed）
 - [x] design.md"确认意见"由责任人更新（签认覆盖含 manifest 增补行的 R2 清单）
-- [x] 提交并推送：commit `2c407a1f`（19 files, +1312/−22）→ `origin/feat/llm-status-code-adaptation`（2026-11-30；gh 未安装，PR 由责任人在网页创建：https://github.com/ypzyfl/iCode/pull/new/feat/llm-status-code-adaptation ，PR 描述文本见 `.workbuddy/pr-body-llm-status-code-adaptation.md`）
+- [x] 提交并推送：commit `2c407a1f`（19 files, +1312/−22）→ `origin/feat/llm-status-code-adaptation`（2026-11-30）；PR #157 已由责任人网页创建
+- [x] CI govern 修复：登记表锚单元格去反引号（commit `45b9f6ba`，`--strict` 复核 OK）
+- [x] 带外 HTTP 错误观察增补（方案 A，口头批准）：`gateway_status/outband.py` + 启动任务接线
+      + `get_http_policy` 导出 + 8 个锚定测试；21 passed / ruff / ty 三平台 / --strict 全绿
+- [x] 守卫测试更新（PR #153 三个"默认零触碰拦截"守卫按新契约反转，见 verification.md §10）
+- [ ] 带外观察增补的提交推送（逐条授权）
+- [ ] PR #157 CI 全量复核（govern 修复后的重跑结果）
 - [ ] `desktop-integration.md` 随 PR 交付，桌面团队对接确认（零改动）
 
 ## 挂起与备忘

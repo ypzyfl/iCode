@@ -106,3 +106,61 @@ uv run python -m tests.support.trajectory_wait_inventory
 uv run pytest tests/architecture/test_trajectory_wait_inventory.py -q -n0
 → 57 passed（架构测试复绿，F2 闭环）
 ```
+
+### 8. CI govern 失败修复（2026-11-30，PR #157 首轮 CI）
+
+- CI 反馈：govern job 失败于 "Customization registry reconciliation (strict)"（R2/R3 步骤因之跳过）；其余已出结果的 job（Custom tests ubuntu / Guard hooks ubuntu+windows）全部通过。
+- 本地复现：`gen_customizations.py --strict` 6 errors——登记行 anchor 与 marker 互相找不到。
+- 根因：design.md 登记表的"marker 锚"单元格用了反引号包裹；对账器 `_pick` 对锚只 strip 空白不 strip 反引号（落点列有专门 `.strip("`")`），锚带着反引号成为逐字前缀匹配键，无任何 marker 以反引号开头。
+- 修复：锚单元格去反引号（commit 45b9f6ba）；`--strict` 复跑 OK（133 rows / 208 markers / 0 warnings）。
+- 附加取证：本地跑 R2/R3 门禁（merge-base origin/main_iCode = 2fd777f6），其 3 个"未标记上游变更"违规全部是本地 `.workbuddy/` 未跟踪文件（工作区噪音，CI 检出无此目录），其余 103 个 fork 分歧文件 marker/豁免全部合规。
+- 本地漏跑门禁教训：govern 的 reconciliation 是独立 CI 步骤，实施清单验证时应与 check_docs --closure 一并本地执行。
+
+### 9. 带外 HTTP 错误观察（2026-11-30 增补，方案 A）
+
+```
+uv run pytest aixcoding/tests/llm/test_gateway_status.py -q
+→ 21 passed（13 既有流式锚定 + 8 新增观察者：契约B/契约A日志、外部 provider 不记、
+  2xx 与非 JSON 不记、双回调恒 None、安装幂等、框架全链路（MockTransport 真实 hooks）、
+  流式零副作用且无 mismatch 噪音）
+uv run pytest aixcoding/tests/llm/test_model_queue_frames.py tests/app/acp/test_server_failures.py \
+  tests/app/acp/test_server_extensions.py -q
+→ 84 passed（guard/上游受影响面回归）
+uv run ruff check / ruff format --check（gateway_status/、llm_call_interception/__init__.py、
+  app/aixcoding/startup/、测试文件）→ 全绿
+uv run ty check --error-on-warning --python-platform {win32,linux,darwin} src/chrys → 三平台全过
+  （首跑暴露：HttpPolicy Protocol 类型层要求全阶段声明 → 观察者补齐 before_request/
+   before_response 空实现后复绿）
+uv run python aixcoding/tools/gen_customizations.py --strict
+→ OK：133 rows / 208 markers / 0 warnings（无新上游 marker）
+```
+
+日志落点证据：`aixcoding.detail.gateway_status`（warning）→ `aixcoding.detail.log` 文件专用
+通道（ADR-0017 机制）；压缩响应由框架 passthrough 记录留痕（reason=unsupported_content_encoding）。
+
+### 10. 守卫测试更新（观察者启用后如实锁定新契约）
+
+方案 A 的启动接线触发了 PR #153 的三个"默认启动零触碰拦截框架"守卫——该守卫钉于框架
+尚无消费者之时；观察者即首个获批消费者，契约按 design 增补节反转：
+
+- `test_entry_wiring.py::test_startup_placement_and_task_registration`：`_TASKS` 断言更新为
+  三元组（含 `_install_gateway_outband_observer`），注明批准来源。
+- `test_installer.py::test_startup_never_references_http_interception` → 改名
+  `test_startup_registers_the_gateway_observer_without_importing_interception_text`：
+  `_TASKS` 三元组 + 保留"startup 包源码文本不得引用拦截模块"（tasks.py 经 gateway_status
+  间接安装，源码文本仍零引用，该断言原样通过）。
+- `test_installer.py::test_default_startup_in_a_fresh_process_never_touches_interception`
+  → 改名 `test_startup_wires_the_observer_in_a_fresh_process`：新鲜进程探针契约从
+  "拦截包零加载且工厂未包装"反转为"拦截包已加载（含 interceptor）且工厂已包装"
+  （startup 必然注册观察者，--version 亦然）。
+
+```
+uv run pytest aixcoding/tests/llm_call_interception/test_installer.py \
+  aixcoding/tests/diagnostics/test_entry_wiring.py aixcoding/tests/llm/test_gateway_status.py -q
+→ 40 passed
+uv run pytest aixcoding/tests -m "not integration and not gc_calibration" -q
+→ 1110 passed / 27 failed，失败全部为存量环境问题（21 个 internal_installer PowerShell 变体 +
+  6 个 telemetry binary_cd 的 Git Bash 路径探测，均与本批次改动零交集，已取证失败堆栈）；
+  非存量失败 0。
+uv run ruff check / format --check（全部变更文件）→ 全绿
+```

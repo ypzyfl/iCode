@@ -157,3 +157,35 @@ src/chrys/service/aixcoding/gateway_status/
 
 → 出 1 个 ADR：`standards/adr/llm-status-code-adaptation--gateway-status-wire-contract.md`  
 （随本 design 一并呈签）。
+
+## 增补（2026-11-30，签认后口头批准）：带外 HTTP 错误观察
+
+**背景**：PR #157 CI 修复后，责任人复核时确认：流式路径的解析/透传/日志全部就位，但带外
+HTTP 错误（网关直接 4xx/5xx 应答，含非流式 JsonResult 契约 B）没有网关专属日志——只有既有
+失败主卷记录。责任人口头批准方案 A（原话："就按 A 来，先补带外 HTTP 错误日志，错误日志也
+要记录到文件"）：纯定制、零上游、不改任何行为。
+
+**设计**：`gateway_status/outband.py` 的 `OutbandGatewayObserver`——注册为
+`llm_call_interception` 的 HTTP policy（进程单槽，今日之前无任何使用者）：
+
+- `before_response_body`：仅对 ≥400 的响应解析 body；识别契约 B（`success` 严格为 False +
+  数值 code 在 HTTP 区间）或契约 A（`error.code` ∈ 已知 errCode 家族）→ 记
+  `aixcoding.detail.gateway_status` warning（status/errCode/traceId/message/provider/model/
+  attempt，message ≤500 对齐流式）。契约 B 无 errCode/traceId（服务端不透传，规范 §4.0），
+  相应槽位如实记 None。
+- `before_sse_event`：显式空实现——带内流式错误已由 guard 翻译器记录，且缺失该阶段会让框架
+  对每条 SSE 流记 handler-mismatch passthrough 噪音。
+- `before_request`/`before_response`：显式空实现——`HttpPolicy` Protocol 类型层要求全阶段
+  （ty 门禁），空 no-op 也明确表达"观察到、不动手"。
+- 所有回调恒返回 None、自身异常吞进 detail debug（R9 降级可查）：观察绝不改变模型调用。
+- 压缩响应框架跳过 body 观察，其 passthrough 记录（`unsupported_content_encoding`）即留痕。
+
+**接线**：`app/aixcoding/startup/tasks.py` 新任务 `_install_gateway_outband_observer`
+（幂等；`_TASKS` 追加，唯一调用方 `chrys.app.cli.app:main` 覆盖 TUI 与 ACP 全部表面；
+任务失败由启动容器逐任务兜住）。`llm_call_interception/__init__.py` 补 `get_http_policy`
+配对导出（定制文件，非上游）。
+
+**范围不变式**：结构化透传维持本设计已追认的收缩（仅流式网关失败带
+httpStatus/providerCode/requestId）；观察者只补日志留痕，不透传、不翻译、不拦截。
+**R2**：零上游文件改动，无增补。**定制点登记**：无新上游 marker；
+`gen_customizations.py --strict` 复核 0 warning。

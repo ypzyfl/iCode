@@ -321,3 +321,172 @@ def test_out_of_range_status_with_an_err_code_stays_unknown() -> None:
     carrier = read(error)
     assert carrier is not None
     assert carrier.status is None
+
+
+# --- out-of-band HTTP observer (gateway_status.outband) ---
+
+
+def _observer_context() -> Any:
+    import httpx
+
+    from chrys.service.aixcoding.llm_call_interception import HttpCallContext
+
+    request = httpx.Request("POST", "http://llm.test/v1/chat/completions")
+    return HttpCallContext.from_request(request, provider="csas-gateway", model="chat-m")
+
+
+async def test_outband_json_result_body_is_logged(detail_records: list[Any]) -> None:
+    """A contract-B 4xx body (JsonResult with success=false) reaches the detail log."""
+    import httpx
+
+    from chrys.service.aixcoding.gateway_status import OutbandGatewayObserver
+
+    body = httpx.Response(422, json={"success": False, "code": 422, "message": "模型不能为空"}).content
+    observer = OutbandGatewayObserver()
+    assert await observer.before_response_body(_observer_context(), 422, httpx.Headers(), body) is None
+
+    logged = [record.getMessage() for record in detail_records if "网关带外错误" in record.getMessage()]
+    assert len(logged) == 1
+    assert "status=422" in logged[0]
+    assert "errCode=None" in logged[0]  # contract B never carries an errCode
+    assert "traceId=None" in logged[0]
+    assert "模型不能为空" in logged[0]
+    assert "provider=csas-gateway" in logged[0]
+
+
+async def test_outband_error_contract_body_is_logged(detail_records: list[Any]) -> None:
+    """A contract-A 4xx body with a known errCode logs the errCode and the traceId."""
+    import httpx
+
+    from chrys.service.aixcoding.gateway_status import OutbandGatewayObserver
+
+    body = httpx.Response(
+        429,
+        json={"error": {"code": "QUEUE_FULL", "message": "模型排队已满，请稍后重试", "traceId": "trace-full-9"}},
+    ).content
+    observer = OutbandGatewayObserver()
+    assert await observer.before_response_body(_observer_context(), 429, httpx.Headers(), body) is None
+
+    logged = [record.getMessage() for record in detail_records if "网关带外错误" in record.getMessage()]
+    assert len(logged) == 1
+    assert "status=429" in logged[0]
+    assert "errCode=QUEUE_FULL" in logged[0]
+    assert "traceId=trace-full-9" in logged[0]
+    assert "模型排队已满" in logged[0]
+
+
+async def test_outband_foreign_error_body_is_not_logged(detail_records: list[Any]) -> None:
+    """Another provider's error envelope (an unknown string code) stays unlogged."""
+    import httpx
+
+    from chrys.service.aixcoding.gateway_status import OutbandGatewayObserver
+
+    body = httpx.Response(
+        401,
+        json={"error": {"code": "invalid_api_key", "message": "Incorrect API key", "type": "invalid_request_error"}},
+    ).content
+    observer = OutbandGatewayObserver()
+    assert await observer.before_response_body(_observer_context(), 401, httpx.Headers(), body) is None
+
+    assert not [record for record in detail_records if "网关带外错误" in record.getMessage()]
+
+
+async def test_outband_success_and_non_json_bodies_are_not_logged(detail_records: list[Any]) -> None:
+    """A 2xx answer and a non-JSON body never reach the log, whatever they carry."""
+    import httpx
+
+    from chrys.service.aixcoding.gateway_status import OutbandGatewayObserver
+
+    observer = OutbandGatewayObserver()
+    contradictory = httpx.Response(200, json={"success": False, "code": 422, "message": "矛盾体"}).content
+    assert await observer.before_response_body(_observer_context(), 200, httpx.Headers(), contradictory) is None
+    assert (
+        await observer.before_response_body(_observer_context(), 502, httpx.Headers(), b"<html>bad gateway</html>")
+        is None
+    )
+
+    assert not [record for record in detail_records if "网关带外错误" in record.getMessage()]
+
+
+async def test_outband_observer_never_changes_a_response() -> None:
+    """Both declared callbacks return None: the framework keeps the body and the stream."""
+    import httpx
+
+    from chrys.service.aixcoding.gateway_status import OutbandGatewayObserver
+
+    observer = OutbandGatewayObserver()
+    body = httpx.Response(422, json={"success": False, "code": 422, "message": "x"}).content
+    assert await observer.before_response_body(_observer_context(), 422, httpx.Headers(), body) is None
+    assert await observer.before_sse_event(_observer_context(), 200, httpx.Headers(), b"event:x\ndata:y\n\n") is None
+
+
+def test_install_outband_observer_registers_the_policy() -> None:
+    """The startup task's install call puts the observer in the policy slot, twice over."""
+    from chrys.service.aixcoding.gateway_status import OutbandGatewayObserver, install_outband_observer
+    from chrys.service.aixcoding.llm_call_interception import get_http_policy, set_http_policy
+
+    try:
+        install_outband_observer()
+        assert isinstance(get_http_policy(), OutbandGatewayObserver)
+        install_outband_observer()  # re-registration replaces, never breaks
+        assert isinstance(get_http_policy(), OutbandGatewayObserver)
+    finally:
+        set_http_policy(None)
+    assert get_http_policy() is None
+
+
+async def test_outband_observer_runs_through_the_framework(detail_records: list[Any]) -> None:
+    """Registered as the policy, the observer logs a contract-B failure for real."""
+    import httpx
+
+    from chrys.service.aixcoding.gateway_status import OutbandGatewayObserver
+    from chrys.service.aixcoding.llm_call_interception import set_http_policy
+    from chrys.service.aixcoding.llm_call_interception.hooks import build_http_hooks
+
+    async def handler(request: Any) -> Any:
+        return httpx.Response(422, json={"success": False, "code": 422, "message": "模型不能为空"})
+
+    try:
+        set_http_policy(OutbandGatewayObserver())
+        hooks = build_http_hooks(provider="csas-gateway", model="chat-m")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), event_hooks=hooks) as client:
+            response = await client.post("http://llm.test/v1/chat/completions", json={"model": "m"})
+        assert response.status_code == 422
+        assert response.json()["message"] == "模型不能为空"  # observation left the body intact
+    finally:
+        set_http_policy(None)
+
+    logged = [record.getMessage() for record in detail_records if "网关带外错误" in record.getMessage()]
+    assert len(logged) == 1
+    assert "status=422" in logged[0]
+
+
+async def test_outband_observer_leaves_streams_untouched(detail_records: list[Any]) -> None:
+    """A stream passes through the observer byte-for-byte, with no mismatch noise."""
+    import httpx
+
+    from chrys.service.aixcoding.gateway_status import OutbandGatewayObserver
+    from chrys.service.aixcoding.llm_call_interception import set_http_policy
+    from chrys.service.aixcoding.llm_call_interception.hooks import build_http_hooks
+
+    sse = (
+        "event:stream_error\n"
+        'data:  {"error":{"code":502,"err_code":"STREAM_DATA_ERROR","message":"上游流式响应异常"}}\n\n'
+    ).encode()
+
+    async def handler(request: Any) -> Any:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
+
+    try:
+        set_http_policy(OutbandGatewayObserver())
+        hooks = build_http_hooks(provider="csas-gateway", model="chat-m")
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(handler), event_hooks=hooks) as client,
+            client.stream("POST", "http://llm.test/v1/chat/completions") as response,
+        ):
+            chunks = [chunk async for chunk in response.aiter_bytes()]
+    finally:
+        set_http_policy(None)
+
+    assert b"STREAM_DATA_ERROR" in b"".join(chunks)  # the stream arrives intact
+    assert not [record for record in detail_records if "mismatch" in record.getMessage()]
