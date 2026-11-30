@@ -125,9 +125,11 @@ async def test_tab_failure_keeps_full_command_and_replaces_the_open_action(monke
         assert app.screen is dialog
         await click_when_settled(pilot, button)
         await wait_for(lambda: "window launch failed" in rich_plain(reason.render()), pilot=pilot)
-        assert rich_plain(dialog.query_one("#fork-session-command", Static).render()) == f"icode -s {fork_id}"
+        # AIxCoding branding: fork recovery displays and copies the installed command.
+        expected_command = f"aixcoding-cli -s {fork_id}"
+        assert rich_plain(dialog.query_one("#fork-session-command", Static).render()) == expected_command
         await click_when_settled(pilot, "#fork-session-copy")
-        assert copied == [f"icode -s {fork_id}"]
+        assert copied == [expected_command]
         assert attempts == [("tab", fork_id, cwd), ("window", fork_id, cwd)]
         assert app.screen is dialog
 

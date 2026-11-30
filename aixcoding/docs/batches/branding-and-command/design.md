@@ -190,6 +190,7 @@ alias 归属证明与安全清理。该助手仅依赖标准库，按 ADR-0011 �
 | 50 | `tests/app/cli/test_workspace_cli.py` | 工作区创建提示预期使用 aixcoding-cli，保留创建和列表行为检查 |
 | 51 | `tests/app/cli/test_workspaces.py` | run 参数互斥错误预期使用 aixcoding-cli，任意 argv0 fixture 保持原值 |
 | 52 | `tests/service/workspaces/test_registry.py` | 新版本注册表拒绝文案预期使用 AIxCoding，保留拒绝写入和文件保护断言 |
+| 53 | `tests/app/tui/screens/test_fork_session_dialog.py` | 分叉会话标签页与窗口启动失败后的显示、复制命令预期使用 aixcoding-cli；保留完整会话 ID、回退顺序和弹窗保持断言 |
 
 原静态盘点为 18 文件 69 个品牌测试函数；扩展后以实跑红面为准。`_FAKE_ICODE`、
 `icode_env`、任意 `sys.argv[0]="icode"`、审批 shell 示例和内部日志 marker 不构成入口
@@ -244,6 +245,7 @@ alias 归属证明与安全清理。该助手仅依赖标准库，按 ADR-0011 �
 |---|---|---|---|---|---|---|
 | C050 | src/chrys/foundation/branding.py | AIxCoding branding: display name and user command | 1 | 两品牌常量 | 高 | 品牌政策变更时逐点裁决 |
 | branding-and-command:workspace-create-test-command | tests/app/cli/test_workspace_cli.py | AIxCoding branding: workspace creation hint uses the installed command. | 1 | test_new_then_list_text_and_json | 低 | 上游提供同等品牌适配并保留行为检查时移除 |
+| branding-and-command:fork-recovery-test-command | tests/app/tui/screens/test_fork_session_dialog.py | AIxCoding branding: fork recovery displays and copies the installed command. | 1 | test_tab_failure_keeps_full_command_and_replaces_the_open_action | 低 | 上游提供同等品牌适配并保留回退与复制行为检查时移除 |
 | branding-and-command:workspace-run-test-command | tests/app/cli/test_workspaces.py | AIxCoding branding: run usage names the installed command. | 1 | test_workspace_and_workdir_are_mutually_exclusive | 低 | 上游提供同等品牌适配并保留参数互斥检查时移除 |
 | branding-and-command:workspace-registry-test-brand | tests/service/workspaces/test_registry.py | AIxCoding branding: workspace registry refusal names the product. | 1 | test_unreadable_registry_refuses_membership_write | 低 | 上游提供同等品牌适配并保留文件保护检查时移除 |
 | C051 | src/chrys/service/context/providers/documentation.py | AIxCoding branding: LLM prompt self-reference | 1 | DocumentationProvider prefix 模板 | 低 | 随 C050 |
