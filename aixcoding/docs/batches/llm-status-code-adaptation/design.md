@@ -118,9 +118,9 @@ src/chrys/service/aixcoding/gateway_status/
 
 | id                                              | 落点                                      | marker 锚                                                        | 预期计数 | anchor         | risk | removal_condition                                                  |
 | ----------------------------------------------- | --------------------------------------- | --------------------------------------------------------------- | ---- | -------------- | ---- | ------------------------------------------------------------------ |
-| llm-status-code-adaptation:failure-facts-fields | src/chrys/foundation/models/failures.py | `AIxCoding gateway status: unified-code fields on FailureFacts` | 1    | FailureFacts   | 低    | 〔上游等价能力〕上游 FailureFacts 原生承载网关统一状态码/errCode/traceId 时              |
-| llm-status-code-adaptation:facts-gateway-fields | src/chrys/foundation/errors/facts.py    | `AIxCoding gateway status: read gateway carrier from exception` | 1    | failure_facts  | 中    | 〔上游等价能力〕分类器原生从异常读取网关结构化失败信息时                                       |
-| llm-status-code-adaptation:acp-failure-fields   | src/chrys/app/acp/errors.py             | `AIxCoding gateway status: emit desktop contract fields`        | 1    | failure_fields | 中    | 〔上游等价能力〕上游 failure_fields 原生透出 httpStatus/providerCode/requestId 时 |
+| llm-status-code-adaptation:failure-facts-fields | src/chrys/foundation/models/failures.py | AIxCoding gateway status: unified-code fields on FailureFacts | 1    | FailureFacts   | 低    | 〔上游等价能力〕上游 FailureFacts 原生承载网关统一状态码/errCode/traceId 时              |
+| llm-status-code-adaptation:facts-gateway-fields | src/chrys/foundation/errors/facts.py    | AIxCoding gateway status: read gateway carrier from exception | 1    | failure_facts  | 中    | 〔上游等价能力〕分类器原生从异常读取网关结构化失败信息时                                       |
+| llm-status-code-adaptation:acp-failure-fields   | src/chrys/app/acp/errors.py             | AIxCoding gateway status: emit desktop contract fields        | 1    | failure_fields | 中    | 〔上游等价能力〕上游 failure_fields 原生透出 httpStatus/providerCode/requestId 时 |
 
 纯定制模块（`gateway_status/`、`llm_queue/` 内扩展）不落登记表（无上游 marker）；  
 `gateway_status` 依赖的锚（openai `APIError.body` 形态、`ProviderResponseError` 构造契约）由  
