@@ -344,11 +344,13 @@ def test_workspace_skill_paths_follow_workspace_gates_and_keep_unspecified_list(
     expected = [
         str(cwd / "configured"),
         str(tmp_path / "chrys-config" / "skills"),
+        # AIxCoding skills: include the independent desktop workspace root.
+        str(cwd / ".aixcoding" / "skills"),
         str(tmp_path / "agents-root" / "skills"),
     ]
     if enabled and profile_enabled:
         expected.append(str(cwd / ".agents" / "skills"))
-    # The old directory list is unchanged, including optional missing roots.
+    # Desktop skills stay independent; .agents roots follow both upstream gates.
     assert _collect_skill_paths(config, runtime, workdir_skills_enabled=enabled) == expected
     primary.mkdir()
     related.mkdir()
@@ -375,6 +377,8 @@ def test_workspace_skill_paths_read_workspace_and_alias_roots_once(
     _isolate_auto_skill_dirs(tmp_path, monkeypatch)
     assert _collect_skill_paths(SkillsConfig(), runtime, workdir_skills_enabled=True) == [
         str(tmp_path / "chrys-config" / "skills"),
+        # AIxCoding skills: include the independent desktop workspace root.
+        str(cwd / ".aixcoding" / "skills"),
         str(tmp_path / "agents-root" / "skills"),
         str(cwd / ".agents" / "skills"),
         str(related / ".agents" / "skills"),

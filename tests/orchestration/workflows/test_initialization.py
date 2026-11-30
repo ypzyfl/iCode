@@ -14,6 +14,7 @@ import chrys.orchestration.sub_agents.tools as sub_agent_module
 import chrys.service.mcp._connection as mcp_connection_module
 import chrys.service.skills.discovery as discovery_module
 from chrys.service.llm.mock import MockChatClient, MockResponse
+from chrys.service.llm.route_sessions import derive_llm_route_session_id
 from chrys.service.profiles.agents.schema import MCPServerConfig, SkillsConfig, SubAgentRef, SubAgentsConfig
 from tests.orchestration.workflows._hosting import (
     confirm,
@@ -71,8 +72,14 @@ def _tools_sent(client: MockChatClient) -> set[str]:
     return {tool.name for tool in options.get("tools") or []}
 
 
-def _child_clients(monkeypatch: pytest.MonkeyPatch) -> list[MockChatClient]:
+def _child_clients(
+    monkeypatch: pytest.MonkeyPatch, *, reverse_order: bool
+) -> tuple[list[MockChatClient], dict[str, list[MockChatClient]]]:
     clients: list[MockChatClient] = []
+    # AIxCoding telemetry: identify child clients independently of concurrent preparation order.
+    by_child: dict[str, list[MockChatClient]] = {}
+    child_names = ("Child0", "Child1", "Child2")
+    created: dict[int, dict[str, asyncio.Event]] = {}
 
     async def create_client(
         model_profile,
@@ -85,6 +92,21 @@ def _child_clients(monkeypatch: pytest.MonkeyPatch) -> list[MockChatClient]:
         request_role,
         request_scope,
     ):
+        names = [
+            name
+            for name in child_names
+            if session_id
+            == derive_llm_route_session_id(
+                parent_session_id, route_kind="sub-agent", route_parts=(name, name), model_profile=model_profile
+            )
+        ]
+        assert len(names) == 1, f"Unknown child route: {session_id}"
+        name = names[0]
+        history = by_child.setdefault(name, [])
+        generation = len(history)
+        gates = created.setdefault(generation, {child: asyncio.Event() for child in child_names})
+        if reverse_order and name != child_names[-1]:
+            await gates[child_names[child_names.index(name) + 1]].wait()
         client = MockChatClient(
             responses=[
                 MockResponse(tool_calls=[("remote", "child-remote", {"value": "child connection works"})]),
@@ -92,15 +114,22 @@ def _child_clients(monkeypatch: pytest.MonkeyPatch) -> list[MockChatClient]:
             ]
         )
         clients.append(client)
+        history.append(client)
+        gates[name].set()
         return client
 
     monkeypatch.setattr(sub_agent_module, "create_client", create_client)
-    return clients
+    return clients, by_child
 
 
 @pytest.mark.parametrize("first_connection_fails", [False, True], ids=["success-reuse", "failure-recovery"])
+@pytest.mark.parametrize("reverse_child_order", [False, True], ids=["natural-order", "reverse-order"])
 async def test_node_and_children_share_one_initialization_and_next_activation_refreshes(
-    tmp_path: Path, skill_root: Path, monkeypatch: pytest.MonkeyPatch, first_connection_fails: bool
+    tmp_path: Path,
+    skill_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    first_connection_fails: bool,
+    reverse_child_order: bool,
 ) -> None:
     first = MockChatClient(
         responses=[
@@ -121,7 +150,7 @@ async def test_node_and_children_share_one_initialization_and_next_activation_re
         ]
     )
     patch_runtime(monkeypatch, [MockChatClient(responses=[]), first, second])
-    children = _child_clients(monkeypatch)
+    children, by_child = _child_clients(monkeypatch, reverse_order=reverse_child_order)
     good = _FakeMCPTool(name="shared")
     bad = _FakeMCPTool(name="shared", enter_error=RuntimeError("synthetic connection failure"))
     factory = create_autospec(
@@ -144,6 +173,7 @@ async def test_node_and_children_share_one_initialization_and_next_activation_re
         assert factory.call_count == 1
         assert shared_scans() == 1
         assert len(children) == 3
+        assert {name: len(clients) for name, clients in by_child.items()} == {"Child0": 1, "Child1": 1, "Child2": 1}
         assert {"Child0", "Child1", "Child2", "load_skill"} <= _tools_sent(first)
         assert ("remote" in _tools_sent(first)) is not first_connection_fails
         assert "Initial instructions." in _tool_result_text(first)
@@ -160,10 +190,11 @@ async def test_node_and_children_share_one_initialization_and_next_activation_re
         assert factory.call_count == (2 if first_connection_fails else 1)
         assert shared_scans() == 2
         assert len(children) == 6
+        assert {name: len(clients) for name, clients in by_child.items()} == {"Child0": 2, "Child1": 2, "Child2": 2}
         assert {"Child0", "Child1", "Child2", "load_skill", "remote"} <= _tools_sent(second)
         assert "Changed instructions." in _tool_result_text(second)
         assert "node connection works" in _tool_result_text(second)
-        assert "child connection works" in _tool_result_text(children[3])
+        assert "child connection works" in _tool_result_text(by_child["Child0"][1])
         assert good.exit_count == 0
     finally:
         await host.shutdown()

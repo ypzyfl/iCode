@@ -189,7 +189,8 @@ def test_registry_ignores_dangling_session_mappings(registry, tmp_path):
         ),
         pytest.param(
             b'{"version":2,"workspaces":[],"sessions":{}}',
-            "The workspace list was written by a newer version of iCode",
+            # AIxCoding branding: workspace registry refusal names the product.
+            "The workspace list was written by a newer version of AIxCoding",
             "workspaces.registry_newer_version",
             id="newer-version",
         ),

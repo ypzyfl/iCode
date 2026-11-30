@@ -106,6 +106,8 @@ docs/README ──► 本批不改，由后续用户指南批次集中切换
 
 ## 上游改动清单（R2）
 
+本轮合并回归补充：用户在查看 9 项失败的分析后明确指示“开始修复吧”，授权修复三处工作区品牌预期及相关参数互斥测试的跨平台预期。以下补充记录本轮范围，不改写历史责任人签认字段，也不代填新的签名。
+
 > 每处改动均使用单行英文 `AIxCoding ...` marker，遵循上游相邻语法；生成 catalog 按既有
 > 豁免处理。以下行数为设计估算，实施以实跑 diff 和红面对账；新增红面必须补登记后再提交。
 
@@ -185,6 +187,9 @@ alias 归属证明与安全清理。该助手仅依赖标准库，按 ADR-0011 �
 | 47 | `tests/app/test_install_scripts.py` | POSIX/Windows fake 包名、包内 binary、release URL、alias fixture、冲突、同版本/修复/防降级矩阵跟改；新增"只有旧 alias 触发迁移"和"外部旧 icode 不阻塞"场景 |
 | 48 | `tests/app/test_installer.py` | 新增旧进程识别、新 alias 成功后清理、失败时保留、外部旧命令保护；覆盖 POSIX symlink、Windows hard link/copy 和运行中旧 alias |
 | 49 | `tests/app/test_uninstaller.py` | 新增新旧自有 alias 双清理、外部旧命令保留；iCode-TUI 卸载命令断言不动 |
+| 50 | `tests/app/cli/test_workspace_cli.py` | 工作区创建提示预期使用 aixcoding-cli，保留创建和列表行为检查 |
+| 51 | `tests/app/cli/test_workspaces.py` | run 参数互斥错误预期使用 aixcoding-cli，任意 argv0 fixture 保持原值 |
+| 52 | `tests/service/workspaces/test_registry.py` | 新版本注册表拒绝文案预期使用 AIxCoding，保留拒绝写入和文件保护断言 |
 
 原静态盘点为 18 文件 69 个品牌测试函数；扩展后以实跑红面为准。`_FAKE_ICODE`、
 `icode_env`、任意 `sys.argv[0]="icode"`、审批 shell 示例和内部日志 marker 不构成入口
@@ -238,6 +243,9 @@ alias 归属证明与安全清理。该助手仅依赖标准库，按 ADR-0011 �
 | id | 落点 | marker 锚 | 预期计数 | anchor | risk | removal_condition |
 |---|---|---|---|---|---|---|
 | C050 | src/chrys/foundation/branding.py | AIxCoding branding: display name and user command | 1 | 两品牌常量 | 高 | 品牌政策变更时逐点裁决 |
+| branding-and-command:workspace-create-test-command | tests/app/cli/test_workspace_cli.py | AIxCoding branding: workspace creation hint uses the installed command. | 1 | test_new_then_list_text_and_json | 低 | 上游提供同等品牌适配并保留行为检查时移除 |
+| branding-and-command:workspace-run-test-command | tests/app/cli/test_workspaces.py | AIxCoding branding: run usage names the installed command. | 1 | test_workspace_and_workdir_are_mutually_exclusive | 低 | 上游提供同等品牌适配并保留参数互斥检查时移除 |
+| branding-and-command:workspace-registry-test-brand | tests/service/workspaces/test_registry.py | AIxCoding branding: workspace registry refusal names the product. | 1 | test_unreadable_registry_refuses_membership_write | 低 | 上游提供同等品牌适配并保留文件保护检查时移除 |
 | C051 | src/chrys/service/context/providers/documentation.py | AIxCoding branding: LLM prompt self-reference | 1 | DocumentationProvider prefix 模板 | 低 | 随 C050 |
 | C052 | src/chrys/service/context/providers/documentation.py | AIxCoding branding: prompt tail self-reference | 1 | `_instructions` 后段 | 低 | 随 C050 |
 | C053 | src/chrys/service/context/providers/context_management.py | AIxCoding branding: reminder instructions self-reference | 1 | `_INSTRUCTIONS` 常量 | 低 | 随 C050 |

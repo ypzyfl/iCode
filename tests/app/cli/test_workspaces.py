@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import sys
@@ -410,9 +411,10 @@ def test_workspace_and_workdir_are_mutually_exclusive(entry, monkeypatch, tmp_pa
 
         monkeypatch.setattr("chrys.orchestration.startup.configure_utf8_stdio", lambda: None)
         monkeypatch.setattr(sys, "argv", ["icode", "-a", "Headless", "-m", "mock-profile", *args])
-        launch, program = tui_app.main, "icode"
+        launch, program = tui_app.main, argparse.ArgumentParser().prog
     else:
-        launch, program = partial(run_cli.main, ["hello", *args]), "icode run"
+        # AIxCoding branding: run usage names the installed command.
+        launch, program = partial(run_cli.main, ["hello", *args]), "aixcoding-cli run"
 
     with pytest.raises(SystemExit) as failure:
         launch()

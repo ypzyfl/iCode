@@ -42,8 +42,9 @@ def test_new_then_list_text_and_json(registry, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert workspaces.main(["new", "My Team"]) == 0
     (created,) = registry.snapshot().workspaces
+    # AIxCoding branding: workspace creation hint uses the installed command.
     assert capsys.readouterr() == (
-        f"Created workspace “My Team”. To add reference folders, run: icode workspace add-folder {created.id} <path>\n",
+        f"Created workspace “My Team”. To add reference folders, run: aixcoding-cli workspace add-folder {created.id} <path>\n",
         "",
     )
     assert created.primary_cwd == str(tmp_path)

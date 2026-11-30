@@ -250,6 +250,8 @@ ACP prompt 入站校验 ide-name、ide-version、function-name、selected-agent�
 
 ## 上游改动清单（R2）
 
+本轮合并回归补充：用户在查看 9 项失败的分析后明确指示“开始修复吧”，授权修复工作流初始化测试的并发顺序假设。以下补充记录本轮范围，不改写历史责任人签认字段，也不代填新的签名；产品遥测和并发构建逻辑保持原实现。
+
 签认范围为 [R2 逐行审阅稿](r2-review.md)。附件按文件列出原行、拟增删行、R3 标记、保留上游的理由及对应验收，含 **17 个产品源码文件 +179/−19 行**和 **1 个生成清单 +19/−14 行**。行数包括 39 条源码标记。目标基线为 `10ec90ee`。定制文件范围见 §3.2。本次不申请第三方依赖。
 
 | 文件 | 上游边界 | 选择及验收 |
@@ -262,6 +264,7 @@ ACP prompt 入站校验 ide-name、ide-version、function-name、selected-agent�
 | `tests/architecture/trajectory_wait_manifest.json` | wait manifest | 按上游工具生成，逐条审阅新建或重新打开的等待。生成差异在同一附件内 |
 | `tests/orchestration/engine/test_settings_reload.py` | 本轮批准的回归适配 | 分开验证请求体和每次请求的埋点标识 |
 | `tests/orchestration/engine/test_web_search_budget.py` | 本轮批准的回归适配 | 隔离独立上报，保留搜索调用上限及第二轮恢复断言 |
+| `tests/orchestration/workflows/test_initialization.py` | 并发构建回归适配 | 按子代理路由身份与构建轮次定位客户端；增加反向创建顺序覆盖，保留 MCP 共享、失败恢复、技能刷新及连接释放断言 |
 | `src/chrys/orchestration/engine/rollback.py` | 非零回滚与后台归属保存 | 当前相对 `a752020b` 为 +14/−9。在非零回滚（`target_turn > 0`）中，于快照替换和恢复前暂停新的后台保存，并等待已接纳的写入完成，恢复后再开放。此路径已由 2026-11-12 14:47（上海时间，UTC+8）授权，并代为落盘于下文「2026-11-12 新增 R2 范围补充签认（非零 rollback 与后台保存竞态）」。本行只把同一已授权范围同步进本表「文件」列，供机器门禁读取，不扩大范围，不修改头部本人签认字段。 |
 | `src/chrys/orchestration/engine/session_lifecycle.py` | 非零回滚与后台归属保存 | 当前相对 `a752020b` 为 +32/−7。为后台改动归属保存增加互斥与暂停范围，使受暂停或过期的刷新不把旧历史写回；保存由 `finish_close` 排空。此路径已由 2026-11-12 14:47（上海时间，UTC+8）授权，并代为落盘于下文「2026-11-12 新增 R2 范围补充签认（非零 rollback 与后台保存竞态）」。本行只把同一已授权范围同步进本表「文件」列，供机器门禁读取，不扩大范围，不修改头部本人签认字段。 |
 | `tests/architecture/test_layering.py` | 回滚修复的任务所有权登记 | 当前相对 `a752020b` 为 +8/−0。在 `test_background_tasks_have_declared_owners` 增加一条任务所有权记录，键为 `("session_lifecycle", "SessionLifecycle", "refresh_mutation_attribution")`，计数为 1。此路径已由 2026-11-12 15:07（上海时间，UTC+8）授权，并落盘于下文「2026-11-12 新增 R2 范围补充签认（回滚修复的任务所有权与等待清单登记）」。本行只把同一已授权范围同步进本表「文件」列，供本批机器读表自包含，不扩大范围，不修改头部本人签认字段。 |
@@ -299,6 +302,7 @@ ACP prompt 入站校验 ide-name、ide-version、function-name、selected-agent�
 | id | 落点 | marker 锚 | 预期计数 | anchor | risk | removal_condition |
 | --- | --- | --- | --- | --- | --- | --- |
 | telemetry-migration:engine-attach-bus | src/chrys/orchestration/engine/engine.py | AIxCoding telemetry: attach bus (src/chrys/orchestration/aixcoding/telemetry) | 1 | AgentEngine._subscribe_event_handlers | 中 | 〔上游替代〕上游提供等价能力并通过 T07 对拍 |
+| telemetry-migration:concurrent-child-client-test-identity | tests/orchestration/workflows/test_initialization.py | AIxCoding telemetry: identify child clients independently of concurrent preparation order. | 1 | _child_clients | 低 | 上游按子代理身份定位并覆盖并发创建顺序时移除 |
 | telemetry-migration:engine-detach-bus | src/chrys/orchestration/engine/engine.py | AIxCoding telemetry: detach bus (src/chrys/orchestration/aixcoding/telemetry) | 1 | AgentEngine._release_resources | 中 | 〔上游替代〕上游提供等价能力并通过 T07 对拍 |
 | telemetry-migration:kernel-bind-pass | src/chrys/orchestration/invoker/kernel.py | AIxCoding telemetry: bind pass (src/chrys/kernel/aixcoding/telemetry) | 1 | KernelConversation.run | 中 | 〔上游替代〕上游提供等价能力并通过 T06 对拍 |
 | telemetry-migration:kernel-reset-pass | src/chrys/orchestration/invoker/kernel.py | AIxCoding telemetry: reset pass (src/chrys/kernel/aixcoding/telemetry) | 1 | KernelConversation.run finally | 中 | 〔上游替代〕上游提供等价能力并通过 T06 对拍 |

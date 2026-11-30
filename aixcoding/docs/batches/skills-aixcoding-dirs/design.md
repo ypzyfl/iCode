@@ -167,6 +167,11 @@ team 子目录由定制包运行时枚举而非把容器根交给 loader——�
 | 10 | `src/chrys/service/hooks/docs/configuration.md` | 信任模型段补 `.aixcoding/skills/` 提及 | 改 1 行 | 同上 |
 |    | **实施备案**：0.34 已重构该段（仅描述 hooks 自身信任门，不再列举技能目录清单），无可补位置——该项自然取消，上游接触面净减少 | | | |
 | 11 | `src/chrys/service/hooks/docs/project-hooks.md` | 两处目录清单补提及 | 约 +4 | 同 C167 口径（Goals 列表提及处注释行，登记 C171） |
+| 12 | `tests/service/skills/test_adapter.py` | 0.38.0 升级后，两处完整目录列表预期补入默认启用的工作目录 `.aixcoding/skills`，保留上游四组信任门参数、参考目录和别名去重断言 | +4，注释更新 1 行 | 两处目录预期中的 `AIxCoding skills: include the independent desktop workspace root.` |
+
+> 2026-11-30 补充：第 12 项由本次会话用户明确指示“补全预期目录，同时验证双方功能”，
+> 与前序剩余合并工作的统一授权一并留痕于仓库根 `冲突解决记录.md`。
+> 此处记录实际变更与点级登记，历史责任人签认字段保持不变，AI 未代填重签。
 
 **R1 细则二（逐行归属，必答）**：
 
@@ -179,6 +184,7 @@ team 子目录由定制包运行时枚举而非把容器根交给 loader——�
   由上游 loader 解析并按类型安全传给三条 build 路径——字段只能定义在上游。**可接受折中**：
   与既有 `auto_load_user_agents_skills` 同构，语义内聚于 skills 配置面。
 - 清单 6–11 文档：`docs/` 描述上游+定制整体用户可见行为，用户只读上游 docs，无法外置。
+- 清单 12 测试预期：上游用例对完整目录列表进行等值断言，必须在原用例中同时体现上游目录与已启用的定制目录；移至定制测试不能修正该断言。只增加缺失预期和归属注释，不改变产品默认开关，不删除既有断言。
 
 合计：约 29 行代码（挂点 15 + platform 3 + conftest 2 + schema 7 + loader 2）/ 5 文件
 + 约 37 行文档 / 6 文件。上游测试文件从 v1 的 5 个散点收敛为 conftest 1 处；对比旧版
@@ -244,6 +250,7 @@ aixcoding cwd 仍加载（决策记录的行为锚定）、缺目录不报错、
 | C159-C160 | tests/conftest.py | AIxCoding skills: | 2 | config-dir 重定向两处 `dataclasses.replace` | 中：上游改 redirect 机制形态时需跟随（该机制 0.32→0.34 稳定） | 〔上游等价〕重定向机制原生覆盖新增字段 |
 | C161 | src/chrys/service/profiles/agents/schema.py | AIxCoding skills: | 1 | `SkillsConfig` 开关字段区 | 低：上游重排字段区时冲突面小 | 〔配置契约变更〕本 design ADR 判定决策一反转（开关撤离 profile schema） |
 | C162 | src/chrys/service/profiles/agents/loader.py | AIxCoding skills: | 1 | `_parse_skills` 解析块 | 低：随 C161 | 随 C161 |
+| skills-aixcoding-dirs:workspace-directory-test-expectations | tests/service/skills/test_adapter.py | AIxCoding skills: include the independent desktop workspace root. | 2 | `test_workspace_skill_paths_follow_workspace_gates_and_keep_unspecified_list` 与 `test_workspace_skill_paths_read_workspace_and_alias_roots_once` 的完整目录预期 | 低：上游新增目录或调整优先级时同步预期 | 〔随组〕工作目录 aixcoding 技能加载功能退役时恢复纯上游预期 |
 
 <!-- 2026-11-11 备案：原 C167-C171（docs/en、docs/zh-Hans 四页与 project-hooks.md 的
      marker 登记）随文档改动整体还原而撤销——该批改动与 main_aixcoding_cli 上并行
