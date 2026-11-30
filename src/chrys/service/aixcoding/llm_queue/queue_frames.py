@@ -1,21 +1,26 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Gateway queue frames and queue rejections inside a Chat Completions stream.
+"""Gateway queue frames and the gateway's unified failures inside a Chat Completions stream.
 
 The in-house gateway answers a queued request with SSE *named* events that the
 OpenAI SDK parses as ordinary chunks: ``event:queue_status`` arrives with
 ``choices`` null and the position in the chunk's extra fields, and
 ``event:queue_rejected`` arrives as a bare ``openai.APIError`` carrying the
-gateway's error body. Neither is a completion chunk for the caller:
+gateway's error body. The same is true of the gateway's unified ``stream_error``
+end frame, whose error body names a numeric status and an errCode. Neither is a
+completion chunk for the caller:
 
 * a position frame is not an answer — yielding it fails the stream as an
   invalid event — and the gateway's periodic position heartbeat is what keeps
   a queued connection open, so absorbing a frame also restarts the stall
   watchdog's idle timer.
-* a terminal queue rejection (``QUEUE_TIMEOUT`` / ``QUEUE_CANCELLED``) must not
-  be retried; a full queue (``QUEUE_FULL``) may be, so only the terminal codes
-  are translated into ``ProviderResponseError`` and the rest are re-raised
-  unchanged.
+* the gateway's failures translate through
+  ``gateway_status.translate_gateway_failure`` first (AIxCoding
+  llm-status-code-adaptation): every errCode of its unified status-code spec
+  becomes a ``ProviderResponseError`` with the mapped kind and retry decision —
+  a full queue (``QUEUE_FULL``) stays retryable, the terminal queue rejections
+  (``QUEUE_TIMEOUT`` / ``QUEUE_CANCELLED``) do not — and anything that is not
+  a gateway failure is re-raised unchanged.
 
 Known diagnostic gap: a stream that carries only position frames and then ends
 makes the caller report "ended without any events", because absorbed frames set
@@ -34,6 +39,7 @@ from typing import TYPE_CHECKING, Final
 
 from chrys.foundation.errors import ProviderResponseError
 from chrys.kernel import report_wire_progress
+from chrys.service.aixcoding.gateway_status import translate_gateway_failure
 
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletionChunk
@@ -189,9 +195,11 @@ async def guard_queue_frames(
     """Yield the provider's chunks, absorbing the gateway's queue frames.
 
     A position frame is absorbed after restarting the enclosing stall watchdog;
-    a terminal queue rejection is translated into :class:`ProviderResponseError`
-    with ``retryable=False``. Everything else, including the ``QUEUE_FULL``
-    rejection, passes through untouched.
+    a gateway failure (its queue rejections and its unified ``stream_error``
+    frame alike) translates through :func:`translate_gateway_failure` — a full
+    queue stays retryable, a terminal queue rejection does not, and the
+    translated error carries the gateway's own message. Everything that is not
+    a gateway failure passes through untouched.
 
     ``on_status`` receives every absorbed position; it runs after the watchdog
     is restarted so a slow frontend never eats the stall budget, and its
@@ -211,6 +219,37 @@ async def guard_queue_frames(
                 _detail_logger.info(message, absorbed)
             return
         except Exception as exc:
+            # AIxCoding gateway status: unified gateway failures translate first (src/chrys/service/aixcoding/gateway_status)
+            gateway = translate_gateway_failure(exc)
+            if gateway is not None:
+                if gateway.code == "QUEUE_TIMEOUT":
+                    # The frontends learn the refusal before the error ends the turn;
+                    # a user-cancelled request (QUEUE_CANCELLED) needs no notice.
+                    await _notify(
+                        on_status,
+                        QueueStatus(
+                            position=RELEASED_POSITION,
+                            queue_size=0,
+                            rejected=gateway.code,
+                            reject_message=_string_field(exc, "message"),
+                            trace_id=_trace_id(exc),
+                        ),
+                    )
+                if gateway.code == "QUEUE_FULL":
+                    _detail_logger.info(
+                        "网关队列已满（QUEUE_FULL），交由 wire 重试通道退避；响应解析：%s",
+                        _exception_summary(exc),
+                    )
+                else:
+                    message = "网关统一状态码失败：code=%s retryable=%s"
+                    logger.info(message, gateway.code, gateway.retryable)
+                    _detail_logger.info(
+                        "网关统一状态码失败：code=%s retryable=%s，响应解析：%s",
+                        gateway.code,
+                        gateway.retryable,
+                        _exception_summary(exc),
+                    )
+                raise gateway from exc
             terminal = terminal_queue_rejection(exc)
             if terminal is None:
                 if _string_field(exc, "code") == "QUEUE_FULL":

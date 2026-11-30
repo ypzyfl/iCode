@@ -140,26 +140,33 @@ async def test_terminal_queue_codes_are_not_retryable() -> None:
         assert is_retryable(translated) is False
 
 
-async def test_queue_full_stays_retryable() -> None:
-    """``QUEUE_FULL`` passes through untouched and keeps its transient verdict."""
-    from chrys.foundation.errors import is_retryable
+async def test_queue_full_translates_but_stays_retryable() -> None:
+    """``QUEUE_FULL`` becomes a typed rate-limit failure the wire retry lane still backs off."""
+    from chrys.foundation.errors import ProviderResponseError, is_retryable
+    from chrys.foundation.errors.kinds import ErrorKind
+    from chrys.service.aixcoding.gateway_status import read
     from chrys.service.aixcoding.llm_queue import guard_queue_frames
 
     error = _api_error("QUEUE_FULL")
-    with pytest.raises(BaseException) as caught:
+    with pytest.raises(ProviderResponseError) as caught:
         async for _ in guard_queue_frames(_failing(error)):
             pass
 
-    assert caught.value is error
-    assert is_retryable(caught.value) is True
+    translated = caught.value
+    assert translated.retryable is True
+    assert is_retryable(translated) is True
+    assert translated.kind is ErrorKind.RATE_LIMITED
+    carrier = read(translated)
+    assert carrier is not None
+    assert carrier.status == 429
 
 
 async def test_non_queue_error_passes_through_the_guard_unchanged() -> None:
-    """A stream error that is not a queue rejection keeps its own classification."""
+    """A stream error outside the gateway's errCode family keeps its own classification."""
     from chrys.foundation.errors import is_retryable
     from chrys.service.aixcoding.llm_queue import guard_queue_frames
 
-    error = _api_error("UPSTREAM_TIMEOUT")
+    error = _api_error("server_error")
     with pytest.raises(BaseException) as caught:
         async for _ in guard_queue_frames(_failing(error)):
             pass
@@ -292,11 +299,10 @@ async def test_queue_full_is_reported_in_the_detail_channel(
     detail_records: list[logging.LogRecord],
 ) -> None:
     """``QUEUE_FULL`` stays retryable, and the detail log says the retry lane will back off."""
-    from openai import APIError
-
+    from chrys.foundation.errors import ProviderResponseError
     from chrys.service.aixcoding.llm_queue import guard_queue_frames
 
-    with pytest.raises(APIError):
+    with pytest.raises(ProviderResponseError):
         async for _ in guard_queue_frames(_failing(_api_error("QUEUE_FULL"))):
             pass
 
