@@ -282,12 +282,17 @@ App:ansi .config-add-button.config-add-button-compact.-active {
 
 /* Shared control styling */
 
-App Tab {
+App Tab,
+App TabOverflowMark {
     color: $foreground 75%;
 }
-App:ansi Tab {
+App:ansi Tab,
+App:ansi TabOverflowMark {
     color: $foreground 60%;
     text-style: none;
+}
+App TabOverflowMark.-active:hover {
+    color: $foreground;
 }
 App Tab.-active {
     color: $foreground;
@@ -367,6 +372,9 @@ App FooterKey.-command-palette {
 App:ansi InputBar > Horizontal > #btn-group > #send-btn:hover,
 App:ansi InputBar > Horizontal > #btn-group > #send-btn:focus,
 App:ansi InputBar > Horizontal > #btn-group > #send-btn.-active,
+App:ansi InputBar > Horizontal > #btn-group > #running-send-btn:hover,
+App:ansi InputBar > Horizontal > #btn-group > #running-send-btn:focus,
+App:ansi InputBar > Horizontal > #btn-group > #running-send-btn.-active,
 App:ansi StatusBar .profile-tag:hover,
 App:ansi StatusBar .profile-tag:focus,
 App:ansi StatusBar .profile-tag.-active,

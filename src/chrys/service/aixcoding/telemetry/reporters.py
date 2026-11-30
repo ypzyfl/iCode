@@ -18,6 +18,7 @@ from chrys.foundation.tool_result_metadata import (
     PROCESS_TIMED_OUT_METADATA_KEY,
     SHELL_TIMED_OUT_METADATA_KEY,
     TOOL_ERRORED_METADATA_KEY,
+    TOOL_INTERRUPTED_METADATA_KEY,
     tool_result_metadata_failure_state,
     tool_result_metadata_is_rejected,
 )
@@ -107,7 +108,11 @@ def _outcome(metadata: Mapping[str, Any]) -> tuple[int, str | None]:
         return 4, None
     if metadata.get(PROCESS_TIMED_OUT_METADATA_KEY) is True or metadata.get(SHELL_TIMED_OUT_METADATA_KEY):
         return 2, "timeout"
-    if metadata.get(TOOL_ERRORED_METADATA_KEY) is True or tool_result_metadata_failure_state(metadata) is True:
+    if (
+        metadata.get(TOOL_INTERRUPTED_METADATA_KEY) is True
+        or metadata.get(TOOL_ERRORED_METADATA_KEY) is True
+        or tool_result_metadata_failure_state(metadata) is True
+    ):
         return 2, "error"
     return 1, None
 

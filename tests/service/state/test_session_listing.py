@@ -7,11 +7,13 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import os
 import shutil
+import threading
 from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import pytest
@@ -22,14 +24,14 @@ import chrys.service.trajectory.tombstone as tombstone_module
 from chrys.foundation.models.session_surface import SessionSurface
 from chrys.foundation.util.lock import FileLock
 from chrys.kernel import Message
-from chrys.service.state.session_catalog import CATALOG_DERIVATION_VERSION
+from chrys.service.state.session_catalog import CATALOG_DERIVATION_VERSION, CatalogEntry, encode_entry
 from chrys.service.state.session_listing import SessionListing, SessionListingEntry, page_slice
 from chrys.service.state.store import ChatSessionMeta, JsonFileStateStore, SessionMeta
 from chrys.service.state.workflow import WorkflowSessionState
 from chrys.service.trajectory.tombstone import INTENT_SUFFIX, DeleteOutcome, DeleteResult, tombstones_dir
 from chrys.service.workflows import history as history_module
 from chrys.service.workflows.history import WorkflowRunMeta, WorkflowRunRead
-from tests.service.state._store_helpers import write_legacy_envelope
+from tests.service.state._store_helpers import browser_page, write_legacy_envelope
 from tests.support.secure_files import plant_owner_only_bytes
 from tests.support.workflow_history import record_workflow_run, workflow_state
 
@@ -614,6 +616,77 @@ async def test_a_corrupt_catalog_is_rebuilt_and_a_newer_one_left_alone(tmp_path:
     assert catalog.read_bytes() == newer
 
 
+async def test_naive_session_timestamps_are_read_as_utc(tmp_path: Path) -> None:
+    """An envelope written without an offset must never reach a consumer as a naive datetime."""
+    write_legacy_envelope(
+        tmp_path / "naive" / "session.json",
+        "naive",
+        created_at="2026-08-01T00:00:00",
+        updated_at="2026-09-02T09:30:00",
+    )
+    write_legacy_envelope(tmp_path / "aware" / "session.json", "aware", updated_at="2026-09-03T09:30:00+00:00")
+    store = JsonFileStateStore(tmp_path)
+
+    listing = await store.open_session_listing(kind="chat")
+    page = await store.load_session_page(listing, surfaces=ALL)
+    listed = {meta.session_id: meta for meta in await store.list_sessions()}
+
+    assert _ids(listing) == ["aware", "naive"]
+    assert [(meta.session_id, meta.created_at, meta.updated_at) for meta in page.metas] == [
+        ("aware", datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 9, 3, 9, 30, tzinfo=UTC)),
+        ("naive", datetime(2026, 8, 1, tzinfo=UTC), datetime(2026, 9, 2, 9, 30, tzinfo=UTC)),
+    ]
+    assert listed["naive"].created_at == datetime(2026, 8, 1, tzinfo=UTC)
+    assert listed["naive"].updated_at == datetime(2026, 9, 2, 9, 30, tzinfo=UTC)
+    assert all(meta.updated_at.tzinfo is UTC for meta in listed.values())
+
+
+@pytest.mark.parametrize("bad_meta", ["not-an-object", ["not", "an", "object"]], ids=["string", "list"])
+async def test_a_non_object_session_meta_costs_only_its_own_row(tmp_path: Path, bad_meta: object) -> None:
+    """A meta block of the wrong type is refused like any other bad record, never raised through."""
+    write_legacy_envelope(tmp_path / "good" / "session.json", "good", updated_at="2026-09-03T09:30:00+00:00")
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "session.json").write_text(
+        json.dumps({"meta": bad_meta, "state": {"messages": [], "compressed_msgs": []}}), encoding="utf-8"
+    )
+    store = JsonFileStateStore(tmp_path)
+
+    page = await store.load_session_page(await store.open_session_listing(kind="chat"), surfaces=ALL)
+
+    assert [meta.session_id for meta in page.metas] == ["good"]
+    assert await store.load_session_meta("bad") is None
+
+
+async def test_an_older_catalog_is_discarded_and_naive_stamps_rederived(tmp_path: Path) -> None:
+    """A catalog written before the UTC normalization must not replay its naive stamps."""
+    envelope = write_legacy_envelope(tmp_path / "s" / "session.json", "s", updated_at="2026-09-02T09:30:00")
+    naive = ChatSessionMeta(
+        session_id="s",
+        agent_profile="",
+        agent_display_name="",
+        created_at=datetime(2026, 9, 2, 9, 30),  # noqa: DTZ001 - naive on purpose
+        updated_at=datetime(2026, 9, 2, 9, 30),  # noqa: DTZ001 - naive on purpose
+        message_count=0,
+    )
+    catalog = tmp_path / ".cache" / "session_catalog.json"
+    catalog.parent.mkdir(parents=True)
+    # A catalog written by the generation that recorded naive stamps. Two
+    # independent guards drop it — the derivation-version bump, and the
+    # decoder refusing an offset-free stamp — so this exercises the upgrade
+    # path; the version pin itself lives in ``test_v2_records_are_pinned``.
+    planted = {
+        "version": 1,
+        "sessions": {"s": encode_entry(CatalogEntry(catalog_module.file_signature(envelope), naive))},
+    }
+    plant_owner_only_bytes(catalog, json.dumps(planted).encode("utf-8"))
+
+    metas = await browser_page(JsonFileStateStore(tmp_path))
+
+    assert [(meta.session_id, meta.updated_at) for meta in metas] == [("s", datetime(2026, 9, 2, 9, 30, tzinfo=UTC))]
+    assert json.loads(catalog.read_text(encoding="utf-8"))["version"] == CATALOG_DERIVATION_VERSION
+
+
 async def test_listing_the_legacy_way_still_reports_sizes_and_feeds_the_catalog(tmp_path: Path) -> None:
     store = JsonFileStateStore(tmp_path)
     await _chat(store, "s", surface=SessionSurface.ACP)
@@ -623,3 +696,120 @@ async def test_listing_the_legacy_way_still_reports_sizes_and_feeds_the_catalog(
     assert listed[0].size_bytes == store_module._dir_size(store.session_dir("s")) > 0
     assert listed[0].last_surface is SessionSurface.ACP
     assert _catalog_ids(tmp_path) == {"s"}
+
+
+async def _cancel_while_reading_the_first_session(
+    store: JsonFileStateStore, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    """Cancel a listing while its scan reads the first session; return the sessions the scan read in all."""
+    read: list[str] = []
+    entered, release, ended = threading.Event(), threading.Event(), threading.Event()
+    listing_meta, scan = store._listing_meta, store._open_session_listing_sync
+
+    def held(session_dir: Path) -> Any:
+        read.append(session_dir.name)
+        if len(read) == 1:
+            entered.set()
+            release.wait(5)
+        return listing_meta(session_dir)
+
+    def tracked(kind: Literal["chat", "workflow"], stop: threading.Event | None = None) -> SessionListing:
+        try:
+            return scan(kind, stop)
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(store, "_listing_meta", held)
+    monkeypatch.setattr(store, "_open_session_listing_sync", tracked)
+    listing = asyncio.create_task(store.open_session_listing(kind="chat"))
+    assert await asyncio.to_thread(entered.wait, 5)
+    listing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await listing
+    release.set()
+    assert await asyncio.to_thread(ended.wait, 5)
+    return read
+
+
+async def test_a_cancelled_listing_reads_no_further_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Quitting cancels the startup listing: its scan must stop instead of holding up the exit."""
+    store = JsonFileStateStore(tmp_path)
+    for session_id in ("a", "b", "c"):
+        await _chat(store, session_id)
+
+    assert len(await _cancel_while_reading_the_first_session(store, monkeypatch)) == 1
+    assert not (tmp_path / ".cache" / "session_catalog.json").exists()
+    assert _ids(await JsonFileStateStore(tmp_path).open_session_listing(kind="chat")) == ["c", "b", "a"]
+
+
+async def test_background_listing_can_abandon_a_root_probe_and_skips_remaining_probes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = JsonFileStateStore(tmp_path)
+    for session_id in ("a", "b", "c"):
+        await _chat(store, session_id)
+    paths = {store.session_dir(session_id) for session_id in ("a", "b", "c")}
+    entered, release, ended = threading.Event(), threading.Event(), threading.Event()
+    probed: list[tuple[Path, bool]] = []
+    isdir, scan = os.path.isdir, store._open_session_listing_sync
+
+    def held(path):
+        if Path(path) in paths:
+            probed.append((Path(path), threading.current_thread().daemon))
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release the directory probe")
+        return isdir(path)
+
+    def tracked(kind, stop=None, *, repair=True):
+        try:
+            return scan(kind, stop, repair=repair)
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(os.path, "isdir", held)
+    monkeypatch.setattr(store, "_open_session_listing_sync", tracked)
+    listing = asyncio.create_task(store.open_session_listing(kind="chat", repair=False))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        listing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await listing
+        assert not ended.is_set()
+        assert len(probed) == 1 and probed[0][1]
+    finally:
+        release.set()
+    assert await asyncio.to_thread(ended.wait, 5)
+    assert len(probed) == 1
+
+
+async def test_background_listing_reads_backup_without_rewriting_checkpoints_or_catalog(tmp_path: Path) -> None:
+    store = JsonFileStateStore(tmp_path)
+    await _chat(store, "chat")
+    primary = store.session_dir("chat") / store_module.SESSION_FILE_NAME
+    backup = primary.with_name(store_module.SESSION_BACKUP_FILE_NAME)
+    shutil.copyfile(primary, backup)
+    primary.write_text("{", encoding="utf-8")
+
+    assert _ids(await store.open_session_listing(kind="chat", repair=False)) == ["chat"]
+    assert primary.read_text(encoding="utf-8") == "{"
+    assert not store._catalog.path.exists()
+
+
+async def test_a_cancelled_listing_still_removes_a_deleted_sessions_catalog_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delete the catalog lock held up must not keep its prompts on disk because the next listing was cut short."""
+    monkeypatch.setattr(catalog_module, "SESSION_CATALOG_LOCK_TIMEOUT_SECONDS", 0.05)
+    store = JsonFileStateStore(tmp_path)
+    for session_id in ("keep", "gone"):
+        await _chat(store, session_id, f"private prompt of {session_id}")
+    await store.open_session_listing(kind="chat")
+    with FileLock(store._catalog.lock_path, timeout=1.0):
+        await store.delete_session("gone")
+    assert _catalog_ids(tmp_path) == {"keep", "gone"}
+
+    await _cancel_while_reading_the_first_session(store, monkeypatch)
+
+    assert _catalog_ids(tmp_path) == {"keep"}
+    assert "private prompt of gone" not in (tmp_path / ".cache" / "session_catalog.json").read_text(encoding="utf-8")

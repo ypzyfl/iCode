@@ -74,6 +74,24 @@ def test_failure_uses_structured_metadata_and_preserves_missing_fields() -> None
     assert code_save(start, metadata, common={}) is None
 
 
+def test_interrupted_tool_is_not_reported_as_success_or_saved_code() -> None:
+    from chrys.service.aixcoding.telemetry.reporters import ToolStart, code_save, tool_finished
+
+    start = ToolStart("s", "local", "write_file", "filesystem.write", {"path": "new.py"})
+    metadata = {"interrupted": True, "file_snapshot": (None, "unfinished"), "file_mutation_op": "create"}
+    finished = tool_finished(start, metadata, result="Interrupted by the user")
+
+    assert finished.payload == {
+        "funcId": "local",
+        "funcName": "write_file",
+        "codeStatus": 2,
+        "status": 0,
+        "failureType": "error",
+        "funcErrorMessage": "Interrupted by the user",
+    }
+    assert code_save(start, metadata, common={}) is None
+
+
 def test_replace_all_tracks_each_range_and_manual_approval() -> None:
     from chrys.service.aixcoding.telemetry.reporters import ToolStart, code_save
 

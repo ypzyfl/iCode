@@ -18,6 +18,7 @@ from rich.cells import cell_len
 from rich.text import Text
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
+from textual.events import Click
 from textual.geometry import Region, Size
 from textual.message import Message
 from textual.reactive import reactive
@@ -26,7 +27,7 @@ from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
-from chrys.app.tui.clipboard import copy_text_to_clipboards
+from chrys.app.tui.clipboard import copy_text_to_clipboards, notify_after_copy
 from chrys.app.tui.copy_messages import COPIED_TITLE
 from chrys.app.tui.i18n import render_str, widget_localizer
 from chrys.app.tui.support.gc_freeze import (
@@ -49,13 +50,15 @@ from chrys.app.tui.widgets.chat.fold_rows import (
     FOLDED_ARROW,
     FOLDED_LABEL,
     OPEN_ARROW,
+    PREVIEW_SOURCE_CHARS,
     THINKING_LABEL,
     THOUGHT_LABEL,
     text_preview,
 )
+from chrys.app.tui.widgets.chat.guide_fold import GuideFoldMixin, GuideSurfaceMixin
 from chrys.app.tui.widgets.chat.image_preview import extract_image_previews
 from chrys.app.tui.widgets.chat.image_view import TerminalImages
-from chrys.app.tui.widgets.chat.process_visibility import ProcessMember
+from chrys.app.tui.widgets.chat.process_visibility import LiveStatus, ProcessMember
 from chrys.app.tui.widgets.chat.transcript_panel import note_fold
 from chrys.app.tui.widgets.click_affordance import ClickAffordance
 from chrys.app.tui.widgets.loading import component_text_style
@@ -70,6 +73,8 @@ if TYPE_CHECKING:
     from textual.await_complete import AwaitComplete
     from textual.timer import Timer
 
+    from chrys.app.tui.widgets.loading import RunningTitle
+    from chrys.foundation.i18n import MessageDef
     from chrys.foundation.models.invocations import ContentChannel
 
 logger = logging.getLogger(__name__)
@@ -120,6 +125,7 @@ busy and the garbage collector behind it.
 _USER_MESSAGE_COPIED = msg("tui.copy.user_message", fallback="Copied your message")
 _USER_MESSAGE_COPY_TOOLTIP = msg("tui.chat.copy_user_message_tooltip", fallback="Copy your raw message")
 _THINKING_SUMMARY_LABEL = msg("tui.chat.thinking_summary_label", fallback="Thinking summary")
+_REPLYING_LABEL = msg("tui.chat.replying_label", fallback="Replying...")
 _THINKING_TOKENS = msg("tui.chat.thinking_tokens", fallback=" ({tokens} token)", plural_fallback=" ({tokens} tokens)")
 _THINKING_SPEED = msg(
     "tui.chat.thinking_speed",
@@ -134,6 +140,9 @@ _RETRY_MESSAGE = msg(
 _RETRY_COUNTDOWN = msg("tui.chat.retry_countdown", fallback="Retrying in {seconds}s ({attempt}/{max_attempts})")
 _RETRY_STARTED = msg("tui.chat.retry_started", fallback="Retrying ({attempt}/{max_attempts})...")
 _RETRY_NOW = msg("tui.chat.retry_now", fallback="Retry Now")
+MESSAGE_TIMESTAMP = msg("tui.chat.message_timestamp", fallback="- {hour}:{minute}")
+MESSAGE_DATE = msg("tui.chat.message_date", fallback="- {month}/{day} {hour}:{minute}")
+MESSAGE_FULL_DATE = msg("tui.chat.message_full_date", fallback="- {month}/{day}/{year} {hour}:{minute}")
 _RETRY_COUNTDOWN_TICK_SLACK_SECONDS = 0.02
 """How long after the remaining time crosses a whole second the countdown repaints, so it reads the new second."""
 _RETRY_NOW_GAP_CELLS = 2
@@ -180,16 +189,23 @@ def _aware_created_at(value: Any) -> datetime | None:
     return dt
 
 
-def format_message_created_at(value: Any) -> str:
-    """Format a persisted message timestamp in the user's local time."""
+def format_message_created_at(value: Any, resolve_message: Callable[[MessageRef], str] = format_message) -> str:
+    """Always show local time, adding a localized date and, in other years, the year."""
     dt = _aware_created_at(value)
     if dt is None:
         return ""
 
     local = dt.astimezone()
-    hour = local.hour % 12 or 12
-    suffix = "AM" if local.hour < 12 else "PM"
-    return f"- {hour}:{local.minute:02d} {suffix}"
+    today = datetime.now().astimezone().date()
+    hour, minute = f"{local.hour:02d}", f"{local.minute:02d}"
+    if local.date() == today:
+        return resolve_message(MESSAGE_TIMESTAMP.bind(hour=hour, minute=minute))
+    month, day = local.month, local.day
+    if local.year == today.year:
+        return resolve_message(MESSAGE_DATE.bind(month=month, day=day, hour=hour, minute=minute))
+    return resolve_message(
+        MESSAGE_FULL_DATE.bind(year=f"{local.year:04d}", month=month, day=day, hour=hour, minute=minute)
+    )
 
 
 def turn_duration_ms(started_at: Any, finished_at: Any) -> int | None:
@@ -208,10 +224,10 @@ def format_chat_copy_payload(messages: list[tuple[str, str]]) -> str:
     return "\n\n".join(f"[{name}]\n{text}" for name, text in messages)
 
 
-def _user_header_text(*, timestamp: str) -> Text:
-    """The user message header: the ``You`` label and its timestamp."""
+def _user_header_text(*, timestamp: str, label: str) -> Text:
+    """The user message header: its label and its timestamp."""
     header = Text()
-    header.append("\u276f You", style="bold cyan")
+    header.append(f"\u276f {label}", style="bold cyan")
     if timestamp:
         header.append(f" {timestamp}", style="dim")
     return header
@@ -220,13 +236,20 @@ def _user_header_text(*, timestamp: str) -> Text:
 class _UserHeader(Static):
     """Header of a user message."""
 
-    def __init__(self, content: Text) -> None:
+    def __init__(self, content: Text, label: str) -> None:
+        self._copy_label = label
         super().__init__(content, classes="message-header")
+
+    def show(self, content: Text, label: str) -> None:
+        """Refresh both the visible header and its selection label; a new label takes a new width."""
+        relabelled = label != self._copy_label
+        self._copy_label = label
+        self.update(content, layout=relabelled)
 
     def get_selection(self, selection: Selection) -> tuple[str, str] | None:
         """Copy the user header as a transcript label, not decorative chrome."""
         _ = selection
-        return "[You]", "\n"
+        return f"[{self._copy_label}]", "\n"
 
 
 class _UserImagePreview(TerminalImages):
@@ -277,6 +300,10 @@ class MessageHeaderRow(Horizontal):
     }
     """
 
+    def _size_updated(self, size: Size, virtual_size: Size, container_size: Size, layout: bool = True) -> bool:
+        # The fixed-height row has already placed the label and its actions.
+        return super()._size_updated(size, virtual_size, container_size, layout=False)
+
     def get_selection(self, selection: Selection) -> tuple[str, str] | None:
         _ = selection
         return None
@@ -299,6 +326,14 @@ class MessageCopyButton(ClickAffordance):
     def get_selection(self, selection: Selection) -> tuple[str, str] | None:
         _ = selection
         return None
+
+
+def _relabel_copy_buttons(message: Widget, tooltip: MessageDef) -> None:
+    """Show *message*'s copy action and its *tooltip* in the current language."""
+    localizer = widget_localizer(message)
+    for button in message.query(MessageCopyButton):
+        button.update(Text(render_str(localizer, COPY_MESSAGE_BUTTON.bind())))
+        button.tooltip = render_str(localizer, tooltip.bind())
 
 
 class MessageRollbackButton(ClickAffordance):
@@ -377,6 +412,8 @@ class UserMessage(Widget):
         height: auto;
         min-height: 1;
         background: transparent;
+        /* The transcript scrolls. A temporary scrollbar would change the wrap width as the body grows. */
+        overflow-y: hidden;
     }
     """
 
@@ -409,9 +446,13 @@ class UserMessage(Widget):
         if is_injection:
             self.add_class("-injection")
 
+    def _size_updated(self, size: Size, virtual_size: Size, container_size: Size, layout: bool = True) -> bool:
+        # The transcript measured this auto-height container during placement.
+        return super()._size_updated(size, virtual_size, container_size, layout=False)
+
     def compose(self) -> ComposeResult:
         with MessageHeaderRow():
-            yield _UserHeader(_user_header_text(timestamp=self._ts))
+            yield _UserHeader(self._header_text(), self._copy_label())
             copy_button = MessageCopyButton(
                 tooltip=self._render_message(_USER_MESSAGE_COPY_TOOLTIP.bind()),
                 text=self._render_message(COPY_MESSAGE_BUTTON.bind()),
@@ -432,6 +473,23 @@ class UserMessage(Widget):
     def text(self) -> str:
         """The message as the user wrote it."""
         return self._text
+
+    def _copy_label(self) -> str:
+        """The label a selection copies."""
+        return "You"
+
+    def _header_text(self) -> Text:
+        """The header it shows: its label and when it was sent."""
+        return _user_header_text(timestamp=self._ts, label=self._copy_label())
+
+    def _refresh_header(self) -> None:
+        with contextlib.suppress(NoMatches):
+            self.query_one(_UserHeader).show(self._header_text(), self._copy_label())
+
+    def refresh_labels(self) -> None:
+        """Show its header and copy action in the current language, in place."""
+        self._refresh_header()
+        _relabel_copy_buttons(self, _USER_MESSAGE_COPY_TOOLTIP)
 
     @property
     def is_injection(self) -> bool:
@@ -512,10 +570,12 @@ class UserMessage(Widget):
         """Copy the message as the user wrote it to the available clipboards."""
         if not self._text.strip():
             return
-        copy_text_to_clipboards(self.app, self._text)
+        dispatched = copy_text_to_clipboards(self.app, self._text)
         localizer = widget_localizer(self)
-        self.notify(
+        notify_after_copy(
+            self,
             render_str(localizer, _USER_MESSAGE_COPIED.bind()),
+            dispatched=dispatched,
             title=render_str(localizer, COPIED_TITLE.bind()),
             timeout=2,
             markup=False,
@@ -543,7 +603,7 @@ class _AgentHeader(Static):
         """Copy the agent header as a transcript label, not decorative chrome."""
         return f"[{self._copy_label}]", "\n"
 
-    def on_click(self) -> None:
+    def on_click(self, event: Click) -> None:
         # A drag across the header ends in a click too; the text it selected stays, and nothing folds.
         if self.screen.selections.get(self) is None:
             self.post_message(self.Clicked())
@@ -579,9 +639,17 @@ class _FoldRowHeader(_AgentHeader):
 
     COMPONENT_CLASSES: ClassVar[set[str]] = {"fold-row-header--label", "fold-row-header--preview"}
 
-    def __init__(self, label: MessageRef, *, collapsed: bool, text: str, folded_label: bool = True) -> None:
+    def __init__(
+        self,
+        label: MessageRef,
+        *,
+        collapsed: bool,
+        text: str,
+        folded_label: bool = True,
+        detail: MessageRef | None = None,
+    ) -> None:
         self._label = label
-        self._detail: MessageRef | None = None
+        self._detail = detail
         self._folded_label = folded_label
         """Whether the folded row names its label before the text."""
         self._collapsed = collapsed
@@ -615,10 +683,7 @@ class _FoldRowHeader(_AgentHeader):
         """Show the folded row for *text* or the open header. Both are one row high."""
         relabelled = label is not None and label != self._label
         if not (
-            relabelled
-            or collapsed != self._collapsed
-            or detail != self._detail
-            or (collapsed and text is not self._text)
+            relabelled or collapsed != self._collapsed or detail != self._detail or (collapsed and text != self._text)
         ):
             return
         if label is not None:
@@ -633,15 +698,15 @@ class _FoldRowHeader(_AgentHeader):
             return self._row
         localizer = widget_localizer(self)
         label = render_str(localizer, self._label)
+        arrow = FOLDED_ARROW if self._collapsed else OPEN_ARROW
         if self._detail is not None:
             shown = label + render_str(localizer, self._detail)
-            self._row = _ShownRow(shown, f"{FOLDED_ARROW} {shown}", _ROW_LABEL_START + len(label), "")
+            self._row = _ShownRow(shown, f"{arrow} {shown}", _ROW_LABEL_START + len(label), "")
             return self._row
         if self._collapsed and self._preview_source is not self._text:
             self._preview_source = self._text
             self._preview = text_preview(self._text)
         if not self._collapsed or not self._preview:
-            arrow = FOLDED_ARROW if self._collapsed else OPEN_ARROW
             self._row = _ShownRow(label, f"{arrow} {label}", _ROW_LABEL_START + len(label), "")
         elif self._folded_label:
             shown = render_str(localizer, FOLDED_LABEL.bind(label=label))
@@ -669,17 +734,32 @@ class _AgentReplyHeader(_FoldRowHeader):
     Folded, that row is the agent's own words, with no label before them.
     """
 
-    def __init__(self, copy_label: str, reply: Text | None, *, collapsed: bool, text: str) -> None:
-        super().__init__(AGENT_LABEL.bind(), collapsed=collapsed, text=text, folded_label=False)
+    def __init__(
+        self,
+        copy_label: str,
+        reply: Text | None,
+        *,
+        collapsed: bool,
+        text: str,
+        label: MessageRef | None = None,
+        detail: MessageRef | None = None,
+    ) -> None:
+        super().__init__(label or AGENT_LABEL.bind(), collapsed=collapsed, text=text, folded_label=False, detail=detail)
         self._copy_label = copy_label
         self._reply = reply
         """The reply header shown, or None for the fold row."""
         self.set_class(reply is None, "fold-row-header", update=False)
 
-    def show_reply(self, reply: Text) -> None:
-        """Show *reply* as the reply's header; one row, so no layout."""
+    def show_reply(self, reply: Text, label: str) -> None:
+        """Show *reply* as the reply's header; one row, so no layout unless it takes a new width.
+
+        A label in another language, or the time a completed answer learns, changes that width.
+        """
+        resized = self._reply is None or reply.cell_len != self._reply.cell_len
+        self._copy_label = label
         self._reply = reply
-        self.refresh(layout=False)
+        self.remove_class("fold-row-header")
+        self.refresh(layout=resized)
 
     def show(
         self, *, collapsed: bool, text: str, label: MessageRef | None = None, detail: MessageRef | None = None
@@ -704,7 +784,11 @@ class _AgentReplyHeader(_FoldRowHeader):
         return super().render() if self._reply is None else self._reply
 
 
-class StreamedMarkdownMessage(FoldGap, ProcessMember):
+class _MessageMarkdown(GuideSurfaceMixin, VirtualizedMarkdown):
+    """Markdown whose fold guide takes precedence over body selection."""
+
+
+class StreamedMarkdownMessage(GuideFoldMixin, FoldGap, ProcessMember):
     """A transcript message whose markdown body can stream in.
 
     Holds what streaming needs and what keeps it cheap: the body catches up at
@@ -778,11 +862,27 @@ class StreamedMarkdownMessage(FoldGap, ProcessMember):
     def _new_body(self) -> VirtualizedMarkdown:
         """The markdown body, built from the current text, for :meth:`compose`."""
         self._body_freeze_epoch = current_gc_freeze_epoch()
-        self._md_widget = VirtualizedMarkdown(self.text)
+        self._md_widget = _MessageMarkdown(self.text)
         self._body_parse = None
         # The body starts from the current text, so a queued sync has nothing to hand it.
         self._body_stale = False
         return self._md_widget
+
+    def guide_surface(self) -> Widget | None:
+        return self._md_widget if self.takes_fold_gap() and self._shows_body() else None
+
+    def guide_title(self) -> Widget:
+        return self.query_one(_AgentHeader)
+
+    def can_toggle_from_guide(self) -> bool:
+        return self._is_final or isinstance(self, ThinkingMessage)
+
+    def fold_from_guide(self) -> None:
+        if self.can_toggle_from_guide():
+            self.collapsed = not self.collapsed
+
+    def on__agent_header_clicked(self) -> None:
+        self.fold_from_guide()
 
     def _refresh_header(self) -> None:
         """Show the header as the message's state now reads (collapsed, timestamp)."""
@@ -863,6 +963,7 @@ class StreamedMarkdownMessage(FoldGap, ProcessMember):
 
     def watch_collapsed(self, collapsed: bool) -> None:
         if collapsed:
+            self.clear_guide_hover()
             note_fold(self)
         body = self._md_widget
         if body is not None:
@@ -882,6 +983,11 @@ class StreamedMarkdownMessage(FoldGap, ProcessMember):
         """
         self.run_worker(self._sync_folded_body, group="folded-body")
 
+    async def wait_for_replay_body(self) -> None:
+        """Finish opening a cold message before the archive page is shown."""
+        if not self.collapsed and not self._shows_body() and self._builds_body_on_opening():
+            await self._sync_folded_body()
+
     def stream_update(self, text: str, is_final: bool = False) -> None:
         """Update the message text (for streaming).
 
@@ -894,6 +1000,8 @@ class StreamedMarkdownMessage(FoldGap, ProcessMember):
         self._source_text = text
         self._body_stale = True
         self._is_final = is_final
+        if self._md_widget is not None:
+            self._md_widget.set_streaming(not is_final)
         if is_final:
             self._sync_body()
             self.remove_class("--streaming")
@@ -969,10 +1077,11 @@ class StreamedMarkdownMessage(FoldGap, ProcessMember):
                 # Built empty and handed the text once mounted: built with it, its mount would wait for the text's
                 # parse, and so would its removal. Until then it is no body to hand streamed text to.
                 epoch = current_gc_freeze_epoch()
-                body = VirtualizedMarkdown("")
+                body = _MessageMarkdown("")
                 body.display = False
                 await self.mount(body)
                 self._md_widget = body
+                body.set_streaming(not self._is_final)
                 self._body_freeze_epoch = epoch
                 self._body_stale = True
                 if self.collapsed or self._closing or self._pruning:
@@ -1031,9 +1140,7 @@ class StreamedMarkdownMessage(FoldGap, ProcessMember):
         line that then fits again. Noted as a fold, the shrink shows in the
         panel's arrangement measuring it; a view that follows the bottom would
         otherwise hold it a frame, in case the rows came back, and show the row
-        blank under the transcript's last line. The gap below it is not its
-        text's: it goes as an entry comes below it, whose rows the view then
-        follows down.
+        blank under the transcript's last line.
         """
         height = super()._content_rows(container, viewport, width)
         measured = self._measured_rows
@@ -1069,9 +1176,8 @@ class AgentMessage(StreamedMarkdownMessage):
         border-left: thick $tui-border-neutral-gray $border-opacity;
         color: $text-muted;
     }
-    /* Text between tool calls, as thinking and tool groups: its guide meets theirs, a blank row below it. While it
-       streams, it keeps an answer's spacing, so an answer it turns out to be does not move as it ends. */
-    AgentMessage.--intermediate {
+    /* Provisional text and text between tool calls share the process rows' spacing and guide. */
+    AgentMessage.--intermediate, AgentMessage.--provisional {
         margin: 0;
         border-left: solid $tui-border-neutral-gray $border-opacity;
     }
@@ -1082,7 +1188,8 @@ class AgentMessage(StreamedMarkdownMessage):
        the label, and a blank row under it, as under an open tool group's calls. The guide is the body's, so the
        message keeps no vertical gutter and its chrome rows stay one shared strip. An answer's text stays under
        its arrow. */
-    AgentMessage.--intermediate > VirtualizedMarkdown {
+    AgentMessage.--intermediate > VirtualizedMarkdown,
+    AgentMessage.--provisional > VirtualizedMarkdown {
         padding: 0 0 1 3;
         border-left: solid $tui-border-neutral-gray $border-opacity;
     }
@@ -1093,6 +1200,10 @@ class AgentMessage(StreamedMarkdownMessage):
     }
     AgentMessage .fold-row-header > .fold-row-header--preview {
         color: $text;
+    }
+    AgentMessage.--provisional .fold-row-header > .fold-row-header--label,
+    AgentMessage.--provisional .fold-row-header > .fold-row-header--preview {
+        color: $text-muted;
     }
     AgentMessage.--compressed {
         border-left: thick $tui-border-neutral-100 $border-opacity;
@@ -1115,6 +1226,11 @@ class AgentMessage(StreamedMarkdownMessage):
         overflow-y: hidden;
     }
     """
+
+    @property
+    def is_structured_completion(self) -> bool:
+        """The check mark a turn ends with when it completed with structured output instead of a reply."""
+        return self._is_structured_completion
 
     @property
     def is_process_final(self) -> bool:
@@ -1140,6 +1256,7 @@ class AgentMessage(StreamedMarkdownMessage):
         segment_ids: Iterable[str] = (),
         is_status: bool = False,
         collapsed: bool = False,
+        provisional: bool = False,
     ) -> None:
         self.is_status = is_status
         """Persisted lifecycle prose is not an agent's successful final answer."""
@@ -1151,6 +1268,13 @@ class AgentMessage(StreamedMarkdownMessage):
         self._is_structured_completion = is_structured_completion
         self._ts = timestamp
         self._duration_ms = duration_ms
+        self._provisional = provisional
+        """A single progress row while the main turn is still writing."""
+        self._reply_progress: StreamTokens | None = StreamTokens() if provisional else None
+        if self._reply_progress is not None:
+            self._reply_progress.note(text, time.monotonic())
+        self._reply_progress_timer: Timer | None = None
+        self._defer_body = provisional
         cls = ""
         if is_intermediate:
             cls = "--intermediate"
@@ -1161,10 +1285,10 @@ class AgentMessage(StreamedMarkdownMessage):
         if not is_final:
             # Muted until the text is known to be the answer, not text before tool calls.
             cls = f"{cls} --streaming".strip()
+        if provisional:
+            cls = f"{cls} --provisional".strip()
         super().__init__(text, is_final=is_final, classes=cls)
-        if collapsed and self.foldable:
-            # Built complete between tool calls, as the main chat's replay builds it: folded to its row, as replayed
-            # thinking. Before mount, and without the watcher.
+        if provisional or (collapsed and self.foldable):
             self.set_reactive(StreamedMarkdownMessage.collapsed, True)
 
     @property
@@ -1172,17 +1296,22 @@ class AgentMessage(StreamedMarkdownMessage):
         """Text between tool calls folds once complete; an answer never folds with its turn."""
         return self._is_final and self._is_intermediate
 
+    @property
+    def is_provisional(self) -> bool:
+        return self._provisional
+
     def takes_fold_gap(self) -> bool:
         # An answer keeps its margins instead.
-        return self._is_intermediate
+        return self._is_intermediate or self._provisional
 
     def ends_folded(self) -> bool:
-        return self._is_intermediate and not self._shows_body()
+        return self.takes_fold_gap() and not self._shows_body()
 
     def _builds_body_on_opening(self) -> bool:
-        # Text between tool calls, as thinking; an answer folded by hand keeps its body up to date. Folded as the turn
-        # goes on past it, the body it streamed in stays: removing it would lay the transcript out once more.
-        return self._is_intermediate
+        return self._is_intermediate or self._defer_body
+
+    def can_toggle_from_guide(self) -> bool:
+        return self._provisional or super().can_toggle_from_guide()
 
     @property
     def profile_name(self) -> str:
@@ -1209,9 +1338,11 @@ class AgentMessage(StreamedMarkdownMessage):
         with MessageHeaderRow():
             yield _AgentReplyHeader(
                 self._copy_label(),
-                None if self._is_intermediate else self._header_text(),
+                None if self.takes_fold_gap() else self._header_text(),
                 collapsed=self.collapsed,
-                text=self._source_text,
+                text=self._source_text[:PREVIEW_SOURCE_CHARS] if not self._provisional else "",
+                label=(_REPLYING_LABEL if self._provisional else AGENT_LABEL).bind(),
+                detail=_stream_progress_detail(self._reply_progress),
             )
             copy_button = MessageCopyButton(
                 tooltip=self._render_message(_AGENT_RESPONSE_COPY_TOOLTIP.bind()),
@@ -1227,17 +1358,49 @@ class AgentMessage(StreamedMarkdownMessage):
     def _refresh_header(self) -> None:
         with contextlib.suppress(NoMatches):
             header = self.query_one(_AgentReplyHeader)
-            if self._is_intermediate:
-                header.show(collapsed=self.collapsed, text=self._source_text)
+            if self._provisional:
+                header.show(
+                    collapsed=self.collapsed,
+                    text="",
+                    label=_REPLYING_LABEL.bind(),
+                    detail=_stream_progress_detail(self._reply_progress),
+                )
+            elif self._is_intermediate:
+                header.show(
+                    collapsed=self.collapsed, text=self._source_text[:PREVIEW_SOURCE_CHARS], label=AGENT_LABEL.bind()
+                )
             else:
-                header.show_reply(self._header_text())
+                header.show_reply(self._header_text(), self._copy_label())
+
+    def refresh_labels(self) -> None:
+        """Show its header and copy action in the current language, in place."""
+        self._refresh_header()
+        _relabel_copy_buttons(self, _AGENT_RESPONSE_COPY_TOOLTIP)
 
     def _on_final(self) -> None:
+        self._reply_progress = None
+        self._stop_reply_progress_timer()
         self._show_copy_button_if_ready()
 
-    def on__agent_header_clicked(self) -> None:
-        if self._is_final:
-            self.collapsed = not self.collapsed
+    def on_show(self) -> None:
+        if self._provisional and self._reply_progress_timer is None:
+            self._refresh_header()
+            self._reply_progress_timer = self.set_interval(1.0, self._tick_reply_progress)
+
+    def on_hide(self) -> None:
+        self._stop_reply_progress_timer()
+
+    def on_unmount(self) -> None:
+        self._stop_reply_progress_timer()
+
+    def _stop_reply_progress_timer(self) -> None:
+        if self._reply_progress_timer is not None:
+            self._reply_progress_timer.stop()
+            self._reply_progress_timer = None
+
+    def _tick_reply_progress(self) -> None:
+        if self._provisional and is_widget_shown_on_active_screen(self):
+            self._refresh_header()
 
     def set_timestamp(self, timestamp: str, *, duration_ms: int | None = None) -> None:
         """Update the header timestamp, and how long the turn took to this answer (*duration_ms*) when given."""
@@ -1273,10 +1436,12 @@ class AgentMessage(StreamedMarkdownMessage):
         payload = self.format_agent_response_copy()
         if not payload.strip():
             return
-        copy_text_to_clipboards(self.app, payload)
+        dispatched = copy_text_to_clipboards(self.app, payload)
         localizer = widget_localizer(self)
-        self.notify(
+        notify_after_copy(
+            self,
             render_str(localizer, _AGENT_RESPONSE_COPIED.bind()),
+            dispatched=dispatched,
             title=render_str(localizer, COPIED_TITLE.bind()),
             timeout=2,
             markup=False,
@@ -1289,12 +1454,31 @@ class AgentMessage(StreamedMarkdownMessage):
             return
         self.copy_agent_response()
 
+    def append_text(self, text: str) -> None:
+        if self._reply_progress is None:
+            super().append_text(text)
+            return
+        self._reply_progress.note(text, time.monotonic())
+        super().stream_update(self._source_text + text)
+
     def stream_update(
         self, text: str, is_final: bool = False, *, timestamp: str = "", duration_ms: int | None = None
     ) -> None:
         """Update the message text (for streaming); a *timestamp* and *duration_ms* go in the header first."""
         self.set_timestamp(timestamp, duration_ms=duration_ms)
+        was_provisional = self._provisional
+        if is_final and was_provisional:
+            self._provisional = False
+            self.remove_class("--provisional")
+            if not self._is_intermediate:
+                # On an interruption the visible partial answer stays and opens where it was.
+                self.collapsed = False
+        elif was_provisional:
+            self._reply_progress = StreamTokens()
+            self._reply_progress.note(text, time.monotonic())
         super().stream_update(text, is_final)
+        if was_provisional:
+            self._refresh_header()
 
     def settle_intermediate(self, *, folded: bool = False) -> None:
         """End streaming as text the agent wrote between tool calls: muted, under a fold row header, no copy button.
@@ -1307,6 +1491,19 @@ class AgentMessage(StreamedMarkdownMessage):
             self.collapsed = True
         self.stream_update(self._source_text, is_final=True)
         self._refresh_header()
+        self._notify_live_status()
+
+    @property
+    def live_status_animates(self) -> bool:
+        return False
+
+    def live_status(self) -> LiveStatus:
+        preview = text_preview(self._source_text)
+
+        def render(title: RunningTitle, _width: int, _animated: bool) -> Text:
+            return Text(preview, style=title.text_style_of("liveprocessrow--text"))
+
+        return render
 
 
 class ThinkingMessage(StreamedMarkdownMessage):
@@ -1412,20 +1609,21 @@ class ThinkingMessage(StreamedMarkdownMessage):
         else:
             self._progress.note(text, time.monotonic())
             super().stream_update(updated)
+            self._notify_live_status()
 
     def stream_update(self, text: str, is_final: bool = False) -> None:
         if is_final:
             super().stream_update(text, is_final=True)
-            return
-        if self._progress is not None and text.startswith(self._source_text):
+        elif self._progress is not None and text.startswith(self._source_text):
             self._progress.note(text[len(self._source_text) :], time.monotonic())
             super().stream_update(text)
-            return
-        # Replacing the text starts a fresh estimate. The live renderer appends deltas directly.
-        self._progress = StreamTokens()
-        self._progress.note(text, time.monotonic())
-        super().stream_update(text)
-        self._refresh_header()
+        else:
+            # Replacing the text starts a fresh estimate. The live renderer appends deltas directly.
+            self._progress = StreamTokens()
+            self._progress.note(text, time.monotonic())
+            super().stream_update(text)
+            self._refresh_header()
+        self._notify_live_status()
 
     def on_show(self) -> None:
         self._composited = True
@@ -1439,16 +1637,6 @@ class ThinkingMessage(StreamedMarkdownMessage):
     def _tick_progress(self) -> None:
         if self._header is not None and is_widget_shown_on_active_screen(self._header):
             self._refresh_header()
-
-    def _progress_detail(self) -> MessageRef | None:
-        progress = self._progress
-        if progress is None or not self._composited or not self.collapsed or not progress.tokens:
-            return None
-        tokens = format_token_count(progress.tokens)
-        speed = progress.speed(time.monotonic())
-        if speed is None:
-            return _THINKING_TOKENS.bind(count=progress.tokens, tokens=tokens)
-        return _THINKING_SPEED.bind(count=progress.tokens, tokens=tokens, speed=speed)
 
     def _sync_progress_timer(self) -> None:
         if self._composited and self.collapsed and self._progress is not None:
@@ -1466,15 +1654,46 @@ class ThinkingMessage(StreamedMarkdownMessage):
             collapsed=self.collapsed,
             text=self._source_text if self._is_final else "",
             label=self._label_ref(),
-            detail=self._progress_detail(),
+            detail=_stream_progress_detail(self._progress) if self._composited and self.collapsed else None,
         )
 
     def _on_final(self) -> None:
         self._progress = None
         self._refresh_header()
 
-    def on__agent_header_clicked(self) -> None:
-        self.collapsed = not self.collapsed
+    @property
+    def live_status_animates(self) -> bool:
+        return self._progress is not None
+
+    def live_status(self) -> LiveStatus:
+        label_ref = self._label_ref()
+        progress = self._progress
+        frozen_detail = _stream_progress_detail(progress)
+        preview = text_preview(self._source_text) if self._is_final else ""
+
+        def render(title: RunningTitle, _width: int, animated: bool) -> Text:
+            localizer = widget_localizer(title)
+            label = render_str(localizer, label_ref)
+            style = title.text_style_of("liveprocessrow--thought")
+            detail = _stream_progress_detail(progress) if animated else frozen_detail
+            if detail is not None:
+                return Text.assemble((label, style), render_str(localizer, detail))
+            if preview:
+                prefix = render_str(localizer, FOLDED_LABEL.bind(label=label))
+                return Text.assemble((prefix, style), preview)
+            return Text(label, style=style)
+
+        return render
+
+
+def _stream_progress_detail(progress: StreamTokens | None) -> MessageRef | None:
+    if progress is None or not (count := progress.tokens):
+        return None
+    tokens = format_token_count(count)
+    speed = progress.speed(time.monotonic())
+    if speed is None:
+        return _THINKING_TOKENS.bind(count=count, tokens=tokens)
+    return _THINKING_SPEED.bind(count=count, tokens=tokens, speed=speed)
 
 
 def folds_with_turn(widget: Widget) -> TypeGuard[ThinkingMessage | AgentMessage]:
@@ -1482,12 +1701,14 @@ def folds_with_turn(widget: Widget) -> TypeGuard[ThinkingMessage | AgentMessage]
     return isinstance(widget, ThinkingMessage) or (isinstance(widget, AgentMessage) and widget.foldable)
 
 
-async def remove_withdrawn_answer(container: Widget, segment_ids: Iterable[str]) -> None:
-    """Remove *container*'s agent messages that show any of *segment_ids*: an answer a retry asks for again."""
+async def remove_withdrawn_answer(container: Widget, segment_ids: Iterable[str]) -> list[AgentMessage]:
+    """Remove and return *container*'s agent messages that show any of *segment_ids*."""
     withdrawn = frozenset(segment_ids)
-    await remove_all_shielded(
+    removed = [
         child for child in container.children if isinstance(child, AgentMessage) and child.segment_ids & withdrawn
-    )
+    ]
+    await remove_all_shielded(removed)
+    return removed
 
 
 class SystemMessage(Static):
