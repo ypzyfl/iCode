@@ -774,6 +774,10 @@ async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.
         def show_queue_status(self, position: int, queue_size: int = 0) -> None:
             shown.append((position, queue_size))
 
+        async def drop_retry_note(self) -> None:
+            # The handler retires a trailing retry card before the queue note takes over; this chat has none.
+            return None
+
     handler = object.__new__(BackendEventHandler)
     handler._presenter = _Presenter()  # type: ignore[attr-defined]
     handler._state = SimpleNamespace(run=SimpleNamespace(agent_running=True))  # type: ignore[attr-defined]
