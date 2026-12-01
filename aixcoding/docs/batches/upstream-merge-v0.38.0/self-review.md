@@ -176,3 +176,28 @@
 - 未修项：无。
 - 收敛判定：**两位评审 AI 均已收敛**（第 1 位 1 轮；第 2 位 3 轮）。待责任人签认本文件 → `--closure`
   转绿 → PR 双 CI 全绿为最终验收证据。
+
+## 2026-12-01 品牌化专项复盘增补（E8/E9，`C187`/`C188`）+ C057/C058 退役——定向评审已通过
+
+- 来源：责任人提问"上游 0.35.2→0.38.0 有无新增需品牌化的点"。复盘见 verification §17.1：上游单源
+  `APP_DISPLAY_NAME` 自动覆盖区间 +8 引用；硬编码 20 行逐行分类后唯一用户可见遗漏 =
+  `prompt_migration.py:101` 的 `raise OSError` 消息；核查发现上游 0.36–0.38 新增测试
+  `test_builtin_prompts.py:537` 精确断言该文本，须同步（与 E1–E4 同性质）。
+- 裁决：责任人选 (a) 作为 PR #158 追加 commit 现在补（R2 增补 + design 重签 + 定向复审）。
+- 实施：R2 先登记 → design 第四次重签（2026-12-01）→ 落码。`--strict` 137/212/23/25；R2/R3 OK；
+  品牌 27 passed；上游 50 passed；新锚定 `test_c187_…` 真实触发 `OSError`，vacuous 自证通过。
+- AI 自查：design 阶段的"`-G iCode` 全区间筛查"实际只做了粗筛，本处因无品牌断言覆盖而漏到复盘；
+  系统性对策已留痕（verification §17.2），是否纳入 UPGRADE-RUNBOOK §3 待责任人裁决。
+- 收敛判定：**待定向复审**（增量包 `fork/temp/2026-12-01-upstream-merge-v0.38.0-e8e9-delta.txt`）。
+
+## 2026-12-01 PR #158 peer review 与 C057/C058 退役（记录档追加，不触发重签）
+
+- 两位 peer reviewer（head `452fa7c1`）均 Request changes，唯一阻塞 B1 = manifest 漂移，已由 `f96823c1`
+  修复；两位均确认 6 个 self-review blocker 修复成立、19 冲突文件处置正确、治理门禁通过。
+- reviewer 2 发现 2：**B9 与 C053 判断标准不一致**——上游 0.38.0 两处都已无产品自引用，C053 退役而 B9
+  却重新插回产品名。**成立**。责任人选 (a) 退役 C057/C058，并确立原则"退役即回退到零上游改动"。
+- 落码后：三退役点零上游改动核对通过；`--strict` 135/210/23/27；品牌 27 passed（新增负向守卫，vacuous
+  自证通过）；skills 191 passed；R2/R3 OK；manifest 守卫 0 reopened。
+- AI 自查：B9 处置时按品牌替换惯性执行，未重新审视"上游是否仍有自引用"这一前提——与 §17.2 品牌化
+  复盘发现 `prompt_migration.py` 遗漏同源：**对上游改动过的文案，须先判断前提是否仍成立，再决定替换或退役**。
+- 遗留（责任人已裁决）：`extensions.py:495` 随 branding 后续批次；C5 分发身份不立项（不走 pip/PyPI）。

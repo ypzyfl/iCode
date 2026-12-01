@@ -4,11 +4,13 @@
 
 ## 状态
 
-**文档闭环完成（`--closure` OK），停等 git 写操作逐条授权（2026-12-01）**：
-两位评审 AI 收敛（Deepseek 1 轮 / Kimi 3 轮）；self-review 已签认；design 2026-12-01 已确认。
-全部门禁绿：`--strict` 135/210/23/25、R2/R3（base `1fe4b1cd`）OK、ruff、check_docs、closure。
-全量四轮 exit 1（22 环境类，与第三轮逐项一致，选项 B 口径留档）。
-待办：commit message 呈报 → `git add`（分步）→ `git commit` → `git push` → PR 双 CI 全绿终验。
+**E8/E9 + C057/C058 退役已落码，strict 收敛 135/210/23/27，停等 git 授权（2026-12-01）**：
+PR #158 两位 peer review 阻塞项 B1（manifest 漂移）已由 `f96823c1` 修复；非阻塞项已处置（plan/design/
+哈希口径修正）。reviewer 2 指出 B9 与 C053 判断标准不一致 → 责任人选 (a) 退役 C057/C058，落码后
+三退役点全部回退到零上游改动（`context_management.py` / `provider.py` 零净差，`adapter.py` 品牌定制 0）。
+E8/E9（C187/C188）+ 退役后：`--strict` 135/210/23/27，R2/R3 OK，品牌 27 passed，skills 191 passed，
+manifest 守卫 0 reopened。两份 design 已重签。
+待办：git add / commit / push（逐条授权）→ 更新 PR 描述（需求完成情况 / 回滚 / 证据留档说明）→ 双 CI 终验。
 
 ## 评审记录
 
@@ -115,13 +117,15 @@
 - [x] 各定制点 anchor/risk 重评（预期 A6 / B11 两处文字漂移，符号未变）
 - [x] 双 AI 自审（Deepseek-V4-Pro 独立评审 2 轮：方案评审 + 实现评审 1 轮收敛）→ self-review.md 草案已落盘
 - [x] 责任人签认 self-review.md（2026-12-01；`check_docs --closure` OK）
-- [ ] "该做未做"复查 → 逐条申请 add / commit → 汇报合并代价实证，供责任人裁决后续路线
+- [x] "该做未做"复查（2026-12-01，8 项全过）→ 逐条授权完成：merge commit `452fa7c1`、manifest 刷新
+      `f96823c1`（修 Upstream CI architecture 失败）已推送，PR #158 已建 → 合并代价实证见 verification
+      §4/§11/§13，待 PR 双 CI 全绿终验
 
 ## 挂起与备忘
 
-- **`C053` 退役候选**：上游 0.38.0 压缩 `_INSTRUCTIONS` 后无 `iCode` 字面量、无产品自引用句，
-  我方 `{APP_DISPLAY_NAME}` 替换失去落点。removal_condition「随 C050」，去留随品牌组裁决。
-  裁决前登记行不动；若退役须在 `branding-and-command/design.md` 退役记录落档并重签。
+- **`C053` 退役（已裁决，2026-11-30）**：上游 0.38.0 压缩 `_INSTRUCTIONS` 后无 `iCode` 字面量、无产品
+  自引用句，我方 `{APP_DISPLAY_NAME}` 替换失去落点。removal_condition「随 C050」；责任人裁决退役，
+  已在 `branding-and-command/design.md` 退役记录落档并重签（2026-11-30）。
 - **同事解法不采纳项（留档）**：①`context_management.py` / `documentation.py` 保留我方旧长文案
   = 回退上游有意的提示词压缩；②`trajectory_wait_manifest.json` 手工合并 = 违反守卫生成契约。
 - **D1 新增定制点 `C181`**（旧式编号，升级批次先例）：上游 0.37 新增

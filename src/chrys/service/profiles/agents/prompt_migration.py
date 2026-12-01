@@ -13,6 +13,7 @@ from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from chrys.foundation.branding import APP_DISPLAY_NAME
 from chrys.foundation.platform.files import (
     atomic_write_owner_only_text,
     digest_bytes,
@@ -97,8 +98,9 @@ def _read_plan(path: Path) -> list[_Entry]:
             raise ValueError("invalid journal document")
         version = data.get("version")
         if type(version) is int and version > 1:
+            # AIxCoding branding: prompt migration journal version error
             raise OSError(
-                f"Builtin prompt migration journal version {version} requires a newer iCode version; "
+                f"Builtin prompt migration journal version {version} requires a newer {APP_DISPLAY_NAME} version; "
                 "the journal and original profiles were preserved."
             )
         if type(version) is not int or version != 1:

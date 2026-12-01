@@ -159,6 +159,13 @@ marker 文本与 A7 同文本（`AIxCoding queue-progress: test double accepts t
 | B7 | `src/chrys/service/profiles/agents/builtins/Code.yaml`（身份句） | `C060` | 我方：`You are an expert coding assistant named "AIxCoding". You help users write…`（0.35.2 句式）；上游：`You are iCode, a coding assistant. Deliver the requested change and evidence…` | **采用上游新句 + 最小品牌替换**：`You are a coding assistant named "AIxCoding". Deliver the requested change and evidence that it works. …`（其余句子逐字保留上游） | 可参照（同事即此解） | 2（不变） |
 | B8 | `src/chrys/service/profiles/agents/builtins/QA.yaml`（身份句） | `C061` | 同 B7 | `You are a read-only assistant named "AIxCoding" for questions about code, architecture, and usage. …`（其余逐字保留上游） | 可参照（同事即此解） | 2（不变） |
 | B9 | `src/chrys/service/skills/adapter.py`（`SKILLS_STATIC_PROMPT` 约束段） | `C057` | 我方：上游旧文案中 `user's file/network/process privileges` → `{app}` 占位符；上游：整段压缩重写 | **采用上游新文案 + 占位符**：上游新句 `scripts retain the user's file/network/process privileges and most environment variables` → `…and most of the {app} process environment variables` | 可参照（同事即此解） | 1（不变） |
+
+> **B9 实施核对结果（2026-12-01，PR #158 peer review 发现与 C053 判断标准不一致，责任人选 (a) 退役）**：上游 0.38.0 新句
+> `…and most environment variables.` **无 `iCode`、无产品自引用**——与 B5/C053 同一前提（"上游无自引用则需求在上游层面自然
+> 满足"）。C4 在该句重新插回 `of the {app} process` 属品牌替换惯性，与 C053 退役逻辑不一致。**处置改为采用上游原文**：
+> `adapter.py` 该句恢复上游原文、删 marker；`provider.py` 两次 `.format()` 去掉 `app=`、删 `APP_DISPLAY_NAME` import 与 marker；
+> 定制测试 `test_c057_c058_skill_prompt_probe_and_render_bind_app` 删除；`C057`/`C058` 移入 `branding-and-command/design.md`
+> 退役记录（该 design 按 R10 重签）。上文"采用上游新文案 + 占位符"与对比五第 2 条作废。
 | B10 | `src/chrys/service/skills/adapter.py`（`_collect_skill_paths` docstring） | `C163-C166` | 我方：`Auto-loaded locations, in scan order (first root wins name clashes):` + 两条 `.aixcoding` 根说明；上游：仍为 `Auto-loaded locations:` | **保留我方句式**（我方新增了扫描顺序语义，上游未改此句），docstring 中 `.aixcoding` 两条说明 auto-merge 通过 | 可参照（同事即此解） | 4（不变，含函数体 2 处） |
 | B11 | `src/chrys/service/skills/adapter.py`（`create_skills_provider` 签名与 docstring） | 同上 | 我方：`project_skills_enabled` 参数 + docstring 补 `.aixcoding/skills` 说明；上游：拆出 `_prepare_skill_paths(config, runtime, *, workdir_skills_enabled)` 新函数，参数**更名** `project_` → `workdir_` | **采用上游新结构**（`_prepare_skill_paths` 签名 + docstring），核对我方 `.aixcoding` 说明句是否仍适用于新 docstring（上游新 docstring 较短，若无合适落点则不强行插入——该说明为纯注释、非登记 marker）；**`workdir_skills_enabled` 更名须同步核对** `cwd_aixcoding_skill_paths(config, runtime)` 签名（定制包内，上游不可见）与 `_collect_skill_paths` 调用是否仍传 `project_skills_enabled=`（上游已改，auto-merge 通过的部分需核对无 `TypeError`） | 可参照（同事即此解） | — |
 | B12 | `tests/app/cli/test_approvals.py`（usage 断言） | `C097` | 我方：`assert …startswith("usage: aixcoding-cli approval ")`；上游：改为先取 `help_text` 再断言 4 项（含 `--workspace` / `--workdir DIR` / `not --project`） | **采用上游新断言块 + 品牌替换**：`help_text.startswith("usage: aixcoding-cli approval ")`，其余 3 项上游断言逐字保留 | 可参照（同事即此解） | 1（不变） |
@@ -212,15 +219,15 @@ marker 文本与 A7 同文本（`AIxCoding queue-progress: test double accepts t
 ## 上游改动清单（R2）
 
 **本批次我方对上游文件的改动 = merge 冲突解 19 文件（A/B/C 组）+ 语义适配 1 文件（D 组）+
-全量验证后增补 5 文件（E 组，上游 `tests/`）= 25 文件**。A/B/C 组全部落在
-既有在册定制点（27 个登记 id）；新增定制点 **6 个**（`C181`–`C186`，全部为上游 `tests/` 文件）。
+全量验证后增补 5 文件（E 组，上游 `tests/`）+ 品牌化专项复盘增补 2 文件（E8/E9）= 27 文件**。
+A/B/C 组全部落在既有在册定制点（27 个登记 id）；新增定制点 **8 个**（`C181`–`C188`，除 `C187` 为上游 `src/` 外全部为上游 `tests/` 文件）。
 **已裁决路径**（2026-11-30 两轮签认）strict 终态 → **135 行 / 210 marker / 23 design /
 25 退役**（−1 `C053` 退役 +6 新增，design 数 +1 因本批次首次有登记行）。逐文件"改什么 / 几行"即上表「干跑实测」A/B/C/D 四组的"处置意见"列，预估行数：
 
 | 文件 | 改什么（相对上游 `1fe4b1cd` 的净效果） | 预估行数 | 标记注释位置 |
 |---|---|---|---|
 | `src/chrys/orchestration/engine/build/construction.py` | 插入 queue_progress import 2 行（marker + import）+ `on_queue_status=` 实参 1 行 + 绑定说明注释 2 行（Kimi-K3.1-Pro blocker 1：publisher 改绑 `target.session_id`，与同函数 `build_agent_fn(session_id=target.session_id)` 一致；上游 0.38.0 新增 `target = staged.restore_session or session`） | +6 | 既有 `AIxCoding queue-progress: publish queue status` |
-| `src/chrys/orchestration/session_host.py` | 插入 GatewayQueueStatus import 2 行（含 marker） | +2 | 既有 `AIxCoding queue-progress: headless event type` |
+| `src/chrys/orchestration/session_host.py` | 插入 GatewayQueueStatus import 2 行（含 marker）+ auto-merge 带入的 `_HEADLESS_RUN_EVENT_TYPES` 白名单 marker 3 行 | +5（实测净差；设计期预估 +2） | 既有 `AIxCoding queue-progress: headless event type` |
 | `src/chrys/service/llm/clients.py` | `create_client` 签名加 `on_queue_status` 1 行（含 marker 2 行）+ 其余透传（auto-merge） | +21/−1（= 我方现净差） | 既有 `AIxCoding queue-progress: client factory passthrough` ×5 |
 | `src/chrys/app/cli/progress.py` | 插入 queue_line import 2 行 + `TurnProgress.handle` 体内 4 行（auto-merge） | +15 | 既有 `AIxCoding queue-progress: CLI line` ×6 |
 | `src/chrys/app/acp/server.py` | 插入 2 处 import 4 行 + 白名单/分支/重置 3 行（auto-merge） | +18 | 既有 `AIxCoding queue-progress: ACP notification` ×5 |
@@ -233,19 +240,21 @@ marker 文本与 A7 同文本（`AIxCoding queue-progress: test double accepts t
 | `src/chrys/service/context/providers/documentation.py` | 上游新文案品牌替换 5 处（prefix 第 1 行 ×2、第 2 行 ×2、后段 `checkout` ×1）+ import 1 行 + 2 marker | +6/−3（实测净差；设计期预估 +11/−5） | 既有 `AIxCoding branding: LLM prompt self-reference` / `prompt tail self-reference` |
 | `src/chrys/service/profiles/agents/builtins/Code.yaml` | 身份句品牌替换 1 行 + marker 1 行 | +2/−1 | 既有 `AIxCoding branding: built-in agent self-reference` |
 | `src/chrys/service/profiles/agents/builtins/QA.yaml` | 同上 | +2/−1 | 同上 |
-| `src/chrys/service/skills/adapter.py` | marker 1 行 + `{app}` 占位 1 处 + docstring 句式 + `.aixcoding` 根接入（auto-merge） | +29/−2 | 既有 `AIxCoding branding: skill trust notice placeholder` / `AIxCoding skills: …` ×4 |
+| `src/chrys/service/skills/adapter.py` | marker 1 行 + `{app}` 占位 1 处 + docstring 句式 + `.aixcoding` 根接入（auto-merge） | +28/−3（实测净差；设计期预估 +29/−2，B9 修复后） | 既有 `AIxCoding branding: skill trust notice placeholder` / `AIxCoding skills: …` ×4 |
 | `tests/app/cli/test_approvals.py` | usage 断言品牌替换 1 行 + marker 1 行 | +2/−1 | 既有 `AIxCoding branding: approval usage line` |
 | `tests/app/cli/test_hooks.py` | 提示文案品牌替换 2 行 + marker | +4/−2 | 既有 `AIxCoding branding: hook validate hint text` ×2 |
 | `tests/app/tui/i18n/test_command_suggestions_i18n.py` | `/login` `/logout` 两行 + 上游 `/sessions` 新描述 | +9/−5 | 既有 `AIxCoding tui: /man index expectation …` ×8 |
 | `tests/architecture/trajectory_wait_manifest.json` | 守卫重新生成（不手工编辑） | 生成物 | 免 marker（JSON） |
-| **D1** `tests/support/initialization_build.py`（`C181`） | `_client()` 签名 `*` 后加 `on_queue_status: Any = None`（含 marker 1 行）+ `from typing import Any` | +3 | **新** `AIxCoding queue-progress: test double accepts the callback`（与 A7 同文本，不同文件） |
+| **D1** `tests/support/initialization_build.py`（`C181`） | `_client()` 签名 `*` 后加 `on_queue_status: Any = None`（含 marker 1 行）+ `from typing import Any` | +2（实测净差；设计期预估 +3） | **新** `AIxCoding queue-progress: test double accepts the callback`（与 A7 同文本，不同文件） |
 | **E1** `tests/app/cli/test_workspace_cli.py`（`C182`） | 第 46 行 usage 断言 `icode workspace add-folder` → `aixcoding-cli workspace add-folder` + marker | +1/−1 | **新** `AIxCoding branding: workspace usage line` |
-| **E2** `tests/app/cli/test_workspaces.py`（`C183`） | 第 412–415 行：argv[0] `icode` → `aixcoding-cli`（argparse prog 来源）、`program` 期望 `icode`/`icode run` → `aixcoding-cli`/`aixcoding-cli run` + marker | +1/−3 | **新** `AIxCoding branding: workspace usage line` |
+| **E2** `tests/app/cli/test_workspaces.py`（`C183`） | 第 412–415 行：argv[0] `icode` → `aixcoding-cli`（argparse prog 来源）、`program` 期望 `icode`/`icode run` → `aixcoding-cli`/`aixcoding-cli run` + marker（2 行注释） | +4/−3（实测净差；设计期预估 +1/−3） | **新** `AIxCoding branding: workspace usage line` |
 | **E3** `tests/app/tui/screens/test_fork_session_dialog.py`（`C184`） | 第 128/130 行 `f"icode -s {fork_id}"` → `f"aixcoding-cli -s {fork_id}"` ×2 + marker | +1/−2 | **新** `AIxCoding branding: fork command uses the user command` |
 | **E4** `tests/service/workspaces/test_registry.py`（`C185`） | 第 192 行 `newer version of iCode` → `AIxCoding` + marker | +1/−1 | **新** `AIxCoding branding: newer-version registry message` |
 | **E5** `tests/service/skills/test_adapter.py`（`C186`） | 新增 `_isolated_skills_config()` helper（5 行含 2 行 marker 注释），显式关闭**两级** aixcoding 根（`auto_load_aixcoding_user_skills=False, auto_load_aixcoding_cwd_skills=False`——评审 Kimi suggestion 5：HOME 根此前仅因假 platform 缺 `aixcoding_dir` 抛 `AttributeError` 被降级跳过，非设计意图）；两处精确列表断言的 `SkillsConfig(...)` 改用该 helper | +8/−2 | **新** `AIxCoding skills: the product-owned .aixcoding roots` |
 | **E6**（定制包，不占 R2） `src/chrys/service/aixcoding/llm_call_interception/installer.py` | `build_with_interception` 补 `follow_redirects: bool = True` / `enable_hooks: bool = True` 并透传 `current(...)`（上游 0.38.0 给 `_build_profile_http_client` 新增两参；`model_list.py` discovery 以 `enable_hooks=False` 直接调用，未透传即 `TypeError`）；**且 `enable_hooks=False` 时跳过 `_install_client_hooks`**（评审 Kimi blocker 2：上游契约 "Discovery disables redirects and all hooks"，探针实证此前仍装定制 hooks） | +8 | 既有定制点（`llm-call-interception` 批次） |
 | **E7**（定制测试，不占 R2） `aixcoding/tests/branding/test_branding_runtime.py` | `test_c051_c052` 改为锚定上游新文案品牌位置；新增 `test_c052_…_names_the_brand_checkout`；`test_c053_…` 改为负向锚定（退役守卫：`_INSTRUCTIONS` 既无 `iCode` 亦无 `AIxCoding`） | +9/−6 | — |
+| **E8** `src/chrys/service/profiles/agents/prompt_migration.py`（`C187`，2026-12-01 品牌化专项复盘增补） | 第 101 行 `raise OSError(f"…requires a newer iCode version; …")`——内置提示词迁移日志版本过新时的运行时错误，用户可见；改为 `{APP_DISPLAY_NAME}` 插值 + `from chrys.foundation.branding import APP_DISPLAY_NAME` + marker | +3/−1 | **新** `AIxCoding branding: prompt migration journal version error` |
+| **E9** `tests/service/profiles/agents/test_builtin_prompts.py`（`C188`） | 第 537 行 `pytest.raises(OSError, match="version 2 requires a newer iCode version")`——上游 0.36–0.38 新增测试，精确断言 E8 的消息文本；品牌替换后同步改为 `AIxCoding` + marker | +1/−1 | **新** `AIxCoding branding: prompt migration error text` |
 
 merge 带入的上游自身变更（版本行、依赖钉版、`lxml`、CI、docs、src/tests 等）不属我方改动；
 R2/R3 以**合并后的新 merge-base**（merge commit 后 `git merge-base origin/main_iCode HEAD` =
@@ -285,7 +294,7 @@ R3 1149 error）。实测 base `1fe4b1cd`：R2 OK（105 上游净差文件全在
 
 ## 定制点登记预告
 
-本批次**新增 6 个定制点**（D1 `C181` + 全量验证暴露的 `C182–C186`），**1 处退役**（`C053`，随 C050 组）。
+本批次**新增 8 个定制点**（D1 `C181` + 全量验证暴露的 `C182–C186` + 品牌化专项复盘的 `C187–C188`），**3 处退役**（`C053` 随 C050 组；`C057`/`C058` 随 C050 组，2026-12-01 peer review 后裁决）。
 责任人 2026-11-30 签认裁决：①`C053` 退役 ②D1 新增定制点批准 ③anchor 文字漂移不修订源 design。
 **2026-11-30 追加（verification §8 四项裁决，均按 AI 建议处理）**：④品牌断言遗漏 4 处 →
 `C182–C185`；⑤`test_adapter.py` 隔离 fixture 补我方开关 → `C186`；⑥`installer.py` 签名漂移修复
@@ -293,7 +302,7 @@ R3 1149 error）。实测 base `1fe4b1cd`：R2 OK（105 上游净差文件全在
 本表因 R2 清单变更需责任人重签。
 
 > 登记表围栏已于签认后解除（2026-11-30）。所有 marker 均已落码，`--strict` 预期
-> **135 行 / 210 marker / 23 design / 25 退役**。
+> **135 行 / 210 marker / 23 design / 27 退役**（2026-12-01 E8/E9 增补 + C057/C058 退役后）。
 
 | id | 落点 | marker 锚 | 预期计数 | anchor | risk | removal_condition |
 |---|---|---|---|---|---|---|
@@ -303,6 +312,8 @@ R3 1149 error）。实测 base `1fe4b1cd`：R2 OK（105 上游净差文件全在
 | C184 | tests/app/tui/screens/test_fork_session_dialog.py | AIxCoding branding: fork command uses the user command | 1 | `test_tab_failure_keeps_full_command_and_replaces_the_open_action` 的 `#fork-session-command` 渲染与剪贴板断言（`f"aixcoding-cli -s {fork_id}"` ×2，相邻同特性共用一个 marker） | 低 | 随 C050/C103 |
 | C185 | tests/service/workspaces/test_registry.py | AIxCoding branding: newer-version registry message | 1 | `test_unreadable_registry_refuses_membership_write[newer-version]` 的 `registry_newer_version` 文案参数（上游硬编码 `newer version of iCode`） | 低 | 随 C050 |
 | C186 | tests/service/skills/test_adapter.py | AIxCoding skills: the product-owned .aixcoding roots | 1 | `_isolated_skills_config()` helper：`SkillsConfig(auto_load_aixcoding_user_skills=False, auto_load_aixcoding_cwd_skills=False, **overrides)`，被 `test_workspace_skill_paths_follow_workspace_gates_and_keep_unspecified_list` ×4 与 `test_workspace_skill_paths_read_workspace_and_alias_roots_once`（CI symlink 可用时运行，本机 skip）两处精确列表断言消费；上游 `_isolate_auto_skill_dirs` 只重定向 `config_dir` / `user_agents_dir`，其假 platform 无 `aixcoding_dir` / `app_data_dir` 字段——HOME 级根此前仅因 `AttributeError` 被 adapter 宽带降级跳过（非设计意图），本 helper 显式关闭两级根，隔离不再依赖异常降级（评审 Kimi-K3.1-Pro suggestion 5） | 低 | 随 C163-C166 / C161（两级 aixcoding 技能根退役，或上游 isolation fixture 扩展覆盖两级的 platform 字段时一并退役） |
+| C187 | src/chrys/service/profiles/agents/prompt_migration.py | AIxCoding branding: prompt migration journal version error | 1 | `_load_journal` 中 `version > 1` 分支的 `raise OSError(f"…requires a newer {APP_DISPLAY_NAME} version; …")`（内置提示词迁移日志版本过新；上游 0.36–0.38 新增，2026-12-01 品牌化专项复盘发现的区间唯一用户可见硬编码遗漏） | 低 | 随 C050 |
+| C188 | tests/service/profiles/agents/test_builtin_prompts.py | AIxCoding branding: prompt migration error text | 1 | `test_newer_journal_version_is_preserved_and_explained` 的 `pytest.raises(OSError, match=…)` 文本（精确断言 `C187` 的消息；上游 0.36–0.38 新增） | 低 | 随 C187 |
 
 D1 的 anchor **必须配行为锚定测试**（DEVELOPMENT.md §5：每个 anchor 至少一个真实调用所依赖上游
 符号、禁止 mock 该符号本身的测试）——merge 后 `tests/app/acp/test_workspace_sessions.py` 等
@@ -318,8 +329,8 @@ D1 的 anchor **必须配行为锚定测试**（DEVELOPMENT.md §5：每个 anch
 `C053` 行移入退役记录小节（id 永不复用），该 design 按 R10 重签（R2 清单变更）——重签由责任人
 本人执行，AI 移行后呈报。
 
-预期 strict 终态（已裁决路径，2026-11-30 实测收敛）：**135 行 / 210 marker / 23 design / 25 退役**
-（−1 `C053` 退役 +6 新增 `C181`–`C186`；design 数 +1 因本批次首次有登记行）。
+预期 strict 终态（已裁决路径，2026-12-01 E8/E9 增补 + C057/C058 退役后）：**135 行 / 210 marker / 23 design / 27 退役**
+（−3 `C053`/`C057`/`C058` 退役 +8 新增 `C181`–`C188`；design 数 +1 因本批次首次有登记行）。
 
 各登记点 anchor 描述漂移已知（`model-queue-progress:waiting-row-visibility` 的 anchor
 `ChatPanel._turn_waits` 函数体被上游重写，但符号名与签名未变；`C163-C166` 的
@@ -352,7 +363,7 @@ B3(a) 先例**提请责任人不修改**（marker 锚与计数不变，本节与
 | diagnostics（1） | `logs/screen.py` auto-merge 通过 |
 | ruff-test-exemptions（1） | `pyproject.toml` per-file-ignores 行存活 |
 | 其余（catalog-auth-gating / catalog-custom-coexist / environment-config / logging-coverage / logging-routing-fixes 等） | 落点区间零改动或 auto-merge 通过，无暴露 |
-| 机检兜底 | strict（135/210/23/25）+ `test_panel_anchor.py` + 定制全套 + `verify.py --smart`（合并结果上跑，升级 `--full`） |
+| 机检兜底 | strict（135/210/23/27）+ `test_panel_anchor.py` + 定制全套 + `verify.py --smart`（合并结果上跑，升级 `--full`） |
 
 ## 同事解法参照对照（`origin/main_aixcoding_cli_0.38.1 @8a38dd15`）
 
@@ -373,8 +384,9 @@ B3(a) 先例**提请责任人不修改**（marker 锚与计数不变，本节与
 1. **冲突点全清单 + 逐点处理意见**：干跑 27 hunk（上表 A/B/C）+ 语义冲突 1 处（D 组），merge 后
    按实际补全；auto-merge 语义核对点见"语义适配点"表；
 2. **定制化改变清单**：
-   - 需新增：**6 处**——D1 `C181`（上游严格签名夹具对齐我方 `on_queue_status` 形参）+
-     全量验证暴露的 `C182–C186`（上游 0.36–0.38 新增测试的硬编码品牌 ×4 / isolation fixture ×1），
+   - 需新增：**8 处**——D1 `C181`（上游严格签名夹具对齐我方 `on_queue_status` 形参）+
+     全量验证暴露的 `C182–C186`（上游 0.36–0.38 新增测试的硬编码品牌 ×4 / isolation fixture ×1）+
+     品牌化专项复盘的 `C187–C188`（上游 0.36–0.38 新增运行时错误消息 ×1 及其测试断言 ×1），
      详见 R2 表 E1–E5 与「定制点登记预告」；
    - 建议删除：预判 1 处退化候选（`C053`，B5），附上游实现 vs 我方需求对比：
      上游 0.38.0 的 `_INSTRUCTIONS` 压缩后已无"当用户询问 X 的提醒机制"自引用句，

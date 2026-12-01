@@ -534,7 +534,8 @@ def test_newer_journal_version_is_preserved_and_explained(tmp_path, completed):
     journal = tmp_path / ".builtin-prompt-migration.json"
     payload = json.dumps({"version": 2, "completed": completed, "entries": []})
     journal.write_text(payload)
-    with pytest.raises(OSError, match="version 2 requires a newer iCode version"):
+    # AIxCoding branding: prompt migration error text
+    with pytest.raises(OSError, match="version 2 requires a newer AIxCoding version"):
         registry.save(registry.get("Code"))
     assert source.read_bytes() == before
     assert journal.read_text() == payload

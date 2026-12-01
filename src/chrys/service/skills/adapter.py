@@ -48,7 +48,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# AIxCoding branding: skill trust notice placeholder
 SKILLS_STATIC_PROMPT = """\
 ## Skills
 The runtime catalog in a system reminder lists available skills and revisions.
@@ -64,8 +63,8 @@ not file or shell tools. Preserve names and directory prefixes exactly:
 ## Constraints
 Do not probe script existence; the runner resolves and validates paths and handles
 interpreters, timeouts, approval, and provenance. It is not a security sandbox:
-scripts retain the user's file/network/process privileges and most of the {app} process
-environment variables. Run executable skills only from trusted sources.
+scripts retain the user's file/network/process privileges and most environment
+variables. Run executable skills only from trusted sources.
 Scripts default to the primary workspace. For package-relative paths, use the
 catalog's absolute skill_dir; an explicit cwd must be absolute.
 """

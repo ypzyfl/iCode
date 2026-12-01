@@ -235,7 +235,7 @@ uv run pytest tests/architecture -n0 → 7 failed, 1337 passed, 3 skipped
 | `check_import_boundaries.py` | OK（1348 文件） |
 | `gen_customizations --strict` | **135 / 210 / 23 / 25，0 error / 0 warning** |
 | `check_docs` | OK |
-| `--report` 时点快照 | `customizations-snapshot-2026-11-30.md`（184 行，SHA-256 `2f3369aa8f7a381c…`） |
+| `--report` 时点快照 | `customizations-snapshot-2026-11-30.md`（184 行；SHA-256 入库 LF blob `e26e933f…`，本地 CRLF 工作副本 `2f3369aa…`——口径差异经 peer review 指出） |
 | R2/R3（`check_r2_diff` / `check_r3_markers`，base `2fd777f6`） | **待 merge commit 后跑**（HEAD 仍 `a0529a56`，commit 前 `base..HEAD` 把上游 1263 文件算作我方改动，1142 error 全为误算；见 §5） |
 
 ### 11.5 淘汰检查逐组结论（runbook §5，输入 = 升级后 `--report` 全景 135 行）
@@ -434,3 +434,163 @@ manifest diff **1 行**（`build_agent` expression 文本），规则仍 `unreso
 
 **教训（纳入 UPGRADE-RUNBOOK §3 建议）**：任何改动 `await` 表达式文本的修复，提交前必须重跑
 `trajectory_wait_inventory` 守卫；architecture 套件的失败须**逐用例**核对，不得只看汇总行。
+
+## 17. 品牌化专项复盘与 E8/E9 增补（2026-12-01，责任人裁决 (a)：作为 PR #158 追加 commit）
+
+### 17.1 复盘方法与结论
+
+**问题**：上游 0.35.2→0.38.0 是否有新增需品牌化（iCode→AIxCoding）的点。
+
+**上游品牌架构**：单源常量 `APP_DISPLAY_NAME` + 引用注入（0.38.0 共 169 处引用，`.pot` 中 `iCode`
+msgid 为 0 即因此）。fork 只改 `branding.py`（`C050`），全部引用自动跟随。
+
+| 类别 | 数量 | 判定 |
+|---|---|---|
+| 区间新增 `APP_DISPLAY_NAME` 引用 | 8（161→169）：`workspaces/registry.py` ×3 / `agents/config.py` ×3 / `rsi.py` ×2 / `workspace_paths.py` / `locks.py` / `tui/app.py` | 自动覆盖，无需处理 |
+| 区间新增硬编码 `iCode` | 20 行 / 11 文件 | 逐行分类见下 |
+| 上游 0.38.0 硬编码 `iCode` 总量 | 90 处 / 39 文件；非注释代码中的字符串字面量 14 处 / 11 文件 | 其中 0.35.2 既存未处理者均为合理不品牌化（`extensions.py` 扩展 API docstring / `update_check.py` 上游仓库 URL，fork 由 auto-update `C172` 接管 / `anchors.py` docstring slug 示例 / `__init__.py` `DISTRIBUTION_NAME` 按 branding design 不替换） |
+
+**20 行逐行分类**：`documentation.py` ×3 + `Code.yaml`/`QA.yaml` 各 1 → 已品牌化（B6–B8）；
+**`prompt_migration.py:101` → 唯一用户可见硬编码遗漏**；`hooks/manager.py` ×6 / `hook_runs.py` /
+`schema.py` / `rsi_headless.py` / `discovery.py` 共 10 行为 docstring/注释 → 不需；
+`acp/doc/frontend-api.md` ×2 / `hooks/docs/workdir-hooks.md` ×2（不随 wheel 捆绑）为开发者文档 → 不需。
+
+### 17.2 E8/E9 增补
+
+| # | 文件 | 改动 | 登记 | 验证 |
+|---|---|---|---|---|
+| E8 | `src/chrys/service/profiles/agents/prompt_migration.py:101` | `raise OSError(f"…requires a newer {APP_DISPLAY_NAME} version; …")` + `from chrys.foundation.branding import APP_DISPLAY_NAME` + marker，+3/−1 | `C187`，随 C050 | 新增 `test_c187_prompt_migration_journal_error_names_the_brand`：真实写 `{"version": 2}` journal → 调 `_read_plan` → `pytest.raises(OSError, match="…AIxCoding version")`；vacuous 自证改回 `iCode` 即红 |
+| E9 | `tests/service/profiles/agents/test_builtin_prompts.py:537` | 上游 0.36–0.38 新增测试精确断言 `match="version 2 requires a newer iCode version"`，品牌替换后同步改 `AIxCoding` + marker，+1/−1 | `C188`，随 C187 | 该文件 50 passed |
+
+**流程**：R2 先登记 design（R2 表 E8/E9、登记表 C187/C188、文件数 25→27、定制点 6→8、strict 135/210→137/212）→ 责任人重签（2026-12-01）→ 落码。
+
+**门禁**：`--strict` **137 行 / 212 marker / 23 design / 25 退役，0 error / 0 warning**；R2/R3（base `1fe4b1cd`）OK（新文件经 design 登记进入授权池）；ruff check/format 全过；品牌测试 27 passed / 2 skipped；上游 `test_builtin_prompts.py` 50 passed。
+
+**AI 自查**：本遗漏本应在 design 阶段的"`-G iCode` 全区间筛查"中发现——实际只做了粗筛，E1–E4 是全量测试红了才补的，本处因无品牌断言覆盖而漏到复盘。**系统性对策**（与 §12.1 / §13 教训合并，交责任人裁决是否纳入 UPGRADE-RUNBOOK §3）：升级批次增加"品牌化专项复盘"步骤——以上游 `.pot` msgid + `APP_DISPLAY_NAME` 引用为自动覆盖面，对区间新增硬编码 `iCode` 逐行分类（用户可见 / docstring / 开发文档）。
+
+### 17.3 E8/E9 定向评审处置（2026-12-01，评审 AI 独立筛查，基线 `v0.35.2` / 上游 `1fe4b1cd`，覆盖 `.py/.ps1/.sh/.po/.pot`）
+
+**评审结论**：E8/E9 判定正确、可签认（"区间唯一用户可见、此前未品牌化的硬编码 `iCode`"在代码层面成立；
+改动方式符合规范：`APP_DISPLAY_NAME` 单源插值 + marker + import + 锚定测试 + 负向守卫）。评审独立核实
+`prompt_migration.py:101` / `observability/setup.py` / `documentation.py` ×3 / `filesystem.py` / `hosted.py` /
+`install.ps1`/`install.sh` / `chrys.po` 及测试断言层（`test_tui_startup` / `test_hooks_panel_flow` /
+`test_lifecycle_hooks` / `test_extension_tool_hooks` / `test_discovery` / `test_run` / `test_tools` /
+`test_program_status` 等）fork 均已品牌化。
+
+评审同时指出 AI 复盘文档 3 处瑕疵，逐条实证：
+
+| # | 评审发现 | 实证 | 处置 |
+|---|---|---|---|
+| 1 | "20 行 / 11 文件"清单遗漏 `setup.py` / `filesystem.py` / `hosted.py` / `serve.py` | **口径差异**：这 4 文件在 0.35.2→0.38.0 diff 中 **+0 行含 `iCode`**——为 0.35.2 既存、fork 已品牌化（C059 / C056 / C054 / C146），不属"区间新增"。AI 清单口径为区间新增，评审口径为 fork 工作树现状 | 结论不受影响；本节明确口径 |
+| 2 | **`extensions.py:495` 被误归为 docstring**——实为 `raise TypeError(f"…iCode cannot stop a worker thread when the user presses Stop…")` 运行时错误消息，fork 仍为 `iCode`、无 marker | **评审正确，AI 分类错误**：严格筛选（非 docstring 代码行含 `iCode` 字面量）确认 `extensions.py` 7 处中**仅 :495 一处**为运行时消息，其余 6 处为 docstring/模块注释。AI 此前只看了前 4 条（`head -4`）即整体归类。该消息不走 i18n（`.po` 无条目），受众为 **Python 扩展开发者**（`@extension.tool` 误写为同步函数时触发），非终端用户；**0.35.2 既存，非本区间新增** | 采纳评审建议：**不并入本批次**，记入遗留项（§17.4），由责任人裁决是否另立批次 |
+| 3 | 测试断言同步对账不全——E 组只登记 `C182–C186` + `C188`，实际同步的测试文件远多于此 | **属实**：区间新增含 `iCode` 行的测试文件中，8 个在 fork 中 marker=0。AI 逐个核实：5 个为 docstring/注释（`test_model_config_model_list` / `quote_popup_fixtures` / `test_manager` ×2 / `test_run_log_retention`）、`test_path_shortcuts` 为路径字面量 `/home/user/repos/openJiuwen-iCode`（路径缩写显示测试）、`test_fork_tab` 为任意 argv0 fixture `/Applications/My iCode's/icode`（design D 节"不机械替换"）、`test_clipboard_worker` 为 `distribution("iCode-TUI")`（`DISTRIBUTION_NAME`，branding design 明确不替换）、`test_builtin_prompts` 即 E9——**无新遗漏**。评审所列 `test_tui_startup` 等文件均在既有批次 / merge 冲突解中完成同步（B12–B14、C086–C088 等），不属 E 组范围 | 本节形成完整对账 |
+
+### 17.4 遗留项（交责任人裁决）
+
+- **`src/chrys/extensions.py:495`**：`_async_label` 的 `raise TypeError(f"{what} {label} must be an 'async def'
+  function: iCode cannot stop a worker thread when the user presses Stop. …")`——**既有的（0.35.2 已有）、用户可见
+  （扩展开发者）、未品牌化、无 marker** 的硬编码。非本批次区间新增，不并入 0.38.0 升级。建议随 branding
+  后续批次处理（`{APP_DISPLAY_NAME}` 插值 + marker + 锚定测试，与 C059/C187 同手法）。
+
+### 17.5 全量品牌化审计（2026-12-01，责任人间"0.28.0→0.35.2 是否也有遗漏 / 全面检查"触发）
+
+**方法**：以 fork HEAD `f96823c1` + 工作树（含 E8/E9）为基准，**不限区间**。AST 级扫描 `src/chrys` 全部
+上游 `.py`（排除 `/aixcoding/` 定制包）的字符串字面量与 f-string 字面段（排除 docstring），再覆盖非 `.py`
+资源、非 `src` 文件、`APP_COMMAND` 命令形式、`DISTRIBUTION_NAME` 消费四个面。审计脚本
+`fork/temp/brand_audit.py`。grep 不区分大小写的 464 行 / 174 文件为 `chrys`/`aixcoding` 子串噪音，不采。
+
+**A. `src/chrys` 上游 Python 字符串字面量（非 docstring）：17 处**
+
+| 类别 | 数量 | 明细 | 判定 |
+|---|---|---|---|
+| **运行时用户可见消息** | **1** | `extensions.py:495` `_async_label` 的 `raise TypeError(f"…iCode cannot stop a worker thread…")` | **遗漏**（0.28 时代即存在；受众为 Python 扩展开发者；§17.4 已记） |
+| 属性级 docstring（PEP 224，紧跟字段声明） | 11 | `extensions.py:92/233`、`failures.py:24`、`hook_executions.py:11`、`hook_runs.py:15/72`、`retry.py:50`、`run_log.py:39`、`schema.py:186`、`background/registry.py:187`、`packs.py:283` | 不需（非运行时值） |
+| `DISTRIBUTION_NAME = "iCode-TUI"` | 1 | `__init__.py:13` | **有意后置**：branding design 明确"分发身份裁决归 C5"（§104） |
+| 上游仓库 URL | 3 | `update_check.py:43/51/52` | 不需（fork 由 auto-update `C172` 接管；上游 URL 不属品牌） |
+
+**B. 非 `.py` 资源**：`acp/doc/frontend-api.md` ×11、`hooks/docs/workdir-hooks.md` ×2——均为开发者文档
+（ACP 前端协议 / hooks 开发文档），后者不随 wheel 捆绑。`builtins/*.yaml` 仅 `Code.yaml`/`QA.yaml` 含身份句，已品牌化（C060/C061）。**不需。**
+
+**C. 非 `src` 文件**（`scripts/`、`.github/`、`pyproject.toml`）：CI/workflow 注释、`build.ps1:124`
+`throw "No iCode wheel found in dist"`（构建者受众；wheel 确名 `iCode-TUI`，准确）、`check_wheel.py:182` 注释。**不需**（C5 范围或非用户可见）。
+
+**D. `APP_COMMAND` 命令形式**（`"icode <sub>"` 用户照抄的命令）：**0 处**残留——branding-and-command C4 已闭环。
+
+**E. `DISTRIBUTION_NAME` 的用户可见消费（发布链/分发身份层，非文案层）**
+
+| 位置 | 拼出的用户命令 |
+|---|---|
+| `install_flavor.py:90/92/94` | `uv tool uninstall iCode-TUI` / `pipx uninstall iCode-TUI` / `pip uninstall iCode-TUI` |
+| `installer.py:585` | `'uv tool upgrade iCode-TUI' to upgrade` |
+| `update_check.py:77/79/81` | `uv tool upgrade iCode-TUI` / `pipx upgrade iCode-TUI` / `pip install -U iCode-TUI` |
+| `update_check.py:44` | `_PYPI_URL = pypi.org/pypi/icode-tui/json`（上游 PyPI） |
+| `scripts/install.sh:21` / `install.ps1:41` | `gitcode_repo="openJiuwen/iCode"`——安装脚本默认从**上游**仓库下载；用法注释给用户照抄的 `irm https://raw.gitcode.com/openJiuwen/iCode/…` |
+
+**判定**：这不是品牌文案遗漏，是 **C5 分发身份**未立项的既有状态——branding-and-command design 已明确
+"`DISTRIBUTION_NAME`/wheel 前缀不替换，品牌裁决与包身份迁移归 C5"，并在风险节登记为"分发身份后续更名的
+二次返工"。fork 当前 `iCode-TUI` wheel 名与 `openJiuwen/iCode` 下载源均为**上游身份**，与 `aixcoding-cli`
+命令名/`AIxCoding` 显示名不一致。**是否立项 C5 属责任人裁决**，本批次不动。
+
+**F. 审计结论**：品牌文案层（`APP_DISPLAY_NAME`/`APP_COMMAND`）全量仅 **1 处遗漏**（`extensions.py:495`，
+扩展开发者受众）；分发身份层（`DISTRIBUTION_NAME`/下载源/PyPI）为**已知有意后置**（C5），非遗漏。
+
+### 17.6 责任人裁决与可达性核实（2026-12-01）
+
+**裁决**：①`extensions.py:495` 不并入 PR #158，随 branding 后续批次处理；②**C5 分发身份不立项——fork 不走
+pip/PyPI 分发路线**。
+
+**裁决 ② 的可达性核实**（AI 代码级验证，确保裁决边界留痕）：
+
+| 消费点 | 代码路径 | fork 主路线（PyApp 离线包）下 |
+|---|---|---|
+| `uninstaller.py:414` → `install_flavor.uninstall_command(flavor)` | `UV`/`PIPX`/`PIP` → `"uv tool\|pipx\|pip uninstall iCode-TUI"`；**`OFFLINE`/`SOURCE` → `None`** | `detect_install_flavor()` 判 `OFFLINE`（`PYAPP` env + `_runs_unpacked_by_pyapp()`）→ **不可达** |
+| `update_check.py:206` → `upgrade_command(flavor)` | 同上三态；`OFFLINE` → `None` | **不可达**；且 fork 的 `auto-update`（`C172`，`app/aixcoding/update/flow.py`）接管升级路径 |
+| `update_check.py:44` `_PYPI_URL` | `UpdateCheck._fetch` 查 PyPI JSON | `OFFLINE` flavor 下 `UpdateCheck` 仍构造（`for_this_copy` 只排除 `SOURCE`），会向上游 PyPI 发一次请求——返回上游 `iCode-TUI` 版本号，**可能误报"有新版本"**。见下方边界说明 |
+| `install.sh:21` / `install.ps1:41` `gitcode_repo="openJiuwen/iCode"` | 安装脚本 GitCode 源 | fork 的 install 脚本随 branding C4 改为解析 `aixcoding-cli` 资产，但**下载源仍指上游仓库**——见下方边界说明 |
+
+**边界说明（不改变裁决，仅留痕）**：
+
+1. `detect_install_flavor()` 兜底返回 `PIP`——若有人把 fork wheel 以非 PyApp、非 editable 方式装进某 venv
+   （`pip install ./iCode-TUI-*.whl`），`aixcoding-cli uninstall` 会提示 `pip uninstall iCode-TUI`。**主路线
+   不触发**；属"不走 pip 分发"前提之外的边界用法。
+2. `OFFLINE` flavor 下上游 `UpdateCheck` 仍会请求 `pypi.org/pypi/icode-tui/json`：上游发新版时 fork 用户
+   会同时看到上游的 PyPI 更新提示（指向 `iCode-TUI`）与我方 auto-update 的内网更新提示。**建议**：C5
+   不立项的前提下，由 auto-update 批次责任人评估是否在 fork 中禁用上游 `app.update_check`
+   （settings 默认值或 `for_this_copy` 加 `OFFLINE` 排除），避免双提示——**非本批次范围，交 auto-update
+   批次责任人裁决**。
+3. `install.sh`/`install.ps1` 的 GitHub/GitCode 源指向 `openJiuwen/iCode`：fork 内网发布若走自有 release
+   源，需在发布链批次替换；**非本批次范围**。
+
+**结论**：两项裁决按原文执行；边界说明 1–3 仅留痕，不构成本批次动作。
+
+### 17.7 PR #158 peer review 处置与 C057/C058 退役（2026-12-01）
+
+两位 peer reviewer（head `452fa7c1`）：阻塞项 B1 = manifest 漂移 → **已由 `f96823c1` 修复**。非阻塞项处置：
+
+| 项 | 处置 |
+|---|---|
+| plan.md 过期（`C053` 退役候选 / 停等 git 授权） | 已修 |
+| design R2 表 4 行行数出入（`session_host` / `adapter` / D1 / E2） | 已按实测修正，注明设计期预估 |
+| 快照哈希口径（CRLF 工作副本 `2f3369aa` ≠ LF blob `e26e933f`） | 已注明两口径 |
+| `prompt_migration.py:101` | E8/E9（§17.2） |
+| PR 描述缺"需求完成情况 / 回滚方式"、`requirements` 复选框、证据文件未入库 | 待办：随本 commit 后更新 PR 描述 |
+| **B9 与 C053 判断标准不一致**（reviewer 2） | **成立**，责任人选 (a) 退役 C057/C058，见下 |
+
+**C057/C058 退役（责任人选 (a)）**。依据：上游 0.38.0 `SKILLS_STATIC_PROMPT` 约束段由 `most of the iCode
+process environment`（0.35.2，含 `iCode`）压缩为 `most environment variables`——产品名与自引用均消失，
+与 C053 退役同一前提（"上游无自引用则需求在上游层面自然满足"）。B9 原处置（重新插回 `of the {app} process`）
+属品牌替换惯性，判断标准与 B5/C053 不一致。AI 自查：B9 处置时按"品牌替换"惯性执行，未重新审视前提。
+
+**退役落码（责任人原则：退役即回退到零上游改动）**：
+
+| 文件 | 改动 | 相对上游净差 |
+|---|---|---|
+| `skills/adapter.py` | 删 marker 行；`…and most of the {app} process\nenvironment variables.` → 上游原文 `…and most environment\nvariables.` | 品牌定制 **0**；剩余 +25/−1 全为 `skills-aixcoding-dirs` C161–C166（B10 docstring 句式 + `.aixcoding` 根说明），非退役范围 |
+| `skills/provider.py` | 两次 `.format()` 去 `app=APP_DISPLAY_NAME`；删 `APP_DISPLAY_NAME` import 与 marker | **零** |
+| `aixcoding/tests/branding/test_branding_runtime.py` | 删 `test_c057_c058_skill_prompt_probe_and_render_bind_app`；新增负向守卫 `test_c057_c058_skill_prompt_carry_no_brand_self_reference`（断言模板无 `iCode`/`AIxCoding`/`{app}`，渲染后无 `{app}` 残留）；清理孤儿 import（`re` / `SKILLS_STATIC_PROMPT` / `_create_static_instructions`） | 定制目录 |
+
+**三退役点零上游改动核对**：C053 `context_management.py` 零净差 ✓；C057 `adapter.py` 品牌定制 0 ✓；C058 `provider.py` 零净差 ✓。
+
+**验证**：`--strict` **135 行 / 210 marker / 23 design / 27 退役**（+8 `C181–C188` −3 退役，较升级前 130/205/22/24）；R2/R3（base `1fe4b1cd`）OK；品牌定制 27 passed / 2 skipped（守卫 vacuous 自证：改回 `{app}` 即红）；上游 `tests/service/skills/` 191 passed；`test_builtin_prompts.py` 50 passed；ruff check/format 500 files；`trajectory_wait_inventory` **0 reopened**（本轮不触及 await 表达式——§16 教训落实）。
+
+**登记**：`branding-and-command/design.md` 登记表 −2 / 退役记录 +2（责任人重签 2026-12-01）；本批次 design B9 行追加退役引注、退役计数 1→3、strict 终态 135/210/23/27（重签 2026-12-01）。
