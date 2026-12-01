@@ -33,7 +33,8 @@ design.md 与 self-review.md 待责任人签认（签认字段 AI 不代填）�
 - [x] F8 实机验证（2026-12-01 责任人自测通过：目录 32 章无 RSI、工作目录章新小节在、构建信息 0.38.0、路由表无 `rsi_optimizer`）
 - [ ] 对批次六件套与 git diff 的正式双 AI 评审（评审 AI 与开发 AI 不同源；两轮成品评审的 AI 标识已补填：Claude、GLM 5.4）
 - [ ] 责任人签认 design.md（含 `docs/` 镜像 R2 批准）与 self-review.md
-- [ ] 提交（显式路径，排除 `aixcoding-launch.py`）与推送——逐条授权后执行
+- [x] 提交与推送（2026-12-01 责任人授权）：分支 `docs/user-manual-v0.38.0`（基于 `main_aixcoding_cli@a0529a56`，先 pull 快进 67 提交），提交 `2c0958b7` 共 **121 文件**（manual 58 + docs 57 + 批次 6，+3601/−1209），显式排除 `aixcoding-launch.py`；已推送 origin 并建立跟踪
+- [ ] 建 PR（base=`main_aixcoding_cli`）与 CI 复核（含 `check_wheel.py` Linux 正式输出）
 
 ## 责任人裁决记录（2026-11-30，续 2026-12-01）
 

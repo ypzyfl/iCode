@@ -287,3 +287,19 @@ check_docs: OK   exit 0
 | 模型配置章路由表无 `rsi_optimizer` 行 | ✓ 无 |
 
 **结论：F8 实机验证通过。** 本地 F8 经 `CHRYS_DOCS_ROOT`（`aixcoding-launch.py`）读 `aixcoding/manual`，与安装版 wheel 捆绑文档同源。
+
+## 2026-12-01 提交与推送（责任人授权）
+
+流程：先 `git pull --ff-only` 快进 `main_aixcoding_cli`（`bfaf57fb → a0529a56`，67 个新提交，与工作区改动零重叠，拉取后 `check_docs --closure` / `gen_customizations --strict` 复跑 OK）；从最新基线建分支 `docs/user-manual-v0.38.0`（命名规范 `docs/xxx`，承接上一批 `fork/user-manual` 违规命名的纠正要求）。
+
+暂存核验：显式 `git add` 三个路径，**121 文件 = manual 58（en 31 + zh 27）+ docs 57（55 改 + 2 新增 rsi.md）+ 批次 6**，与登记范围一致；`aixcoding-launch.py` 未暂存；18 个仅换行符差异文件的幻影改动随暂存消失。
+
+```
+commit 2c0958b7 docs(user-manual): 手册同步官方 0.38.0——三方合并定稿、docs/ 镜像追平与批次文档（user-manual-v0.38.0）
+121 files changed, 3601 insertions(+), 1209 deletions(-)
+push → origin/docs/user-manual-v0.38.0（新建分支，已设跟踪）exit 0
+```
+
+提交后工作区仅剩未跟踪的 `aixcoding-launch.py`（本地启动器，永不提交）。
+
+待办：建 PR（base=`main_aixcoding_cli`）与 CI 复核。
