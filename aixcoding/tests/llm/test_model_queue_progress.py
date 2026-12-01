@@ -354,10 +354,10 @@ async def test_acp_queue_status_is_deduped_per_session() -> None:
     await server._handle_turn_event("fallback", GatewayQueueStatus(session_id="s1", position=2, queue_size=5), None)  # type: ignore[arg-type]
 
     assert client.sent == [
-        ("queue_status", {"sessionId": "s1", "status": "排队中", "position": 2, "queueSize": 5}),
-        ("queue_status", {"sessionId": "s2", "status": "排队中", "position": 2, "queueSize": 5}),
-        ("queue_status", {"sessionId": "s1", "status": "放行"}),
-        ("queue_status", {"sessionId": "s1", "status": "排队中", "position": 2, "queueSize": 5}),
+        ("queue_status", {"sessionId": "s1", "status": "QUEUED", "position": 2, "queueSize": 5}),
+        ("queue_status", {"sessionId": "s2", "status": "QUEUED", "position": 2, "queueSize": 5}),
+        ("queue_status", {"sessionId": "s1", "status": "RUNNING"}),
+        ("queue_status", {"sessionId": "s1", "status": "QUEUED", "position": 2, "queueSize": 5}),
     ]
 
 
@@ -389,8 +389,8 @@ async def test_acp_turn_started_resets_the_dedupe() -> None:
 
     queue_sends = [params for method, params in client.sent if method == "queue_status"]
     assert queue_sends == [
-        {"sessionId": "s1", "status": "排队中", "position": 2, "queueSize": 5},
-        {"sessionId": "s1", "status": "排队中", "position": 2, "queueSize": 5},
+        {"sessionId": "s1", "status": "QUEUED", "position": 2, "queueSize": 5},
+        {"sessionId": "s1", "status": "QUEUED", "position": 2, "queueSize": 5},
     ]
 
 
@@ -419,9 +419,9 @@ async def test_acp_payload_carries_the_request_id() -> None:
     await server._handle_turn_event("fb", GatewayQueueStatus(session_id="s1", position=1, queue_size=3), None)  # type: ignore[arg-type]
 
     assert client.sent == [
-        ("queue_status", {"sessionId": "s1", "requestId": "rid-1", "status": "排队中", "position": 2, "queueSize": 5}),
-        ("queue_status", {"sessionId": "s1", "requestId": "rid-1", "status": "放行"}),
-        ("queue_status", {"sessionId": "s1", "status": "排队中", "position": 1, "queueSize": 3}),
+        ("queue_status", {"sessionId": "s1", "requestId": "rid-1", "status": "QUEUED", "position": 2, "queueSize": 5}),
+        ("queue_status", {"sessionId": "s1", "requestId": "rid-1", "status": "RUNNING"}),
+        ("queue_status", {"sessionId": "s1", "status": "QUEUED", "position": 1, "queueSize": 3}),
     ]
 
 
@@ -453,8 +453,8 @@ async def test_acp_new_request_same_position_is_not_deduped() -> None:
 
     queue_sends = [params for method, params in client.sent if method == "queue_status"]
     assert queue_sends == [
-        {"sessionId": "s1", "requestId": "rid-a", "status": "排队中", "position": 2, "queueSize": 5},
-        {"sessionId": "s1", "requestId": "rid-b", "status": "排队中", "position": 2, "queueSize": 5},
+        {"sessionId": "s1", "requestId": "rid-a", "status": "QUEUED", "position": 2, "queueSize": 5},
+        {"sessionId": "s1", "requestId": "rid-b", "status": "QUEUED", "position": 2, "queueSize": 5},
     ]
 
 
@@ -492,8 +492,7 @@ async def test_acp_rejection_payload_is_sent_unduped() -> None:
             {
                 "sessionId": "s1",
                 "requestId": "rid-1",
-                "status": "拒绝",
-                "reason": "QUEUE_TIMEOUT",
+                "status": "QUEUE_TIMEOUT",
                 "message": "排队等待超时",
                 "traceId": "trace-1",
             },
@@ -503,8 +502,7 @@ async def test_acp_rejection_payload_is_sent_unduped() -> None:
             {
                 "sessionId": "s1",
                 "requestId": "rid-1",
-                "status": "拒绝",
-                "reason": "QUEUE_TIMEOUT",
+                "status": "QUEUE_TIMEOUT",
                 "message": "排队等待超时",
                 "traceId": "trace-1",
             },

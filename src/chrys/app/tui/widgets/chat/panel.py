@@ -3264,6 +3264,20 @@ class ChatPanel(VerticalScroll, ChatTranscriptPanelMarker, can_focus=True):
         await remove_shielded(status)
         self._sync_waiting_row()
 
+    # AIxCoding llm-status-code-adaptation: retry notice yields to the queue note
+    async def drop_retry_note(self) -> bool:
+        """Remove the trailing retry note: the retried attempt queued again, so its wait ended.
+
+        Returns whether a note went away, so the caller only clears the status
+        bar text it actually replaced.
+        """
+        status = self._find_trailing_status()
+        if isinstance(status, RetryMessage):
+            await remove_shielded(status)
+            self._sync_waiting_row()
+            return True
+        return False
+
     def _find_trailing_status(
         self, *, allow_retry_notes: bool = True
     ) -> ErrorMessage | InterruptedMessage | RetryMessage | None:

@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 QUEUE_STATUS = 'event:queue_status\ndata:{"position":%d,"queueSize":%d}'
+QUEUE_RELEASE = 'event:queue-status\ndata:{"status":"RUNNING"}'
 CHUNK = (
     'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"m",'
     '"choices":[{"index":0,"delta":{"content":"%s"},"finish_reason":null}]}'
@@ -84,6 +85,15 @@ def _queue_chunk(position: int, queue_size: int) -> Any:
     )
 
 
+def _release_chunk() -> Any:
+    return SimpleNamespace(
+        choices=None,
+        id=None,
+        usage=None,
+        model_extra={"status": "RUNNING"},
+    )
+
+
 def _data_chunk(text: str) -> Any:
     return SimpleNamespace(choices=[], id=None, usage=None, model_extra={"content": text})
 
@@ -97,6 +107,58 @@ async def test_queue_status_frames_do_not_break_the_stream() -> None:
         await client.aclose()
 
     assert "".join(update.text or "" for update in updates) == "hi"
+
+
+async def test_release_frame_does_not_break_the_stream() -> None:
+    """The gateway's ``{"status":"RUNNING"}`` release frame is absorbed, not a data chunk.
+
+    The gateway sends it between the last position frame and the first data
+    chunk; before the release frame was a contract member it failed the stream
+    as ``choices is NoneType``.
+    """
+    client = await _client(_sse(QUEUE_STATUS % (2, 5), QUEUE_RELEASE, CHUNK % "hi", "data: [DONE]"))
+    try:
+        updates = await _updates(client)
+    finally:
+        await client.aclose()
+
+    assert "".join(update.text or "" for update in updates) == "hi"
+
+
+async def test_release_frame_announces_the_release_exactly_once() -> None:
+    """The release frame releases at once; the first data chunk adds no second release."""
+    from chrys.service.aixcoding.llm_queue import RELEASED_POSITION, guard_queue_frames
+
+    statuses: list[Any] = []
+
+    async def on_status(status: Any) -> None:
+        statuses.append(status)
+
+    async def chunks() -> AsyncIterator[Any]:
+        yield _queue_chunk(2, 5)
+        yield _release_chunk()
+        yield _data_chunk("hi")
+
+    forwarded = [chunk async for chunk in guard_queue_frames(chunks(), on_status=on_status)]
+
+    assert len(forwarded) == 1
+    assert [status.position for status in statuses] == [2, RELEASED_POSITION]
+    assert statuses[1].raw == {"status": "RUNNING"}
+
+
+async def test_queue_frames_carry_the_gateway_body_verbatim() -> None:
+    """Position and release frames keep the gateway's own body for the ACP wire."""
+    from chrys.service.aixcoding.llm_queue import RELEASED_POSITION, queue_position
+
+    queued = queue_position(_queue_chunk(2, 5))
+    release = queue_position(_release_chunk())
+
+    assert queued is not None
+    assert (queued.position, queued.queue_size) == (2, 5)
+    assert queued.raw == {"position": 2, "queueSize": 5}
+    assert release is not None
+    assert release.position == RELEASED_POSITION
+    assert release.raw == {"status": "RUNNING"}
 
 
 async def test_queue_status_frames_keep_usage() -> None:
@@ -140,26 +202,33 @@ async def test_terminal_queue_codes_are_not_retryable() -> None:
         assert is_retryable(translated) is False
 
 
-async def test_queue_full_stays_retryable() -> None:
-    """``QUEUE_FULL`` passes through untouched and keeps its transient verdict."""
-    from chrys.foundation.errors import is_retryable
+async def test_queue_full_translates_but_stays_retryable() -> None:
+    """``QUEUE_FULL`` becomes a typed rate-limit failure the wire retry lane still backs off."""
+    from chrys.foundation.errors import ProviderResponseError, is_retryable
+    from chrys.foundation.errors.kinds import ErrorKind
+    from chrys.service.aixcoding.gateway_status import read
     from chrys.service.aixcoding.llm_queue import guard_queue_frames
 
     error = _api_error("QUEUE_FULL")
-    with pytest.raises(BaseException) as caught:
+    with pytest.raises(ProviderResponseError) as caught:
         async for _ in guard_queue_frames(_failing(error)):
             pass
 
-    assert caught.value is error
-    assert is_retryable(caught.value) is True
+    translated = caught.value
+    assert translated.retryable is True
+    assert is_retryable(translated) is True
+    assert translated.kind is ErrorKind.RATE_LIMITED
+    carrier = read(translated)
+    assert carrier is not None
+    assert carrier.status == 429
 
 
 async def test_non_queue_error_passes_through_the_guard_unchanged() -> None:
-    """A stream error that is not a queue rejection keeps its own classification."""
+    """A stream error outside the gateway's errCode family keeps its own classification."""
     from chrys.foundation.errors import is_retryable
     from chrys.service.aixcoding.llm_queue import guard_queue_frames
 
-    error = _api_error("UPSTREAM_TIMEOUT")
+    error = _api_error("server_error")
     with pytest.raises(BaseException) as caught:
         async for _ in guard_queue_frames(_failing(error)):
             pass
@@ -292,11 +361,10 @@ async def test_queue_full_is_reported_in_the_detail_channel(
     detail_records: list[logging.LogRecord],
 ) -> None:
     """``QUEUE_FULL`` stays retryable, and the detail log says the retry lane will back off."""
-    from openai import APIError
-
+    from chrys.foundation.errors import ProviderResponseError
     from chrys.service.aixcoding.llm_queue import guard_queue_frames
 
-    with pytest.raises(APIError):
+    with pytest.raises(ProviderResponseError):
         async for _ in guard_queue_frames(_failing(_api_error("QUEUE_FULL"))):
             pass
 
