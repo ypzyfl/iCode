@@ -2292,6 +2292,10 @@ class BackendEventHandler:
         # A release is still applied when the turn already ended: dropping a note is always safe.
         if event.position >= 0 and (not self.agent_running or self._predates_active_run(event)):
             return
+        # AIxCoding llm-status-code-adaptation: a queue frame ends the retry
+        # wait — the retried request queued again (or was released), so the
+        # retry card yields and the queue note takes over.
+        await self._ui().drop_retry_note()
         self._ui().show_queue_status(event.position, event.queue_size)
 
 

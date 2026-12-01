@@ -329,3 +329,7 @@ class MainScreenPresenter:
 
     async def show_retry_attempt(self, *args: Any, **kwargs: Any) -> None:
         await self._view.show_retry_attempt(*args, **kwargs)
+
+    # AIxCoding llm-status-code-adaptation: the retried attempt queued again
+    async def drop_retry_note(self) -> None:
+        await self._view.drop_retry_note()
