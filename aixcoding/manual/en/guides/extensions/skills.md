@@ -2,7 +2,7 @@
 
 A skill is a reusable set of instructions that can include reference materials and scripts to extend an agent's ability to handle specific tasks. This guide explains how to install skills for agents of the "Built-in" type, confirm that they have loaded, and use them.
 
-## Skill installation locations
+## 1. skill installation locations
 
 Choose an installation location based on where the skill should be available and whether it needs to be shared:
 
@@ -10,10 +10,11 @@ Choose an installation location based on where the skill should be available and
 | --- | --- | --- |
 | AIxCoding-CLI user skills directory | Make skills available to all agents of the "Built-in" type in AIxCoding-CLI | Always loaded automatically |
 | Agent Skills shared directory | Share skills between AIxCoding-CLI and other tools that support Agent Skills | Loaded automatically by default; can be disabled per agent |
-| `<working-directory>/.agents/skills` | Make skills available only in the current working directory | Loaded only after you turn on “Load project skills”; can also be disabled per agent |
+| `<working-directory>/.agents/skills` | Make skills available only in the current working directory | Loaded only after you turn on “Load working directory skills”; can also be disabled per agent |
+| `.agents/skills` in a workspace folder | Available to conversations in the workspace | Requires “Load working directory skills” and the agent’s working-folder skills option |
 | Custom directory | Load skills from a specific location | Must be added manually to the corresponding agent's configuration |
 
-Here, `<working-directory>` is the current working directory. Skills in a working directory come with the repository, so AIxCoding-CLI does not load them until you turn on “Load project skills” under “Settings → Safety → Project trust” (`project.skills_enabled`). When the working directory has skills that are not loaded, AIxCoding-CLI shows a notice. When you switch working directories, AIxCoding-CLI reloads the skills from the new working directory.
+Here, `<working-directory>` is the current working directory. skills in a working directory come with the repository, so AIxCoding-CLI does not load them until you turn on “Load working directory skills” under “Settings → Safety → Working directory trust” (`workdir.skills_enabled`). When the working directory has skills that are not loaded, AIxCoding-CLI shows a notice. When you switch working directories, AIxCoding-CLI reloads the skills from the new working directory.
 
 The two user-level skills directories have the following paths on each platform:
 
@@ -22,23 +23,23 @@ The two user-level skills directories have the following paths on each platform:
 | AIxCoding-CLI user skills directory | `~/.chrys/skills` | `%APPDATA%\chrys\skills` |
 | Agent Skills shared directory | `~/.agents/skills` | `%USERPROFILE%\.agents\skills` |
 
-For the first three installation locations, copy or move the skill directory to the corresponding location. For a custom directory, there is no need to move the skill; add its directory to the corresponding agent's configuration.
+For the default installation locations, copy or move the skill directory to the corresponding location. For a custom directory, there is no need to move the skill; add its directory to the corresponding agent's configuration.
 
 AIxCoding-CLI searches for `SKILL.md` files in configured skills directories and up to two levels of subdirectories. Once it finds a `SKILL.md`, it recognizes the containing directory as a skill directory and stops searching for nested skills within it.
 
-## Install and enable skills
+## 2. Install and enable skills
 
-The AIxCoding-CLI user skills directory is always loaded automatically. The Agent Skills shared directory is also loaded automatically by default. The current working directory's skills directory loads once “Load project skills” is on. If a source has been disabled in the agent's configuration, enable it again. For a custom directory, add it to the corresponding agent's configuration.
+The AIxCoding-CLI user skills directory is always loaded automatically. The Agent Skills shared directory is also loaded automatically by default. The current working directory's skills directory loads once “Load working directory skills” is on. If a source has been disabled in the agent's configuration, enable it again. For a custom directory, add it to the corresponding agent's configuration.
 
 To define an inline skill without files directly in an agent's YAML, see [Agent profile reference](../../reference/agent-profile.md#skillsinline).
 
 To check or adjust an agent's skill configuration:
 
-1. Enter `/agents skills` in the input field to open the current agent's "Skills" tab. To configure another agent, select it in the list on the left.
+1. Enter `/agents skills` in the input field to open the current agent's "skills" tab. To configure another agent, select it in the list on the left.
 2. Confirm that the source corresponding to the skill's location is enabled:
 
    * "Load skills from user folder (if present)" corresponds to the Agent Skills shared directory.
-   * "Load skills from working folder (if present)" corresponds to `<working-directory>/.agents/skills`. It takes effect only while “Load project skills” is on in “Settings → Safety → Project trust”.
+   * "Load skills from working folder (if present)" corresponds to `<working-directory>/.agents/skills`. It takes effect only while “Load working directory skills” is on in “Settings → Safety → Working directory trust”.
 
 3. If the skill is in another directory, click "+ Add" and enter the directory containing the skill:
 
@@ -49,28 +50,30 @@ To check or adjust an agent's skill configuration:
 5. To adjust the maximum runtime for skill scripts, enter a positive integer in "Script Execution Timeout (seconds)".
 6. Click "Save".
 
-> **Note**: Skill scripts run as local processes without sandbox isolation. Before installing a third-party skill, inspect its `SKILL.md`, scripts, and other related files, and install skills only from trusted sources. AIxCoding-CLI runs skill scripts through the `run_skill_script` tool. Whether this tool requires confirmation depends on the agent's approval rules and the [current approval mode](../configuration/approval.md).
+> **Note**: skill scripts run as local processes without sandbox isolation. Before installing a third-party skill, inspect its `SKILL.md`, scripts, and other related files, and install skills only from trusted sources. AIxCoding-CLI runs skill scripts through the `run_skill_script` tool. Whether this tool requires confirmation depends on the agent's approval rules and the [current approval mode](../configuration/approval.md).
 
 When a skill script prints more than 32 MiB to standard output or standard error, AIxCoding-CLI keeps only the beginning and end of that output; the middle is not saved, and the result tells the agent how much was left out.
 
-## Confirm that skills have loaded
+## 3. Confirm that skills have loaded
+
+When an agent and its local sub-agents load together with the same skills directories and scanning options, AIxCoding-CLI scans those files once for that load. Each agent keeps its own skill configuration and script settings. The loading dialog shows which sub-agent is loading skills. Files edited during loading are picked up on a later refresh.
 
 After you save the agent's configuration and return to the session, AIxCoding-CLI reloads its skills. If you add skill directories or change their files directly on disk, AIxCoding-CLI does not monitor those changes in real time. The next time you send a message, AIxCoding-CLI rescans the current agent's enabled skills directories before processing the message.
 
 Use either of the following methods to confirm that a skill has loaded:
 
-* Enter `/` in the input field, then start typing the skill name (for example, `/release-`). The autocomplete list filters matches as you type. If the skill name appears in the "Loaded Skills" group, it has loaded.
-* Enter `/runtime`, or click the skill count at the right end of the status bar above the input field, to open "Runtime Details". Check the skill name and source in the "Skills" tab.
+* Enter `/` in the input field, then start typing the skill name (for example, `/release-`). The autocomplete list filters matches as you type. If the skill name appears in the "Loaded skills" group, it has loaded.
+* Enter `/runtime`, or click the skill count at the right end of the status bar above the input field, to open "Runtime Details". Check the skill name and source in the "skills" tab.
 
 If the skill does not appear, check the following in order:
 
-* For the Agent Skills shared directory or working directory skills directory, confirm that the corresponding option is enabled (the working directory skills directory also needs “Load project skills”). For a custom directory, confirm that it has been added to the current agent.
+* For the Agent Skills shared directory or working directory skills directory, confirm that the corresponding option is enabled (the working directory skills directory also needs “Load working directory skills”). For a custom directory, confirm that it has been added to the current agent.
 * Confirm that the skill directory is at the selected location or within at most two levels of subdirectories.
 * Confirm that the skill meets the [basic requirements for creating skills](#basic-requirements-for-creating-skills).
 
-## Use skills
+## 4. Use skills
 
-Skills usually do not need to be invoked manually. When a task matches a skill's description, the agent automatically loads its full instructions and follows them to complete the task. For example:
+skills usually do not need to be invoked manually. When a task matches a skill's description, the agent automatically loads its full instructions and follows them to complete the task. For example:
 
 ```text
 Draft release notes based on the changes in the current repository since the previous release.
@@ -90,21 +93,22 @@ Use the release-notes skill to draft release notes based on the changes in the c
 
 The first time the skill loads in the current session, a `load_skill` tool call card appears with the skill name `release-notes`. The agent then follows the skill's instructions to complete the task.
 
-## Priority for skills with the same name
+## 5. Priority for skills with the same name
 
-Skills loaded from the [installation locations](#skill-installation-locations) listed earlier are directory-based skills, each containing a `SKILL.md`. AIxCoding-CLI also supports inline skills defined directly in an agent profile. These do not require a skill directory or `SKILL.md`.
+skills loaded from the [installation locations](#1-skill-installation-locations) listed earlier are directory-based skills, each containing a `SKILL.md`. AIxCoding-CLI also supports inline skills defined directly in an agent profile. These do not require a skill directory or `SKILL.md`.
 
 If multiple skills have the same name, AIxCoding-CLI loads only the one with the highest priority. Priority, from highest to lowest, is:
 
-1. Directories added manually in the agent's "Skills" tab, with those higher in the list taking priority (new directories are added at the top).
+1. Directories added manually in the agent's "skills" tab, with those higher in the list taking priority (new directories are added at the top).
 2. The AIxCoding-CLI user skills directory.
 3. The Agent Skills shared directory.
-4. Skills in the current working directory.
-5. Inline skills in the agent profile, in their definition order.
+4. skills in the current working directory.
+5. skills in the [workspace’s registered reference folders](../daily-use/workspaces.md#3-workspaces), in workspace folder order. Workflow nodes skip skills from workspace reference folders.
+6. Inline skills in the agent profile, in their definition order.
 
 If multiple skills with the same name exist within one installation location or custom directory, their discovery order is unspecified. To ensure that a particular version loads, keep only that version.
 
-## Appendix
+## 6. Appendix
 
 ### Basic requirements for creating skills
 
@@ -173,3 +177,5 @@ Text resources use the same automatic encoding detection as `SKILL.md`; UTF-8 is
 * Within a skill directory, AIxCoding-CLI skips files and directories accessed through symbolic links or Windows directory junctions. Both point to other locations on disk. To use their contents, place the actual files in the skill directory.
 
 Files that do not meet the extension, directory depth, or link rules do not appear in the skill's resource or script list. A missing, inaccessible, or undecodable resource fails when read. These issues do not prevent an otherwise valid `SKILL.md` from loading.
+
+---

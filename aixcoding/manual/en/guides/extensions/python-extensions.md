@@ -8,7 +8,7 @@ An extension is a Python module that adds to what agents can do. Each part of it
 
 An extension runs inside AIxCoding-CLI, with your permissions: it can read and change anything you can, and it sees what the agent passes to its tools. An extension with tool hooks sees every tool call the agent makes and its result. Install only extensions you trust, as you would any Python package.
 
-## Extensions, MCP servers, and skills
+## 1. Extensions, MCP servers, and skills
 
 | Use | When |
 | --- | --- |
@@ -16,72 +16,66 @@ An extension runs inside AIxCoding-CLI, with your permissions: it can read and c
 | An [MCP server](./mcp.md) | The tools already exist as an MCP server, are written in another language, or should also work in other applications. |
 | A [skill](./skills.md) | The agent needs instructions, reference files, or scripts to use when a task calls for them, rather than a tool it calls with arguments. |
 
-## Quick start
+## 2. Quick start
 
 1. Save this file as `~/.chrys/extensions/hello.py` (on Windows, `%APPDATA%\chrys\extensions\hello.py`):
 
-   ```python
-   """Greetings for trying out extensions."""
+```python
+"""Greetings for trying out extensions."""
 
-   from typing import Annotated
+from typing import Annotated
 
-   from chrys.extensions import Extension
+from chrys.extensions import Extension
 
-   extension = Extension()
+extension = Extension()
 
 
-   @extension.tool(requires_approval=False)
-   async def hello_greet(name: Annotated[str, "Who to greet"]) -> str:
-       """Greet someone by name."""
-       return f"Hello, {name}!"
-   ```
+@extension.tool(requires_approval=False)
+async def hello_greet(name: Annotated[str, "Who to greet"]) -> str:
+    """Greet someone by name."""
+    return f"Hello, {name}!"
+```
 
 2. Start AIxCoding-CLI, enter `/agents tools`, check `hello` under "Extensions", and click "Save".
 3. Ask the agent: "Use hello_greet to greet Ada." The tool call appears in the chat with its arguments and result.
 
-An extension does not have to be one file: a larger one can be a folder of several modules. See [Install an extension](#install-an-extension).
+An extension does not have to be one file: a larger one can be a folder of several modules. See [Install an extension](#3-install-an-extension).
 
-## Install an extension
+## 3. Install an extension
 
 An extension is installed in one of two ways:
 
 - **As a file or a folder**: copy the extension into the `extensions` folder of the AIxCoding-CLI configuration directory, `~/.chrys/extensions/` on macOS and Linux or `%APPDATA%\chrys\extensions\` on Windows. An extension is either one file, `<extension id>.py`, or a folder, `<extension id>/`, whose `__init__.py` defines the extension and which can hold more modules beside it (see [Split an extension into several files](#split-an-extension-into-several-files)):
 
-  ```text
-  extensions/
-  ├── hello.py             # the extension "hello"
-  └── tracker/             # the extension "tracker"
-      ├── __init__.py
-      └── client.py
-  ```
+```text
+extensions/
+├── hello.py             # the extension "hello"
+└── tracker/             # the extension "tracker"
+    ├── __init__.py
+    └── client.py
+```
 
-  Names starting with `_` or `.` are ignored. An extension installed this way can import only its own modules and the modules that AIxCoding-CLI's own environment has.
+Names starting with `_` or `.` are ignored. An extension installed this way can import only its own modules and the modules that AIxCoding-CLI's own environment has.
 
-- **As a Python package**, when its author published one. Install it into the environment AIxCoding-CLI runs in. If you installed AIxCoding-CLI with uv, name the extension's package with `--with`:
-
-  ```bash
-  uv tool install aixcoding-cli --with aixcoding-cli-pyproject
-  ```
-
-  uv keeps only the packages named in the latest command, so name every extension you use each time. A package also installs the libraries the extension needs. The AIxCoding-CLI offline packages cannot take extra packages: install extensions as files instead.
+- **As a Python package**, when its author published one. Install it into the environment AIxCoding-CLI runs in. The AIxCoding-CLI offline packages cannot take extra packages: install extensions as files instead.
 
 AIxCoding-CLI looks for extensions only in these two places, not in project folders.
 
 An extension's id is its file or folder name, or the name its package gives it. Ids use lowercase letters, digits, and `_`, start with a letter, and must not be the id of one of AIxCoding-CLI's built-in tool categories, such as `shell`, `todo`, or `sleep`. If two places install an extension with the same id, neither copy loads: remove one.
 
-## Turn an extension on for an agent
+## 4. Turn an extension on for an agent
 
 1. Enter `/agents tools` in the input field to open the current agent's "Tools" tab. To configure another agent, select it from the list on the left.
 2. Under "Extensions", check the extensions this agent should have. Each one shows its description and, on the next line, where it is installed. Extensions installed twice are listed but cannot be checked.
 3. Click "Save".
 
-In the agent profile, the same choice is the top-level `extensions` list; see [extensions](../../reference/agent-profile.md#extensions). An extension stays in the profile while it is not installed, so you can turn it on before installing it. Each agent has its own list: a sub-agent or a workflow agent node gets an extension only when its own profile lists it.
+In the agent profile, the same choice is the top-level `extensions` list; see [extensions](../../reference/agent-profile.md#8-extensions). An extension stays in the profile while it is not installed, so you can turn it on before installing it. Each agent has its own list: a sub-agent or a workflow agent node gets an extension only when its own profile lists it.
 
 AIxCoding-CLI reads an extension's code the first time an agent that uses it starts, and listing extensions in the "Tools" tab runs none of it. After you change or update an extension, restart AIxCoding-CLI.
 
-If an extension cannot be loaded, the agent starts without it and AIxCoding-CLI shows a warning that says why. To check what loaded, enter `/runtime` and open the "Tools" tab: each extension's tools, contexts, and tool hooks are listed under the extension's id, and the extensions that did not load are under "Unavailable extensions". See [Troubleshoot](#troubleshoot).
+If an extension cannot be loaded, the agent starts without it and AIxCoding-CLI shows a warning that says why. To check what loaded, enter `/runtime` and open the "Tools" tab: each extension's tools, contexts, and tool hooks are listed under the extension's id, and the extensions that did not load are under "Unavailable extensions". See [Troubleshoot](#7-troubleshoot).
 
-## Approve extension tools
+## 5. Approve extension tools
 
 An extension's tools ask before they run, even when the agent's approval `default` is `auto`, unless the extension's author marked a tool as safe to run unasked (usually a tool that only reads). Your profile's approval rules come first. Every tool of an extension has the tool kind `extension.<extension id>`, so you can write, for example:
 
@@ -94,11 +88,11 @@ approval:
 
 With these rules, the tools of the `tracker` extension run without asking, except `tracker_create_issue`, which asks first.
 
-Hooks match extension tools the same way, with `match.tool_kind: extension.tracker`. See [Configure approval modes](../configuration/approval.md) and [Tool kinds and names](../../reference/tool-kinds-and-names.md#extension-tool-names).
+Hooks match extension tools the same way, with `match.tool_kind: extension.tracker`. See [Configure approval modes](../configuration/approval.md) and [Tool kinds and names](../../reference/tool-kinds-and-names.md#4-extension-tool-names).
 
 > `aixcoding-cli run` never asks for approval: every tool runs, extension tools included. See [Run headless tasks with aixcoding-cli run](../running/icode-run.md).
 
-## Write an extension
+## 6. Write an extension
 
 An extension is a module with an `Extension` named `extension`. Each tool is an `async def` function added to it with `@extension.tool`. This extension, saved as `pyproject.py`, gives agents a tool that reads the project's version from `pyproject.toml`:
 
@@ -150,10 +144,17 @@ AIxCoding-CLI checks each tool when the extension is imported: a function that i
 | --- | --- |
 | `cwd` | The current [working directory](../daily-use/workspaces.md); resolve relative paths from it |
 | `workspace_dirs` | The working directory, then any additional working directories |
-| `agent_name` | The name of the agent calling the tool |
+| `agent_name` | The profile name of the agent calling the tool |
+| `caller_name` | The main agent’s profile name, the registered sub-agent tool name (for example, `Explore`), or the workflow node ID |
+| `invocation_type` | The kind of the invocation named by `invocation_id`: `turn`, `sub_agent`, or `workflow_node` for extension callbacks; `None` outside an invocation |
+| `invocation_id` | The ID of this chat turn, sub-agent call or workflow node activation, or `None` outside an invocation |
 | `session_id` | The session's id, or `None` |
 | `data_dir` | A folder for the extension's own files, kept across sessions: `extension-data/<extension id>` in the AIxCoding-CLI configuration directory |
 | `session_data_dir` | A folder for the extension's files in this session, inside the session's folder, or `None` when the session has no folder. Forking a session copies this folder, so store paths relative to it |
+
+If a profile named `Researcher` is registered as the tool `Explore`, the extension sees `agent_name="Researcher"` and `caller_name="Explore"`. Two parallel calls to `Explore` have the same caller name and invocation type, but distinct invocation IDs. Tools, hooks and turn contexts within each call see the same values.
+
+For per-invocation resources, use `(session_id, invocation_type, invocation_id)` as the key. To share state across calls to the same named caller in a session, use `(session_id, invocation_type, caller_name)`. Workflow retries keep the invocation ID, and each new activation gets a new ID.
 
 AIxCoding-CLI creates the two folders the first time a tool uses them, readable only by you. A context is valid only for the call it was given to: do not keep it for later calls. A tool changes AIxCoding-CLI's state only through its result; anything else it changes is files and services, as with any program you run.
 
@@ -280,7 +281,7 @@ async def hide_tokens(call: ToolCall, result: ToolResult) -> str | None:
 - **After a call**: the hook takes the `ToolCall` and a `ToolResult`: `text`, which is what the model reads; `failed`, whether the call did not succeed; `rejected`, whether it was refused, by you, a hook, or an extension; and `duration_ms`. Return text to replace what the model reads; images and other attachments of the result stay. Return `None` to leave it. When the tool raised an exception, the model reads that error whatever the hook returns.
 - **Order**: hooks run one after another, in the order the agent's extensions are listed and then in the order each extension declares them, and each sees what the previous one left. They run before the hooks you configure in `hooks.yaml`.
 - **Failures**: a before hook that raises anything other than `ToolError`, runs longer than its timeout (10 seconds, or `@extension.before_tool(timeout=...)`), or returns something other than a dict refuses the call. An after hook that raises, runs longer than its timeout, or returns something other than text replaces the result with a note that AIxCoding-CLI withheld it. Both messages name the extension and the hook; the model is not shown the error itself, which in the TUI AIxCoding-CLI records in `logs/debug.log` in the configuration directory.
-- **What hooks do not see**: tools the model provider runs itself, such as a provider's own web search; calls whose arguments do not fit the tool; and [if you interrupt a call while its after hooks run, the call keeps the result the tool returned.
+- **What hooks do not see**: tools the model provider runs itself, such as a provider's own web search; calls whose arguments do not fit the tool. If you interrupt a call while its after hooks run, the call keeps the result the tool returned.
 
 The calls of one model response run at the same time, so hooks for different calls can run at the same time too.
 
@@ -290,12 +291,14 @@ Install the extension as a folder, `<extension id>/`. Its `__init__.py` defines 
 
 ```python
 # tracker/client.py
+
 def search_issues(query: str) -> list[dict[str, str]]:
     ...  # the request to the tracker, as in the example above
 ```
 
 ```python
 # tracker/__init__.py
+
 """Search issues in the team's issue tracker."""
 
 import asyncio
@@ -334,7 +337,7 @@ def test_reads_the_version(tmp_path):
     assert asyncio.run(pyproject_version(ctx)) == "1.2.0"
 ```
 
-`ToolContext.for_testing(cwd, data_dir=..., session_data_dir=..., agent_name=..., session_id=...)` gives a tool only the folders you pass to it: `ctx.data_dir` raises an error unless you pass `data_dir`, and `ctx.session_data_dir` is `None` unless you pass `session_data_dir`.
+`ToolContext.for_testing(cwd, data_dir=..., session_data_dir=..., agent_name=..., session_id=..., caller_name=..., invocation_type=..., invocation_id=...)` gives a tool only the folders you pass to it: `ctx.data_dir` raises an error unless you pass `data_dir`, and `ctx.session_data_dir` is `None` unless you pass `session_data_dir`.
 
 Contexts and tool hooks are plain async functions too. Call a context with `TurnContext.for_testing(tmp_path, prompt="...")`, and a hook with a `ToolCall` and a `ToolResult` you build:
 
@@ -384,11 +387,11 @@ dev = ["aixcoding-cli", "pytest"]
 
 The package's `description` is what the "Tools" tab shows. AIxCoding-CLI runs on Python 3.14 or later. List the libraries your extension needs under `dependencies`, but not `aixcoding-cli`: your extension runs inside the AIxCoding-CLI that is already installed, so list `aixcoding-cli` only as a development dependency. `uv build` builds the package into `dist/`, ready to publish; in your own checkout, `uv sync` installs the package and its `dev` group, so tests can import it. Once the package is installed into AIxCoding-CLI's environment, the extension is listed in the "Tools" tab.
 
-## Troubleshoot
+## 7. Troubleshoot
 
 | What you see | What to check |
 | --- | --- |
-| The extension is missing from the "Tools" tab | The file is in the `extensions` folder of the configuration directory (not in a project folder), its name ends in `.py` or it is a folder with `__init__.py`, and its name does not start with `_` or `.`. A package must be installed into the environment AIxCoding-CLI runs in. |
+| The extension is missing from the "Tools" tab | The file is in the `extensions` folder of the configuration directory (not in the working directory), its name ends in `.py` or it is a folder with `__init__.py`, and its name does not start with `_` or `.`. A package must be installed into the environment AIxCoding-CLI runs in. |
 | "Skipped …" under "Extensions" | The id breaks the id rules above or repeats a built-in tool category. Rename the file or folder. |
 | A warning that the agent starts without the extension | The warning gives the reason: the extension is not installed, is installed twice, failed to import (the message names the error), or has a tool whose name another tool already uses. |
 | A call ends with "Error: Function failed." | The tool raised an exception other than `ToolError`. In the TUI, AIxCoding-CLI records it in `logs/debug.log` in the configuration directory. Raise `ToolError` for failures the model should read. |
@@ -396,3 +399,5 @@ The package's `description` is what the "Tools" tab shows. AIxCoding-CLI runs on
 | A call ends with "Extension … before_tool hook … failed …, so the call did not run." | The hook raised an exception other than `ToolError`, ran longer than its timeout, or returned something other than a dict of arguments. The message gives the reason; in the TUI, `logs/debug.log` in the configuration directory has the error. |
 | A result reads "[Extension … after_tool hook … failed …, so AIxCoding-CLI withheld this result.]" | The hook raised an exception, ran longer than its timeout, or returned something other than text. In the TUI, `logs/debug.log` in the configuration directory has the error. |
 | A change to the extension has no effect | Restart AIxCoding-CLI: each extension is imported only once while AIxCoding-CLI runs. |
+
+---

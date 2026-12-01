@@ -27,3 +27,5 @@ When the top-bar badge turns gray (not signed in), run `/login` again; any conve
 ## 4. Signing out
 
 Type `/logout` to clear the credentials saved on this machine and sign out. Running this command while already signed out is safe; it only reports the current state.
+
+---

@@ -4,7 +4,7 @@ An agent profile is a local YAML file that defines an agent's name, instructions
 
 To configure an agent through the terminal user interface (TUI), see [Configure agents](../guides/configuration/agents.md). Use this page as the reference when editing YAML manually.
 
-## User agent profile directory
+## 1. User agent profile directory
 
 User agent profiles are stored in the following directories:
 
@@ -17,9 +17,9 @@ AIxCoding-CLI loads only non-hidden files with the `.yaml` or `.yml` extension i
 
 UTF-8 is recommended. AIxCoding-CLI also detects common legacy encodings such as GBK/GB18030 and BOM-marked UTF-16/UTF-32. Files that cannot be decoded using the detected encoding are treated as invalid, without replacing bytes with `�`. Profiles saved or rewritten by AIxCoding-CLI use UTF-8.
 
-AIxCoding-CLI loads these files at startup. After manually adding, editing, or deleting a profile, restart AIxCoding-CLI for the change to take effect.
+AIxCoding-CLI loads these files at startup and again on `/reload`. After manually adding, editing, or deleting a profile, run `/reload` while AIxCoding-CLI is idle, or restart AIxCoding-CLI, for the change to take effect.
 
-## Profile naming and normalization
+## 2. Profile naming and normalization
 
 Every profile must include `name`. Because `name` is used as the filename, it must be a valid cross-platform filename: it cannot contain path separators, colons, control characters, or any of `* ? " < > |`, and cannot be `.`, `..`, or a reserved Windows device name. Leading and trailing whitespace is removed from `name` during loading.
 
@@ -36,13 +36,13 @@ If a conflict occurs, inspect `<name>.yaml` and the file marked with `.conflict`
 
 Filesystem restrictions may prevent AIxCoding-CLI from adding the `.conflict` marker. In that case, the conflicting file retains its original name but is still not loaded.
 
-## Override built-in agents
+## 3. Override built-in agents
 
-The original profiles for built-in agents are included with the AIxCoding-CLI installation. When you edit and save a built-in agent through the TUI, AIxCoding-CLI creates a profile with the same name in the [user agent profile directory](#user-agent-profile-directory). For example, editing and saving the built-in agent named `Code` creates `Code.yaml`.
+The original profiles for built-in agents are included with the AIxCoding-CLI installation. When you edit and save a built-in agent through the TUI, AIxCoding-CLI creates a profile with the same name in the [user agent profile directory](#1-user-agent-profile-directory). For example, editing and saving the built-in agent named `Code` creates `Code.yaml`.
 
-The built-in agent names are `Code`, `QA`, `Explore`, and `General`. A profile manually created in the user agent profile directory with any of these `name` values also overrides the corresponding built-in agent. An override replaces the entire built-in profile; it does not inherit or merge any other fields from it. Delete the corresponding user profile and restart AIxCoding-CLI to restore the built-in profile.
+The built-in agent names are `Code`, `QA`, `Explore`, and `General`. A profile manually created in the user agent profile directory with any of these `name` values also overrides the corresponding built-in agent. The `instructions` and `compaction.last_words_template` fields always come from the installed built-in profile, including when their built-in value is empty. User settings omit these fields when saved. Other fields retain the values from the user profile; they are not merged with built-in defaults. Legacy overrides containing nonempty system or compaction prompts are backed up as independent custom agents before the protected fields are removed. Empty or whitespace-only prompts do not create a backup. To customize prompts, clone the built-in agent and use its new name and ID. Delete the corresponding user profile and restart AIxCoding-CLI to restore the built-in profile.
 
-## Basic profile example
+## 4. Basic profile example
 
 A profile must include the `name` field to identify it. Providing `display_name`, `description`, and `instructions` is also recommended to make the profile recognizable and specify the agent's behavior. The following example defines a code review agent:
 
@@ -61,7 +61,7 @@ tools:
 
 This example omits `id`. AIxCoding-CLI assigns a stable ID and writes it back to the file when it first loads the profile.
 
-Save the profile as `Reviewer.yaml` in the [user agent profile directory](#user-agent-profile-directory). Run the following command to confirm that it loads:
+Save the profile as `Reviewer.yaml` in the [user agent profile directory](#1-user-agent-profile-directory). Run the following command to confirm that it loads:
 
 ```bash
 aixcoding-cli agent list
@@ -71,26 +71,26 @@ If "Code review" appears in the list, the profile has loaded. If it does not app
 
 `aixcoding-cli agent list` and `aixcoding-cli model list` read your user configuration without requiring a working directory. They also work if the directory you launched them from has been deleted.
 
-## Top-level fields
+## 5. Top-level fields
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `name` | String | Required | Profile name, also used as the base of the normalized filename. Sub-agent references use this value. |
 | `id` | String | Assigned automatically | Stable identifier. If omitted or empty, AIxCoding-CLI automatically assigns a 12-character hexadecimal ID: it reuses the built-in agent's ID when the names match, or generates a new ID otherwise. You can also specify a unique ID manually; quote an ID made only of digits, such as `id: "123"`, because an unquoted one is read as a number and the profile fails to load. When copying and modifying an existing profile to create a new one, remove the `id` field so AIxCoding-CLI can assign a new ID. |
-| `display_name` | String | Empty | Display name. |
-| `description` | String | Empty | Describes the agent's purpose. Also used as the default tool description for a sub-agent when none is specified. |
-| `sub_agent_only` | Boolean | `false` | If `true`, the agent cannot be selected as the main agent and can only be called by other agents. |
+| `display_name` | String | Empty | Display name. Must be text: an unquoted number or boolean, such as `display_name: 2024`, makes the whole profile fail to load, so quote it as text instead. Earlier versions read such a value as is and then failed in `agent list`. |
+| `description` | String | Empty | Describes the agent's purpose. Also used as the default tool description for a sub-agent when none is specified. Must be text: an unquoted number or boolean, such as `description: 42`, makes the whole profile fail to load. |
+| `sub_agent_only` | Boolean | `false` | If `true`, the agent cannot be selected as the main agent and can only be called by other agents. This field also accepts `true`/`false`, `yes`/`no` and `on`/`off` as text, in any case. |
 | `instructions` | String or list of strings | Empty | Main behavioral instructions for agents of the built-in type. A list is joined into one text, one item per line. |
-| `model` | Object | `{}` | Binds a model profile. See [model](#model). |
-| `tools` | Object | `{}` | Configures built-in tools, MCP, and shell filtering. See [tools](#tools). |
-| `extensions` | List of strings | `[]` | The Python extensions the agent loads. See [extensions](#extensions). |
-| `approval` | Object | See below | Configures which tool calls require approval. See [approval](#approval). |
-| `skills` | Object | See below | Configures skill sources and inline skills. See [skills](#skills). |
-| `memory` | Object | `{}` | Configures reference files to load automatically. See [memory](#memory). |
-| `compaction` | Object | See below | Configures context compaction. See [compaction](#compaction). |
-| `sub_agents` | Object | See below | Configures callable sub-agents. See [sub_agents](#sub_agents). |
+| `model` | Object | `{}` | Binds a model profile. See [model](#6-model). |
+| `tools` | Object | `{}` | Configures built-in tools, MCP, and shell filtering. See [tools](#7-tools). |
+| `extensions` | List of strings | `[]` | The Python extensions the agent loads. See [extensions](#8-extensions). |
+| `approval` | Object | See below | Configures which tool calls require approval. See [approval](#9-approval). |
+| `skills` | Object | See below | Configures skill sources and inline skills. See [skills](#10-skills). |
+| `memory` | Object | `{}` | Configures reference files to load automatically. See [memory](#11-memory). |
+| `compaction` | Object | See below | Configures context compaction. See [compaction](#12-compaction). |
+| `sub_agents` | Object | See below | Configures callable sub-agents. See [sub_agents](#13-sub_agents). |
 
-## model
+## 6. model
 
 Use `model` to bind an agent to a specific model profile.
 
@@ -107,7 +107,7 @@ If `profile_id` is omitted, empty, or not found among the loaded model profiles,
 
 Run `aixcoding-cli model list` to find stable model profile IDs in the `ID` column. For model configuration instructions, see [Configure models](../guides/configuration/models.md).
 
-## tools
+## 7. tools
 
 ```yaml
 tools:
@@ -120,7 +120,7 @@ tools:
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `builtins` | List of strings | `[]` | Built-in tool kinds to enable. For available values, see the rows marked "Yes" in the "Built-in" column of the [kinds and names overview](./tool-kinds-and-names.md#overview-of-kinds-and-names). No built-in agent includes `web_search` or `web_fetch`. Every agent has `sleep` without listing it. |
+| `builtins` | List of strings | `[]` | Built-in tool kinds to enable. For available values, see the rows marked "Yes" in the "Built-in" column of the [kinds and names overview](./tool-kinds-and-names.md#1-overview-of-kinds-and-names). No built-in agent includes `web_search` or `web_fetch`. Every agent has `sleep` without listing it. |
 | `mcp` | List of objects | `[]` | Model Context Protocol (MCP) server configurations. See [tools.mcp](#toolsmcp). |
 | `shell_filter` | String or object | Not set (no shell filtering) | Restricts the commands that shell tools can execute. See [tools.shell_filter](#toolsshell_filter). |
 | `web_search` | Object | Not set (uses user settings) | Mode and search providers for the `web_search` tool. See [tools.web_search](#toolsweb_search). |
@@ -174,6 +174,7 @@ Both `env` and `headers` are key-value mappings: enter the variable or header na
 | `max_tool_result_tokens` | Integer or `null` | `null` | All | Text result limit for a single remote tool call. `null` uses the default limit of `8000` tokens; `0` disables only this limit; a positive integer must be at least `100`. Other values cause the entire agent profile to be skipped. |
 | `command` | String | Empty | STDIO | Executable name or path used to start the server. Do not append arguments to this YAML field. |
 | `args` | List of strings | `[]` | STDIO | Arguments passed to the server process. |
+| `cwd` | String | Empty | STDIO | Folder the server starts in; leading and trailing whitespace is ignored, and an empty value uses the current session's working directory. Relative paths start from that directory and can use `..` to point outside it. Also supports `~/` and absolute paths. Supports `{{ENV_VAR}}` references but not `{{!command}}`. Cannot contain NUL. See [Choose a working directory](../guides/extensions/mcp.md#choose-a-working-directory) for examples and [Test and save](../guides/extensions/mcp.md#3-test-and-save) for troubleshooting. |
 | `env` | String-valued object | `{}` | STDIO | Environment variables passed to the server process. Ignored for HTTP configurations. |
 | `encoding` | String or `null` | `null` | STDIO | Encoding for the server's standard input and output. Usually left empty. |
 | `url` | String | Empty | HTTP | Server URL beginning with `http://` or `https://`. |
@@ -183,9 +184,11 @@ Both `env` and `headers` are key-value mappings: enter the variable or header na
 | `bypass_proxy` | Boolean | `false` | HTTP | Whether to bypass HTTP/HTTPS proxies configured through environment variables and connect directly to the server. |
 | `terminate_on_close` | Boolean or `null` | `null` | HTTP | Whether to request termination of the remote session when closing the connection. `null` uses the default of `true`. |
 
-Use the server's original tool names in `allowed_tools` and `always_load`. `tool_name_prefix` changes the name the agent uses to call a tool; `approval.overrides` uses that same name. See [MCP tool names](./tool-kinds-and-names.md#mcp-tool-names) for naming rules. If a name you list could mean two tools — for example, with prefix `gh`, a server tool `search` becomes `gh_search`, the original name of another tool — the agent fails to load. The error names that entry and, for each tool it matches, a name that selects only that tool: here `search` for the server's `search` and `gh_gh_search` for the server's `gh_search`. Replace the entry with the names of only the tools you want the agent to use. If the error says no name selects a tool by itself, choose a different `tool_name_prefix`.
+`enabled` and `load_prompts` are read with the usual profile boolean words: `false`, `no`, `off`, and `0` turn them off, in any letter case and quoted or not; any other non-empty text counts as `true`, and empty or whitespace-only text counts as `false`. Leaving the key out, or writing it with no value at all, keeps the default `true`.
 
-When loading on demand is enabled, AIxCoding-CLI also adds control tools for listing, loading, and unloading MCP tools. Their naming rules are described in [MCP tool names](./tool-kinds-and-names.md#mcp-tool-names). In this case, `tool_name_prefix` cannot exceed 49 characters.
+Use the server's original tool names in `allowed_tools` and `always_load`. `tool_name_prefix` changes the name the agent uses to call a tool; `approval.overrides` uses that same name. See [MCP tool names](./tool-kinds-and-names.md#5-mcp-tool-names) for naming rules. If a name you list could mean two tools — for example, with prefix `gh`, a server tool `search` becomes `gh_search`, the original name of another tool — the agent fails to load. The error names that entry and, for each tool it matches, a name that selects only that tool: here `search` for the server's `search` and `gh_gh_search` for the server's `gh_search`. Replace the entry with the names of only the tools you want the agent to use. If the error says no name selects a tool by itself, choose a different `tool_name_prefix`.
+
+When loading on demand is enabled, AIxCoding-CLI also adds control tools for listing, loading, and unloading MCP tools. Their naming rules are described in [MCP tool names](./tool-kinds-and-names.md#5-mcp-tool-names). In this case, `tool_name_prefix` cannot exceed 49 characters.
 
 For configuration instructions, connection tests, and verification of tool calls, see [Connect MCP servers](../guides/extensions/mcp.md).
 
@@ -193,7 +196,7 @@ For configuration instructions, connection tests, and verification of tool calls
 
 `shell_filter` applies only to tools in the `shell` kind. If this field is omitted or set to `unrestricted`, AIxCoding-CLI does not filter shell commands.
 
-Shell tool calls go through [approval](#approval) first. Once approved, `shell_filter` checks the actual command. The command runs only after both checks pass. If the filter blocks a command, AIxCoding-CLI returns a tool error indicating that the command was blocked, without starting a shell process. The filter always allows the command AIxCoding-CLI gives the agent for stopping a [background command](../guides/configuration/tools.md#commands-that-keep-running-in-the-background), so a read-only agent can still stop its own.
+Shell tool calls go through [approval](#9-approval) first. Once approved, `shell_filter` checks the actual command. The command runs only after both checks pass. If the filter blocks a command, AIxCoding-CLI returns a tool error indicating that the command was blocked, without starting a shell process. The filter always allows the command AIxCoding-CLI gives the agent for stopping a [background command](../guides/configuration/tools.md#5-commands-that-keep-running-in-the-background), so a read-only agent can still stop its own.
 
 You can use a preset or define your own allowed or blocked commands. To use a preset, specify its name directly or select it with `preset` in an object. These two forms are equivalent:
 
@@ -215,7 +218,7 @@ Available presets:
 | `read_only` | Allows only commands in the built-in command list and blocks unquoted redirection and command substitution. Examples include `ls`, `cat`, `rg`, `git`, `python`, `curl`, and PowerShell's `Get-Content`. It does not inspect arguments, subcommands, or script contents, so it does not guarantee read-only execution and is not a security sandbox. |
 | `unrestricted` | Does not filter shell commands. Usually, you can simply omit `shell_filter`. |
 
-Only the names in this table enable presets. Unrecognized presets do not take effect: the scalar form performs no shell filtering; for the object form, AIxCoding-CLI attempts to use the custom rules in the same object. If `commands` is empty, no shell filtering occurs in that case either.
+Only the names in this table are valid. Any other name, in either form, makes the whole profile invalid: AIxCoding-CLI skips the file instead of loading it with shell filtering switched off, and names `tools.shell_filter.preset` as the field to fix. To switch filtering off, write `unrestricted` or omit `shell_filter`.
 
 To specify your own allowed or blocked commands, use the object form. For example:
 
@@ -232,7 +235,7 @@ The object form supports these fields:
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `preset` | `read_only`, `unrestricted`, or empty | Empty | Selects a preset. A recognized preset takes precedence over all custom filtering fields. |
+| `preset` | `read_only`, `unrestricted`, or empty | Empty | Selects a preset. A recognized preset takes precedence over all custom filtering fields. Any other value is a load error. |
 | `mode` | `whitelist` or `blacklist` | `whitelist` | `whitelist` allows only commands in `commands`; `blacklist` blocks commands in `commands` and allows others. |
 | `commands` | List of strings | `[]` | Command names to allow in `whitelist` mode or block in `blacklist` mode. Must contain at least one command for custom filtering to take effect. An empty list means no shell filtering. |
 | `allow_redirections` | Boolean | `true` | Whether to allow unquoted `>`, `>>`, and `<`. |
@@ -310,7 +313,7 @@ tools:
 
 Network access (the proxy, origin lists, and custom endpoint grants) can be set only in user settings, not in agent profiles. See [Web tools](./settings.md#web-tools) in the settings reference.
 
-## extensions
+## 8. extensions
 
 ```yaml
 extensions:
@@ -319,7 +322,7 @@ extensions:
 
 Ids of the [Python extensions](../guides/extensions/python-extensions.md) the agent loads, in order. An extension that is not installed stays in the list; the agent starts without it, with a warning.
 
-## approval
+## 9. approval
 
 `approval` sets the **initial approval level** for tool calls. This differs from the session's **approval mode**: the approval level determines whether a tool call enters the approval process, while the approval mode determines how it is handled once it enters that process.
 
@@ -394,13 +397,13 @@ In this example:
 
 If `overrides` is omitted, AIxCoding-CLI uses the default overrides: `shell: require`, `filesystem.write: require`, and `todo: skip`. Explicitly setting `overrides: {}` clears these defaults, so tools that match no other rule use `default`.
 
-Skill scripts are an exception: `run_skill_script` requires approval by default. To change this behavior, explicitly set an approval level for `skill`, `run_skill_script`, or `skill.run_skill_script` in `overrides`.
+skill scripts are an exception: `run_skill_script` requires approval by default. To change this behavior, explicitly set an approval level for `skill`, `run_skill_script`, or `skill.run_skill_script` in `overrides`.
 
 Web tools are also an exception: tools of the `web_search` and `web_fetch` kinds require approval by default, even when `default` is `auto`. This rule applies after the rules in `overrides` and before `default`. To change it, explicitly set an approval level for the kind or tool name in `overrides`, for example `web_search: auto`.
 
 Tools from [Python extensions](../guides/extensions/python-extensions.md) follow the same rule, except those their author marked as safe to run unasked. To change it, set an approval level for the extension's kind or one of its tools, for example `extension.tracker: auto`.
 
-## skills
+## 10. skills
 
 The fields in the table below treat a key left without a value — for example after commenting out its items — as omitted, so the field keeps its default. A list field must be written as a list; a single value such as `paths: ./team-skills` makes AIxCoding-CLI skip the whole profile.
 
@@ -427,17 +430,17 @@ skills:
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `paths` | List of strings | `[]` | Additional skill search roots. AIxCoding-CLI searches each directory and up to two levels of subdirectories for `SKILL.md`. Once found, it does not search inside that skill directory. Relative paths are resolved against the current [working directory](../guides/daily-use/workspaces.md). AIxCoding-CLI expands a leading `~` to the current user's home directory. |
-| `inline` | List of objects | `[]` | Skills written directly in the profile. See below. |
-| `script_timeout` | Positive integer | `300` | Maximum runtime for a skill script, in seconds. |
+| `inline` | List of objects | `[]` | skills written directly in the profile. See below. |
+| `script_timeout` | Positive integer | `300` | Maximum runtime for a skill script, in seconds. Leaving it out, or writing it with no value, keeps the default; a value that is not a positive integer causes the entire agent profile to be skipped. |
 | `script_extensions` | List of strings | `[.py, .sh, .ps1]` | Extensions allowed for skill scripts. The required interpreters must already be installed. |
 | `auto_load_user_agents_skills` | Boolean | `true` | Whether to load the user-level shared Agent Skills directory. |
-| `auto_load_cwd_agents_skills` | Boolean | `true` | Whether to load `.agents/skills` in the current working directory; “Load project skills” (`project.skills_enabled`) must also be on in settings. Reloaded when switching working directories. |
+| `auto_load_cwd_agents_skills` | Boolean | `true` | Whether to load `.agents/skills` in the current working directory; “Load working directory skills” (`workdir.skills_enabled`) must also be on in settings. Reloaded when switching working directories. |
 
-The AIxCoding-CLI user skills directory is always loaded. The user-level shared Agent Skills directory is loaded by default; the current working directory's skills directory loads once “Load project skills” is on in settings. Each can be disabled with its corresponding `auto_load_*` field. For user-level directory paths, see [Skill installation locations](../guides/extensions/skills.md#skill-installation-locations).
+The AIxCoding-CLI user skills directory is always loaded. The user-level shared Agent Skills directory is loaded by default; the current working directory's skills directory loads once “Load working directory skills” is on in settings. Each can be disabled with its corresponding `auto_load_*` field. For user-level directory paths, see [skill installation locations](../guides/extensions/skills.md#1-skill-installation-locations).
 
 When multiple sources contain skills with the same name, precedence from highest to lowest is: earlier directories in `paths`, the AIxCoding-CLI user skills directory, the user-level shared Agent Skills directory, the current working directory's skills directory, and earlier definitions in `inline`. If one search root contains multiple skills with the same name, discovery order is unspecified. Keep only one to ensure that the intended version loads.
 
-> **Note**: Skill scripts run as local processes without security sandbox isolation. Before adding a directory to `paths` or enabling an automatically loaded source, inspect its `SKILL.md`, scripts, and other relevant files. Load only trusted skills. Allowing a script extension does not install its interpreter.
+> **Note**: skill scripts run as local processes without security sandbox isolation. Before adding a directory to `paths` or enabling an automatically loaded source, inspect its `SKILL.md`, scripts, and other relevant files. Load only trusted skills. Allowing a script extension does not install its interpreter.
 
 ### skills.inline
 
@@ -458,25 +461,25 @@ Inline skills do not support file resources or scripts. To reference files or ru
 
 For installation steps, directory conventions, loading verification, and usage, see [Install and use skills](../guides/extensions/skills.md).
 
-## memory
+## 11. memory
 
 ```yaml
 memory:
   files:
     - AGENTS.md
-    - docs/project-context.md
+    - docs/working-directory-context.md
   folders:
     - docs/reference
 ```
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `files` | List of strings | `[]` | Individual `.md` or `.txt` files. |
-| `folders` | List of strings | `[]` | Directories to scan for `.md` and `.txt` files. |
+| `files` | List of strings or `null` | `[]` | Individual `.md` or `.txt` files. `null` loads none; a single string, or a list holding a non-string, causes the entire agent profile to be skipped. |
+| `folders` | List of strings or `null` | `[]` | Directories to scan for `.md` and `.txt` files. `null` loads none; a single string, or a list holding a non-string, causes the entire agent profile to be skipped. |
 
 Paths can be absolute or relative to the current working directory; relative paths cannot point outside the working directory. Memory is loaded by the main agent and by workflow agent nodes; sub-agents load neither their own memory nor their parent's memory. For directory scan depth, file count, and total token limits, see [Configure memory](../guides/configuration/memory.md).
 
-## compaction
+## 12. compaction
 
 `compaction` configures the continuation information (Last Words) that AIxCoding-CLI generates when compacting the current task. These settings do not affect compaction summaries of earlier tool results or completed conversation turns.
 
@@ -500,7 +503,7 @@ compaction:
 
 For the compaction process and visible behavior, see [Configure context compaction](../guides/configuration/compaction.md).
 
-## sub_agents
+## 13. sub_agents
 
 ```yaml
 sub_agents:
@@ -528,3 +531,5 @@ Tool calls within sub-agents use the parent agent's `approval` configuration. Th
 A sub-agent returns its final reply to the parent agent, without the text it wrote between tool calls. If the final reply has no text, it returns all the text it wrote, in order.
 
 For configuration instructions and call verification, see [Configure agents](../guides/configuration/agents.md#configure-agents).
+
+---
