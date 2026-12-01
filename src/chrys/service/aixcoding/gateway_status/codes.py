@@ -39,7 +39,8 @@ class _Spec:
 
 
 _GATEWAY_FAILURES: Final[Mapping[str, _Spec]] = {
-    # Queue rejections (spec §1.2).
+    # Queue rejections (spec §1.2). QUEUE_FULL may clear on a retry (a slot
+    # frees); a queue timeout cannot — the wait budget is spent.
     "QUEUE_FULL": _Spec(429, ErrorKind.RATE_LIMITED, True),
     "QUEUE_TIMEOUT": _Spec(408, ErrorKind.REQUEST_REJECTED, False),
     "QUEUE_DUPLICATE": _Spec(409, ErrorKind.REQUEST_REJECTED, False),
