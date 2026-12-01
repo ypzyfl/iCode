@@ -26,6 +26,7 @@ iCode 作为网关的客户端，本次改造后会把网关声明的**数值统
   非流式 JsonResult 网关错误本轮不携带（iCode 侧按"仅网关来源透出"收窄，避免把任意 provider 的
   HTTP 状态误标为网关统一码；桌面侧现状兜底不变）。
 - 缺失即不发：`requestId` 无 traceId 时不出现；非网关链路错误三字段均不出现，行为同今天。
+- 完整 wire 示例（三个场景 + 桌面读取）见 **§7**。
 
 ## 3. 数值统一状态码表（httpStatus 取值域）
 
@@ -60,13 +61,27 @@ iCode 作为网关的客户端，本次改造后会把网关声明的**数值统
 即：今天就能正确分桶 403/429/401/402；其余统一码落到轮次失败桶——**可用，无需改动**；
 `providerCode` 与中文 `engineMessage` 始终保留在 `details.acpError` 中供诊断与展示。
 
-## 5. 可选增强建议（不要求、不在本次范围）
+## 5. 桌面端改造清单
 
-1. **errCode 精细分桶**：将网关 errCode 家族加入 `PI_ENGINE_CODE_TO_FAILURE`（iCode 引擎分表），
-   例如 `MODEL_PERMISSION_DENIED`→`auth.required`、`QUEUE_DUPLICATE`→`prompt.turn_failed`、
-   `CLIENT_STOP`/`NETWORK_ERROR`→不可重试桶——仅需加映射行，引擎词汇按 ADR 0040 留在 agent-host。
-2. **UI 主文案**：轮次失败桶的展示文案可优先采用 `details.acpError.engineMessage`（网关中文原文），
-   registry 文案作兜底——让用户直接看到"模型排队已满，请稍后重试"这类具体原因。
+### 5.1 必做改造：无
+
+三字段是 iCode 按 §3.0 wire contract 填充的**既有读取字段**——桌面现有
+`acpRequestErrorDetails` / `httpStatusFromDetails` / `isLegalEngineCode` 逻辑原样工作：
+
+- iCode 新版本发送 → 桌面自动接收并参与分桶（403→`auth.required`、429→`model.rate_limited`…）
+- iCode 旧版本不发送 → 字段缺失，桌面容错跳过（行为同今天）
+
+### 5.2 可选增强（不要求、按需排期）
+
+| # | 增强 | 做法 | 工作量 | 收益 |
+|---|---|---|---|---|
+| E1 | **errCode 精细分桶** | `PI_ENGINE_CODE_TO_FAILURE` 增加网关 errCode 行，如 `MODEL_PERMISSION_DENIED`/`MODEL_TIME_WINDOW_VIOLATION`→`auth.required`、`QUEUE_CANCELLED`/`QUEUE_DUPLICATE`/`CLIENT_STOP`/`NETWORK_ERROR`→不可重试桶、`INVALID_MODEL`→`prompt.turn_failed`（不可重试变体） | 每行一条映射，约 20 行 + 单测 | 408/409/418/499/502 不再笼统落 `prompt.turn_failed`，文案与重试按钮按语义区分 |
+| E2 | **中文主文案直达** | 轮次失败桶的 UI 主文案优先取 `details.acpError.engineMessage`（= `data.message`，网关中文原文），registry 文案兜底 | 展示层一处取值优先级 | 用户直接看到"模型排队已满，请稍后重试"这类具体原因 |
+| E3 | **traceId 展示/复制** | 错误详情面板展示 `details.acpError.requestId`（网关 traceId），供用户报障时贴给网关团队对账 | 一行 UI | 报障闭环：网关侧按 traceId 精确查日志 |
+
+> 建议验收口径（如实施 E1/E2）：构造 errCode=QUEUE_FULL（429）的网关错误 → 桌面 UI 显示
+> "模型排队已满，请稍后重试" + 限流桶文案 + 重试按钮；errCode=MODEL_PERMISSION_DENIED（403）
+> → 权限文案 + 无重试按钮。
 
 ## 6. 兼容性声明
 
@@ -76,3 +91,129 @@ iCode 作为网关的客户端，本次改造后会把网关声明的**数值统
   本文 §2 表格；如后续需变更，iCode 团队将提前知会并出具新 ADR。
 - 桌面端对未知 `providerCode` 无需白名单维护：其 `isLegalEngineCode` 校验不通过时字段自动丢弃，
   不影响既有展示。
+
+## 7. 完整 wire 示例（`session/prompt` 失败响应）
+
+### 7.1 场景一：流式网关错误（统一码 502，STREAM_DATA_ERROR）
+
+用户对话中上游流式响应异常——`event:stream_error` 帧 → iCode 翻译 → ACP 失败响应：
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "req-12",
+  "error": {
+    "code": -32000,
+    "message": "上游流式响应异常",
+    "data": {
+      "code": "executor_error",
+      "message": "上游流式响应异常",
+      "kind": "server_error",
+      "retryable": true,
+      "statusCode": 502,
+      "hint": "The model service failed while streaming; retrying may help.",
+      "httpStatus": 502,
+      "providerCode": "STREAM_DATA_ERROR",
+      "requestId": "3f9c1a2b4d5e4f6a8b7c9d0e1f2a3b4c"
+    }
+  }
+}
+```
+
+桌面读取路径（`errors.ts` 现状逻辑）：
+
+```
+cause.data ─ acpRequestErrorDetails ─→ details.acpError = {
+    code: "executor_error",                    ← 引擎词（既有）
+    httpStatus: 502,                           ← 新字段：100–599 整数校验通过
+    providerCode: "STREAM_DATA_ERROR",         ← 新字段：白名单 ^[A-Za-z0-9._:-]{1,64}$ 通过
+    requestId: "3f9c1a2b...",                  ← 新字段：≤128
+    engineMessage: "上游流式响应异常"            ← = data.message（既有，redact ≤512）
+}
+httpStatusFromDetails(details) = 502 → HTTP_STATUS_TO_FAILURE 无 502 行
+→ 引擎词 executor_error 落 registry 桶（轮次失败，retryable=true）
+→ details.acpError.* 全程保留供展示/诊断
+```
+
+零改动下用户可见：轮次失败文案 + 重试按钮；E1/E2 实施后：server_error 语义文案 +
+"上游流式响应异常"主文案。
+
+### 7.2 场景二：排队满（统一码 429，QUEUE_FULL）
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "req-13",
+  "error": {
+    "code": -32000,
+    "message": "模型排队已满，请稍后重试",
+    "data": {
+      "code": "executor_error",
+      "message": "模型排队已满，请稍后重试",
+      "kind": "rate_limited",
+      "retryable": true,
+      "statusCode": 429,
+      "httpStatus": 429,
+      "providerCode": "QUEUE_FULL",
+      "requestId": "trace-full-1"
+    }
+  }
+}
+```
+
+桌面读取：`httpStatus=429` 命中 `HTTP_STATUS_TO_FAILURE[429] = 'model.rate_limited'` →
+**零改动即正确分桶**为限流文案（现状行为，无需任何代码变更）。
+
+### 7.3 场景三：权限拒绝（统一码 403，MODEL_PERMISSION_DENIED）
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "req-14",
+  "error": {
+    "code": -32000,
+    "message": "您没有该模型的访问权限",
+    "data": {
+      "code": "executor_error",
+      "message": "您没有该模型的访问权限",
+      "kind": "auth_failed",
+      "retryable": false,
+      "statusCode": 403,
+      "httpStatus": 403,
+      "providerCode": "MODEL_PERMISSION_DENIED"
+    }
+  }
+}
+```
+
+桌面读取：`httpStatus=403` 命中 `HTTP_STATUS_TO_FAILURE[403] = 'auth.required'` →
+权限文案桶；`retryable=false` → 无重试按钮；`requestId` 缺失即不出现（该错误帧无 traceId）。
+
+### 7.4 场景四：非网关错误（对照——三字段不出现）
+
+普通 provider 的 HTTP 401（如 OpenAI key 无效）——iCode 不加网关标记，字段集同今天：
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "req-15",
+  "error": {
+    "code": -32000,
+    "message": "Error code: 401 - Incorrect API key provided",
+    "data": {
+      "code": "executor_error",
+      "message": "Error code: 401 - Incorrect API key provided",
+      "kind": "auth_failed",
+      "retryable": false,
+      "statusCode": 401,
+      "hint": "Check the model credentials."
+    }
+  }
+}
+```
+
+无 `httpStatus`/`providerCode`/`requestId`——桌面 `httpStatusFromDetails` 返回 undefined，
+走引擎词/状态码既有路径（401 由 statusCode 分桶兜底）。
+
+> 场景速查：**有 `providerCode` 字段 = 网关来源失败**（桌面侧区分网关/非网关的可靠判据，
+> iCode 侧已保证只有网关翻译过的失败才携带三字段）。
