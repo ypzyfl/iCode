@@ -121,10 +121,17 @@ src/chrys/service/aixcoding/gateway_status/
 | llm-status-code-adaptation:failure-facts-fields | src/chrys/foundation/models/failures.py | AIxCoding gateway status: unified-code fields on FailureFacts | 1    | FailureFacts   | 低    | 〔上游等价能力〕上游 FailureFacts 原生承载网关统一状态码/errCode/traceId 时              |
 | llm-status-code-adaptation:facts-gateway-fields | src/chrys/foundation/errors/facts.py    | AIxCoding gateway status: read gateway carrier from exception | 1    | failure_facts  | 中    | 〔上游等价能力〕分类器原生从异常读取网关结构化失败信息时                                       |
 | llm-status-code-adaptation:acp-failure-fields   | src/chrys/app/acp/errors.py             | AIxCoding gateway status: emit desktop contract fields        | 1    | failure_fields | 中    | 〔上游等价能力〕上游 failure_fields 原生透出 httpStatus/providerCode/requestId 时 |
+| llm-status-code-adaptation:tui-drop-retry-note-handler   | src/chrys/app/tui/screens/main/event_handlers.py   | AIxCoding llm-status-code-adaptation: a queue frame ends the retry   | 1    | on_queue_status | 低   | 〔上游等价能力〕上游在排队状态到达时自行撤重试提示时 |
+| llm-status-code-adaptation:tui-drop-retry-note-ports     | src/chrys/app/tui/screens/main/ports.py            | AIxCoding llm-status-code-adaptation: the retried attempt queued again | 1    | show_retry_attempt | 低   | 〔上游等价能力〕上游视图协议原生提供撤重试提示的方法时 |
+| llm-status-code-adaptation:tui-drop-retry-note-presenter | src/chrys/app/tui/screens/main/main_screen_presenter.py | AIxCoding llm-status-code-adaptation: the retried attempt queued again | 1    | show_retry_attempt | 低   | 〔上游等价能力〕同上 |
+| llm-status-code-adaptation:tui-drop-retry-note-view      | src/chrys/app/tui/screens/main/view_adapter.py     | AIxCoding llm-status-code-adaptation: the retried attempt queued again | 1    | show_queue_status | 低   | 〔上游等价能力〕同上 |
+| llm-status-code-adaptation:tui-drop-retry-note-panel     | src/chrys/app/tui/widgets/chat/panel.py            | AIxCoding llm-status-code-adaptation: retry notice yields to the queue note | 1    | _remove_trailing_status | 低   | 〔上游等价能力〕上游 ChatPanel 原生提供撤重试卡片的方法时 |
 
-纯定制模块（`gateway_status/`、`llm_queue/` 内扩展）不落登记表（无上游 marker）；  
-`gateway_status` 依赖的锚（openai `APIError.body` 形态、`ProviderResponseError` 构造契约）由  
-行为锚定测试覆盖。
+**增补（2026-12-01，v1.8：RUNNING 放行帧 + 排队帧原样透传 + 重试排上队取消重试展示）**：  
+上表后 5 行为 v1.8 新增——重试卡片让位给排队横幅需要 TUI 端到端链路（纯增量、随  
+`drop_retry_note` 新方法成组出现、成组删除）。v1.8 首次触上游文件（即此 5 点）。  
+`queue_frames.py` 的 RUNNING 帧识别与 `queue_notify.py` 的原样透传均为纯定制模块内扩展  
+（无上游 marker，同上不落登记表）；`codes.py` 仅改既有行的注释与布尔值，无新锚。
 
 **行为锚定测试**（§5 义务，禁止 mock 锚点本身）：
 
