@@ -189,6 +189,8 @@
 - AI 自查：design 阶段的"`-G iCode` 全区间筛查"实际只做了粗筛，本处因无品牌断言覆盖而漏到复盘；
   系统性对策已留痕（verification §17.2），是否纳入 UPGRADE-RUNBOOK §3 待责任人裁决。
 - 收敛判定：**待定向复审**（增量包 `fork/temp/2026-12-01-upstream-merge-v0.38.0-e8e9-delta.txt`）。
+- 后记（二轮 peer review 非阻塞发现）：定向复审结论与逐项处置见 verification §17.3（已通过），本节标题
+  "定向评审已通过"为补写；上行"待定向复审"为复审前时点记录，保留原文。
 
 ## 2026-12-01 PR #158 peer review 与 C057/C058 退役（记录档追加，不触发重签）
 
@@ -201,3 +203,18 @@
 - AI 自查：B9 处置时按品牌替换惯性执行，未重新审视"上游是否仍有自引用"这一前提——与 §17.2 品牌化
   复盘发现 `prompt_migration.py` 遗漏同源：**对上游改动过的文案，须先判断前提是否仍成立，再决定替换或退役**。
 - 遗留（责任人已裁决）：`extensions.py:495` 随 branding 后续批次；C5 分发身份不立项（不走 pip/PyPI）。
+
+## 2026-12-01 验收收尾（记录档追加，不触发重签）
+
+- 双 CI 全绿（head `d0cccb75`）：Tests #323 重跑 success（首跑 1 个计时型 flaky，留档见 verification §18）；
+  Upstream CI #235 success。
+- `requirements.md` 验收项全部勾验；TUI 手工冒烟：二轮 peer review 发现 1 指出 AI 曾据责任人确认勾为完成但
+  无 7 步实际观察记录（AI 自查：未核对 test-plan 手工步骤粒度即勾选）→ 回退待验 → 责任人选路径 A 补观察
+  （verification §18.1：6 步 ✅，第 7 步 mock 不发 queue 帧未执行，如实记录）。
+- 第 5 步"F4 保持禁用"判据过期：model-config-restore 批次 `d07c5d43` 已改为下发隐藏只读 / 自定义可编辑，
+  本批次三处文档沿用 catalog-sync 旧口径（AI 自查：沿用上游批次冒烟清单时未核对前序批次对同一入口的改动）；
+  已修正 requirements / test-plan，责任人按修正判据观察 ✅。
+- 二轮 peer review 非阻塞发现（self-review 标题"定向评审已通过"与末尾"待定向复审"矛盾）：已补后记指向
+  verification §17.3。
+- 遗留（不并入本 PR）：`security-prompt-guard` exit_code=5 修复草稿已就位并本机验证，待 guard 批次同事确认后
+  另行提交（verification §18）。

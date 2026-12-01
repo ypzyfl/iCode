@@ -411,7 +411,7 @@ commit message 草稿：`fork/temp/2026-12-01-upstream-merge-v0.38.0-commit-msg.
 PR 创建链接（责任人网页操作，目标 `main_aixcoding_cli`）：
 `https://github.com/ypzyfl/iCode/pull/new/main_aixcoding_cli_with_icode_0.38.0`。
 
-**最终验收证据待补**：PR 双 CI（AIxCoding quality gate + upstream gate）全绿——选项 B 口径。
+**最终验收证据**：PR 双 CI（AIxCoding quality gate + upstream gate）全绿——选项 B 口径，见 §18。
 
 ## 16. PR CI 首跑失败与修复（2026-12-01）
 
@@ -594,3 +594,67 @@ process environment`（0.35.2，含 `iCode`）压缩为 `most environment variab
 **验证**：`--strict` **135 行 / 210 marker / 23 design / 27 退役**（+8 `C181–C188` −3 退役，较升级前 130/205/22/24）；R2/R3（base `1fe4b1cd`）OK；品牌定制 27 passed / 2 skipped（守卫 vacuous 自证：改回 `{app}` 即红）；上游 `tests/service/skills/` 191 passed；`test_builtin_prompts.py` 50 passed；ruff check/format 500 files；`trajectory_wait_inventory` **0 reopened**（本轮不触及 await 表达式——§16 教训落实）。
 
 **登记**：`branding-and-command/design.md` 登记表 −2 / 退役记录 +2（责任人重签 2026-12-01）；本批次 design B9 行追加退役引注、退役计数 1→3、strict 终态 135/210/23/27（重签 2026-12-01）。
+
+## 18. PR #158 双 CI 终态与验收收尾（2026-12-01）
+
+**双 CI 终态（head `d0cccb75`）**：
+
+| 工作流 | run | 结果 | 说明 |
+|---|---|---|---|
+| AIxCoding Tests（quality gate） | #323（run id `46572474564`） | 首跑 **failure** → Re-run failed jobs 后 **success** | 首跑唯一失败：`Custom tests (ubuntu-latest)` 的 `aixcoding/tests/llm/test_model_queue_cancel.py::test_cancelled_task_while_queued_sends_cancel`（`assert len(cancels) == 1` 得 0；1 failed / 1128 passed / 47 skipped）；govern / Guard hooks ×3 平台 / Custom tests (windows) 全绿 |
+| AIxCoding Upstream CI（upstream gate） | #235（run id `46572474654`） | **success** | 首跑即绿 |
+
+**flaky 留档**：`test_cancelled_task_while_queued_sends_cancel` 为计时敏感型（`asyncio.sleep(0.5)` 等队列帧吸收
+后 `task.cancel()`，再轮询 2s 等 shielded cancel 请求）。判定非本批次引入的依据：①`d0cccb75` 改动仅
+`C187`/`C188` 品牌文案 + `C057`/`C058` 退役，不触及 llm queue；②上一提交 `f96823c1` 同测试绿；③同轮
+windows job 绿；④重跑绿。首跑 job 日志经 GitHub API 拉取核对（`fork/temp/`，仅本地留档）。
+
+**TUI 人工目视冒烟**：责任人选路径 A 实际观察（2026-12-01），结果见 §18.1——第 1–5、6a、6b 步 ✅；
+第 7 步（排队场景）mock 不可触发（不发 queue 帧），**未执行**，如实记录不写成通过。过程中发现两处记录问题：①二轮 peer review 发现 1
+（AI 曾将此项勾为完成但无实际观察记录，已回退后由责任人补观察）；②第 5 步"F4 保持禁用"判据过期
+（model-config-restore 批次 `d07c5d43` 已改为下发隐藏只读 / 自定义可编辑），按修正判据判定。
+（冒烟过程中发现 `security-prompt-guard` hook 以 exit_code=5 失败拦截全部提示词——根因为 TUI 控制台附着态下
+直接 spawn `powershell.exe` 早退；修复草稿 `guard/pack/hooks.yaml` cmd.exe 包装已就位并本机验证，**不并入
+PR #158**，已反馈 guard 批次同事待确认；定制目录文件，不占 R2。）
+
+**PR 描述**：待按二轮 peer review 发现 2 修订（最终提交 `d0cccb75` 的改动：8 个新增定制点 / 3 个退役 /
+strict 27 退役 / R2 106 / R3 103+3；双 CI 结果；手工冒烟结果含第 7 步未执行说明；回滚方式）——草案已呈报
+责任人，本 commit 后定稿粘贴。`requirements.md` 验收复选框全部勾验（TUI 冒烟项注明第 7 步未执行）。
+
+**R2/R3 终态复核（2026-12-01，head `d0cccb75` + 文档收尾）**：`check_r2_diff --base 1fe4b1cd` OK
+（**106** 个上游净差文件，全部在授权池）；`check_r3_markers --base 1fe4b1cd` OK（**103 检查 / 3 豁免**）。
+较 §17.7 记录的 105/102 各 +1：`d0cccb75` 新增 `prompt_migration.py`（C187）。
+
+**验收结论**：选项 B 口径下，最终验收证据（PR 双 CI 全绿）已达成；本机全量 22 个环境类失败按 §11.1 留档，
+不构成验收失败。手工 TUI 冒烟按路径 A 完成（§18.1：6 步 ✅，第 7 步 mock 不可触发未执行）。
+
+### 18.1 TUI 手工冒烟——责任人路径 A（补实际观察），2026-12-01
+
+**裁决**：责任人选路径 A，按 test-plan 7 步实际观察。结果逐条如下（观察人：责任人；TUI 自
+`iCode-fork_review` 以 `uv run aixcoding-cli` 启动，mock 7777/7778）。
+
+| 步 | test-plan 手工步骤 | 实际观察（责任人） | 判定 |
+|---|---|---|---|
+| 1 | `--version` → `aixcoding-cli 0.38.0` | headless 冒烟（机检） | ✅ |
+| 2 | `uv run aixcoding-cli` 启动正常无崩溃 | 启动正常 | ✅ |
+| 3 | F6 日志面板出现 aixcoding tab | F6 出现 aixcoding tab | ✅ |
+| 4 | 顶栏徽标登录态；`/login` `/logout` 可发现 | 登录徽标显示；`/man` 索引含 `/login` `/logout` | ✅ |
+| 5 | ~~F4 模型管理入口保持禁用~~ → **判据修正**（见下） | F4 **不禁用**：模型配置界面可打开；下发（服务端目录）模型**不可见、不可编辑**；自定义模型**可编辑** | ✅（按修正判据） |
+| 6a | `/sessions` 描述文案 | 命令索引 `/sessions` 描述 = "浏览已保存的会话或按 ID 打开会话"（责任人目视确认；`tui.commands.description.sessions` zh-Hans 译文；英文 fallback "Browse saved sessions or open one by ID"，B14 处置生效） | ✅ |
+| 6b | Workspace 侧栏页可见 | Ctrl+G 侧栏 Workspace 页签可见、面板可打开（责任人目视确认；上游新特性，本批次无定制触碰） | ✅ |
+| 7 | 排队场景 waiting row 队列文案、取消按钮可用（A6） | **未执行——mock 不可触发**：`aixcoding/mock` 的 `/v1/chat/completions` 流式回复不发 queue 帧（`position` / `queueSize`），waiting row 无从出现。责任人裁决选项 ①：如实记录不写成通过。A6 风险由 `model-queue-progress` 定制测试覆盖逻辑层；两位 peer reviewer 复核 `panel.py:651` 接线（`apply_transcript_order()` 末尾同步调用 + `_turn_waits` 队列提示判断） | 未触发（mock 不支持） |
+
+**第 5 步判据修正（记录档）**：test-plan / requirements / plan 原写"F4 模型管理入口保持禁用（catalog 定制
+预期）"，该口径来自 catalog-sync 批次（`790b562e`，2026-11-02）。**model-config-restore 批次
+（`d07c5d43`，2026-11-18，在本次升级基线 `a0529a56` 之前已合入）已改为"模型配置恢复官方可编辑——下发模型
+隐藏只读、自建模型全量可管"**，代码落点 `models/screen.py` C174–C177（服务端目录档案：侧栏隐藏 / 默认不选 /
+删除·保存拒绝）。本批次三处文档沿用旧口径未跟随更新——AI 自查：沿用上游批次冒烟清单时未核对前序批次
+（11-18）对同一入口的改动。责任人实际观察（F4 可用、下发不可见不可编辑、自定义可编辑）与 `d07c5d43`
+后的代码行为一致，**非回归**；判定按修正判据 ✅。
+
+**第 6a 步说明**：`/sessions` 描述文案出现在**命令索引**（输入 `/` 后的命令列表），非会话浏览界面的搜索框
+（后者为 `tui.sessions.search_placeholder`，zh-Hans "搜索全部会话…（匹配 ID、标题、目录和你的提示词）"，
+系上游 0.36–0.38 新文案，本次亦随 merge 带入）。两处均为 B14 / merge 语义生效的佐证。
+
+**小结**：7 步中 6 步 ✅（第 1–5、6a、6b），第 7 步因 mock 不支持 queue 帧**未执行**（非失败）。TUI 冒烟
+验收项按此判定为通过，第 7 步状态在 requirements / PR 描述中如实标注。

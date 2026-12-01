@@ -41,7 +41,7 @@
 | i18n 管线全通 / 4 借壳 key 存活 / `.pot` 版本头 | extract → update → compile → check；复核 `99e1c3a6` 报告类别⑤ | 工具/语义 |
 | 手册捆绑机制键一致 | `documentation.py` / `check_wheel.py` / force-include 三方键（区间零改动复核） | 契约 |
 | UPGRADE-RUNBOOK 基线更新 | `git diff` 头部两行（版本→0.38.0、日期） | 人工检查 |
-| TUI 冒烟 | headless `aixcoding-cli --version` = 0.38.0；启动 / F6 aixcoding tab / 登录徽标与命令 / F4 禁用 | 手工端到端 |
+| TUI 冒烟 | headless `aixcoding-cli --version` = 0.38.0；启动 / F6 aixcoding tab / 登录徽标与命令 / F4 可用（下发模型隐藏只读、自定义可编辑——判据修正见 verification §18.1） | 手工端到端 |
 | 升级决策清单裁决留痕 | verification.md 裁决记录节（追加不删旧） | 流程检查 |
 
 ## 异常与降级路径
@@ -65,7 +65,8 @@
 2. `uv run aixcoding-cli` 启动正常，无崩溃告警；
 3. F6 → 日志面板出现 aixcoding tab；
 4. 顶栏徽标显示登录态；`/login` `/logout` 可发现（`/man` 索引含二者）；
-5. F4 模型管理入口保持禁用（catalog 定制预期，非回归）；
+5. F4 模型管理可打开：下发（服务端目录）模型不可见、不可编辑；自定义模型可编辑（model-config-restore
+   批次 `d07c5d43` 后口径；原文"F4 保持禁用"为 catalog-sync 批次旧口径，2026-12-01 修正——verification §18.1）；
 6. 新特性抽查：`/sessions` 描述为"Browse saved sessions or open one by ID"（上游 0.38.0 文案，
    B14 处置生效）；Workspace 侧栏页可见（上游 0.36–0.38 特性，佐证 merge 语义生效）；
 7. 排队场景若 mock 可触发：waiting row 显示队列文案、取消按钮可用（A6）。

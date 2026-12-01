@@ -50,15 +50,17 @@
 
 ## 验收标准
 
-- [ ] merge 后 `gen_customizations.py --strict` 0 error / 0 warning；登记口径以升级前基线
+- [x] merge 后 `gen_customizations.py --strict` 0 error / 0 warning；登记口径以升级前基线
       **130 行 / 205 marker / 22 design / 24 退役** 为参照。终态（已裁决路径：`C053` 退役 + 新增
       `C181`–`C186`）：**135 行 / 210 marker / 23 design / 25 退役**；任何其他增删须同步登记并重签对应 design。
-- [ ] 19 个冲突文件 / 27 hunk 按 design 处置表逐点解决，每个文件整文件通查无 `<<<<<<<` 残留、
+      实测终态（2026-12-01，head `d0cccb75`）：**135 行 / 210 marker / 23 design / 27 退役**（`C057`/`C058`
+      退役由 peer review 触发，见 verification §17.7）。
+- [x] 19 个冲突文件 / 27 hunk 按 design 处置表逐点解决，每个文件整文件通查无 `<<<<<<<` 残留、
       我方 marker 计数与处置表预期一致。
-- [ ] **D1 语义适配**：`tests/support/initialization_build.py` `_client()` 补 `on_queue_status` 形参
+- [x] **D1 语义适配**：`tests/support/initialization_build.py` `_client()` 补 `on_queue_status` 形参
       （`99e1c3a6` 回归报告 ~95 个失败的根因）；合并后上游 `tests/` 中**零** `unexpected keyword
       argument 'on_queue_status'` 失败。
-- [ ] **全量验证分两层（责任人 2026-12-01 裁决选项 B，与 v0.35.2 批次"OS 级证据留 verification，
+- [x] **全量验证分两层（责任人 2026-12-01 裁决选项 B，与 v0.35.2 批次"OS 级证据留 verification，
       实跑验证归 PR 双 CI"先例一致）**：
       1. **本机**：`uv run python aixcoding/tools/verify.py --smart`（上游 smart test + 定制全套；在合并
          结果上、push 前跑；因 `pyproject.toml` / `tests/conftest.py` / `uv.lock` 变化升级为 `--full`）
@@ -66,17 +68,24 @@
          （上游同提交 CD 结果 / 单跑复核 / 在案环境缺陷），**不得以豁免掩盖**；
       2. **最终验收证据 = PR 双 CI 全绿**（AIxCoding quality gate + upstream gate），**任一非环境类
          失败即阻断**。本机全量退出码非 0 不构成验收失败，但不得写成"通过"。
-- [ ] runbook §4 其余门禁：`check_docs --closure`、`check_import_boundaries.py`、
+      实测：本机四轮 exit 1，终态 22 失败全为环境类（verification §11.1）；PR 双 CI 全绿（verification §18）。
+- [x] runbook §4 其余门禁：`check_docs --closure`、`check_import_boundaries.py`、
       R2/R3 以合并后新 merge-base（`1fe4b1cd`，post-merge fork point）、`ty check` 三平台。
-- [ ] `tests/architecture/trajectory_wait_manifest.json` 不手工合并，由守卫
+      实测：closure OK；import boundaries OK（1348 文件）；R2 `105/105` OK；R3 `102 检查 / 3 豁免` OK；ty 三平台通过。
+- [x] `tests/architecture/trajectory_wait_manifest.json` 不手工合并，由守卫
       `uv run python -m tests.support.trajectory_wait_inventory` 在解完其余冲突后重新生成。
-- [ ] 行为锚定测试 `aixcoding/tests/diagnostics/test_panel_anchor.py` 绿；`model-queue-progress`
+      实测：C1 重生成 + `f96823c1` 刷新 1 行，终态守卫 `0 reopened`。
+- [x] 行为锚定测试 `aixcoding/tests/diagnostics/test_panel_anchor.py` 绿；`model-queue-progress`
       / `model-queue-client` 定制测试绿（本次最高风险面）。
-- [ ] UPGRADE-RUNBOOK.md 头部「当前基线」节更新：上游版本 → 0.38.0、升级完成日期。
-- [ ] 升级决策交付物（冲突点全清单+处理意见、定制化改变清单、淘汰检查逐组结论）已产出，
+- [x] UPGRADE-RUNBOOK.md 头部「当前基线」节更新：上游版本 → 0.38.0、升级完成日期。
+- [x] 升级决策交付物（冲突点全清单+处理意见、定制化改变清单、淘汰检查逐组结论）已产出，
       全部决策经责任人裁决并留痕 verification.md。
-- [ ] TUI 冒烟：`uv run aixcoding-cli` 启动正常，F6 可见 aixcoding tab，登录徽标/命令可用，
-      F4 模型管理保持禁用（catalog 定制预期）。
+- [x] TUI 冒烟：`uv run aixcoding-cli` 启动正常，F6 可见 aixcoding tab，登录徽标/命令可用，
+      ~~F4 模型管理保持禁用（catalog 定制预期）~~ → **F4 模型管理可用：下发（服务端目录）模型不可见不可编辑、
+      自定义模型可编辑**（判据修正：原"F4 禁用"口径来自 catalog-sync 批次，model-config-restore 批次
+      `d07c5d43` 已改，本批次文档沿用旧口径——见 verification §18.1）。
+      机检覆盖见 plan.md；手工 7 步（test-plan「手工验证步骤」）责任人路径 A 实际观察（2026-12-01）：
+      第 1–5、6a、6b 步 ✅；第 7 步（排队场景）mock 不发 queue 帧**未执行**，如实记录（verification §18.1）。
 
 ## 开放问题
 
