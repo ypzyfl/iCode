@@ -397,3 +397,40 @@ queue 全套 85 passed；engine/build 163 passed。`check_docs --closure` 仅剩
 **裁决（2026-12-01）**：责任人选 **选项 B**。requirements / test-plan / plan / self-review 四处已同步为
 "本机允许已归因环境类失败留档；最终验收证据 = PR 双 CI 全绿；任一非环境类失败即阻断"。requirements
 验收条目按裁决改写（requirements 为活文档不签认，验收意图由 design 签认承载——design.md 头部确认日期 2026-12-01）。
+
+## 15. 提交与推送（2026-12-01，git 写操作逐条授权）
+
+| 条 | 授权 | 命令 | 结果 |
+|---|---|---|---|
+| 1 | 已授权 | `git add` 19 冲突文件 + manifest | exit 0；UU 残留 0；关键修复入 index 核对通过 |
+| 2 | 已授权 | `git add -A` | exit 0；index 1250 文件（240 A / 1007 M / 2 R / 1 D），零 MM/RM/未跟踪；`--cached --check` 无空白错误 |
+| 3 | 已授权 | `git commit -F <message>` | **merge commit `452fa7c1`**，两父 `a0529a56` + `1fe4b1cd`；MERGE_HEAD 清除；工作树干净；message 五要素与呈报文件逐字一致 |
+| 4 | 已授权 | `git push -u origin main_aixcoding_cli_with_icode_0.38.0` | exit 0；新分支已建，上游跟踪已设 |
+
+commit message 草稿：`fork/temp/2026-12-01-upstream-merge-v0.38.0-commit-msg.txt`。
+PR 创建链接（责任人网页操作，目标 `main_aixcoding_cli`）：
+`https://github.com/ypzyfl/iCode/pull/new/main_aixcoding_cli_with_icode_0.38.0`。
+
+**最终验收证据待补**：PR 双 CI（AIxCoding quality gate + upstream gate）全绿——选项 B 口径。
+
+## 16. PR CI 首跑失败与修复（2026-12-01）
+
+**失败**：upstream gate 的 architecture job（ubuntu）`test_trajectory_wait_inventory.py::test_wait_manifest_matches_source`
+→ `construction:build_agent:1: expression drifted`（1 failed / 1346 passed）。
+
+**根因（AI 失误）**：`trajectory_wait_manifest.json` 记录等待点所在 `await` 表达式的**源码文本**。
+Kimi blocker 1 修复把 `construction.py:335` 的 `on_queue_status=…(bus, session.session_id)` 改为
+`target.session_id`，改变了 `await build_agent_fn(...)` 表达式文本；AI 修复后**未重跑守卫刷新 manifest**。
+守卫在首轮（C1）即提示过该节点 `was unresolved on …`，此后改动 construction 时遗漏了这一步。
+本地 architecture 套件此前未暴露，是因为本机只关注了 7 个 Windows 路径失败，未逐条核对 1337 个
+passed 中是否含该用例（该用例本机亦红，被 7 failed 的汇总行掩盖——AI 未逐用例看）。
+
+**修复**：`uv run python -m tests.support.trajectory_wait_inventory` → `3221 waits, 1 reopened`，
+manifest diff **1 行**（`build_agent` expression 文本），规则仍 `unresolved`（默认，与刷新前一致），
+63 个 aixcoding 等待点不变；再跑 `0 reopened`（幂等）。
+
+**验证**：`test_trajectory_wait_inventory.py` 57 passed；architecture 全套 1337 passed / 7 failed
+（7 个 = 上游 Windows 路径硬编码，CI ubuntu 不触发）；`--strict` 135/210/23/25；R2/R3 OK；closure OK。
+
+**教训（纳入 UPGRADE-RUNBOOK §3 建议）**：任何改动 `await` 表达式文本的修复，提交前必须重跑
+`trajectory_wait_inventory` 守卫；architecture 套件的失败须**逐用例**核对，不得只看汇总行。
