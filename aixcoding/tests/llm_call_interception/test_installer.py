@@ -233,3 +233,28 @@ def test_default_startup_in_a_fresh_process_never_touches_interception(tmp_path:
 
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.splitlines()[-1] == "0 True [] False False"
+
+
+async def test_disabled_hooks_stay_empty_under_a_live_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Upstream's model discovery probes unfinished configurations with enable_hooks=False, documented as
+    # "disables redirects and all hooks". The interception must honor that switch, not opt out of it.
+    original = clients._build_profile_http_client
+    monkeypatch.setattr(clients, "_build_profile_http_client", original)
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    install_http_interception()
+    set_http_policy(object())  # type: ignore[arg-type]
+
+    disabled = clients._build_profile_http_client(profile(), httpx.Timeout(5), transport=transport, enable_hooks=False)
+    enabled = clients._build_profile_http_client(profile(), httpx.Timeout(5), transport=transport, enable_hooks=True)
+    try:
+        assert disabled.event_hooks["request"] == []
+        assert disabled.event_hooks["response"] == []
+        assert not getattr(disabled, "_aixcoding_http_interception_hooks", False)
+        # The default path is untouched: with hooks on, the interception is still installed.
+        assert any(
+            getattr(hook, "__module__", "") == "chrys.service.aixcoding.llm_call_interception.hooks"
+            for hook in enabled.event_hooks["request"]
+        )
+    finally:
+        await disabled.aclose()
+        await enabled.aclose()

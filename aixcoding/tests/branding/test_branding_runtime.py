@@ -9,6 +9,7 @@ nothing being anchored is mocked (DEVELOPMENT.md §5).
 from __future__ import annotations
 
 import inspect
+import re
 from pathlib import Path
 
 import yaml
@@ -39,19 +40,23 @@ def test_c051_c052_documentation_prompt_self_reference() -> None:
     instructions = DocumentationProvider(file_read_available=False)._instructions
     assert instructions.startswith("## AIxCoding documentation\n")
     assert "You run inside AIxCoding " in instructions
-    assert "always call the product AIxCoding when talking to the user" in instructions
-    assert "Read product docs only for AIxCoding" in instructions
+    assert "Consult product docs for AIxCoding questions or work on AIxCoding itself" in instructions
     # No old-brand self-reference; paths may legitimately contain "iCode".
     assert "You run inside iCode" not in instructions
-    assert "always call the product iCode" not in instructions
-    assert "Read product docs only for iCode" not in instructions
+    assert "Consult product docs for iCode" not in instructions
 
 
-def test_c053_context_management_instructions() -> None:
-    assert "{APP_DISPLAY_NAME}'s reminder mechanism" not in _INSTRUCTIONS
-    assert "AIxCoding's reminder mechanism" in _INSTRUCTIONS
-    assert "AIxCoding's context management" in _INSTRUCTIONS
+def test_c052_documentation_prompt_tail_names_the_brand_checkout() -> None:
+    instructions = DocumentationProvider(file_read_available=True)._instructions
+    assert "in an AIxCoding checkout" in instructions
+    assert "in an iCode checkout" not in instructions
+
+
+def test_c053_context_management_instructions_carry_no_brand_self_reference() -> None:
+    # C053 retired with upstream 0.38.0: the compressed instructions dropped the
+    # product self-reference sentence, so neither brand may appear there.
     assert "iCode" not in _INSTRUCTIONS
+    assert "AIxCoding" not in _INSTRUCTIONS
 
 
 def test_c054_c055_hosted_notice_binds_app() -> None:
@@ -72,7 +77,9 @@ def test_c057_c058_skill_prompt_probe_and_render_bind_app() -> None:
     # both format() calls received app=; {{skill_script_name}} stays escaped.
     rendered = _create_static_instructions(SKILLS_STATIC_PROMPT)
     assert rendered is not None
-    assert "most of the AIxCoding process environment" in rendered
+    # Lock the full clause (noun "environment variables" included); \s+ tolerates the
+    # template's source line break between "process" and "environment".
+    assert re.search(r"most of the AIxCoding process\s+environment variables\.", rendered)
     assert "{skill_script_name}" in rendered
     assert "iCode" not in rendered
 

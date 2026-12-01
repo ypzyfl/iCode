@@ -19,6 +19,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from chrys.foundation.models.history_markers import HistoryMarkerKind
+from chrys.foundation.models.workspace import session_workdirs, workspace_scope_fingerprint
 from chrys.foundation.util.env_templates import resolve_env_templates
 from chrys.kernel import Message
 from chrys.service.context.providers.history import CompressedBlock
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
     from chrys.foundation.models.workspace import Workspace
     from chrys.service.profiles.agents.schema import AgentProfile
     from chrys.service.profiles.models.schema import ModelProfile
-    from chrys.service.state.store import SessionCheckpoint, StateStore
+    from chrys.service.state.store import ChatRestoreData, SessionCheckpoint, StateStore
 
 logger = logging.getLogger(__name__)
 
@@ -241,7 +242,7 @@ class SessionPersistence:
             primary_cwd = ""
             if workspace is not None:
                 primary_cwd = workspace.primary_cwd
-                working_dirs = [d.path for d in workspace.working_dirs]
+                working_dirs = [d.path for d in session_workdirs(workspace)]
 
             # Strip the model profile down to the non-sensitive identification
             # fields we persist.  Anything else on the ``ModelProfile``
@@ -287,10 +288,19 @@ class SessionPersistence:
                 model_base_url=model_base_url,
                 model_profile_fingerprint=model_profile_fingerprint,
                 service_session_id=service_session_id,
+                service_session_workspace_fingerprint=workspace_scope_fingerprint(workspace)
+                if service_session_id
+                else "",
                 last_surface=last_surface,
             )
             self._last_checkpoint = (session_id, checkpoint) if checkpoint is not None else None
-            await self._bus.publish(SessionSaved(session_id=session_id))
+            await self._bus.publish(
+                SessionSaved(
+                    session_id=session_id,
+                    updated_at=checkpoint.updated_at if checkpoint is not None else None,
+                    last_surface=checkpoint.last_surface if checkpoint is not None else None,
+                )
+            )
             return True
         except Exception:
             logger.warning("Failed to save session %s", session_id, exc_info=True)
@@ -361,7 +371,7 @@ class SessionPersistence:
         primary_cwd = ""
         if workspace is not None:
             primary_cwd = workspace.primary_cwd
-            working_dirs = [d.path for d in workspace.working_dirs]
+            working_dirs = [d.path for d in session_workdirs(workspace)]
 
         model_provider = model_profile.provider if model_profile is not None else ""
         model_api_style = _model_api_style_for_persistence(model_profile)
@@ -410,11 +420,25 @@ class SessionPersistence:
             return False
         return await self._state_store.recovery_session_wins(session_id)
 
-    async def load_session(self, session_id: str, *, prefer_recovery: bool = False) -> dict | None:
+    async def load_session(
+        self, session_id: str, *, prefer_recovery: bool = False, owns_active_lock: bool = False
+    ) -> dict | None:
         """Load a session's state from disk."""
         if self._state_store is None:
             return None
-        return await self._state_store.load_session(session_id, prefer_recovery=prefer_recovery)
+        return await self._state_store.load_session(
+            session_id, prefer_recovery=prefer_recovery, owns_active_lock=owns_active_lock
+        )
+
+    async def load_chat_for_restore(
+        self, session_id: str, *, prefer_recovery: bool, ignore_recovery: bool, repair: bool = True
+    ) -> ChatRestoreData | None:
+        """Load the verified checkpoint while the session lifecycle owns the active lock."""
+        if self._state_store is None:
+            return None
+        return await self._state_store.load_chat_for_restore(
+            session_id, prefer_recovery=prefer_recovery, ignore_recovery=ignore_recovery, repair=repair
+        )
 
     async def load_session_meta(self, session_id: str, *, prefer_recovery: bool = False):
         """Load metadata for one session by id."""

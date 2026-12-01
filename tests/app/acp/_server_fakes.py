@@ -161,6 +161,9 @@ class _FakeEngine:
             system_overhead_tokens=self.usage.system_overhead_tokens,
         )
 
+    def tool_kind_for_name(self, name: str) -> str:
+        return name
+
     def available_rollback_turns(self) -> list[int]:
         return list(self.rollback_turns)
 
@@ -203,6 +206,7 @@ class _FakeSession:
     _turns_reserved: int = 0
     cancels_requested: int = 0
     closing: bool = False
+    workspace_stop: asyncio.Event | None = None
     answer_message_ids: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
@@ -217,6 +221,11 @@ class _FakeSession:
 
     def release_turn(self) -> None:
         self._turns_reserved = max(0, self._turns_reserved - 1)
+
+    def begin_close(self) -> None:
+        self.closing = True
+        if self.workspace_stop is not None:
+            self.workspace_stop.set()
 
 
 class _FakeStateStore:
@@ -234,7 +243,9 @@ class _FakeStateStore:
         session_id: str,
         *,
         prefer_recovery: bool = False,
+        include_folds: bool = False,
     ) -> SessionTranscript:
+        _ = include_folds
         return SessionTranscript(
             messages=await self.load_session_raw(session_id, prefer_recovery=prefer_recovery),
             turns=[],
@@ -299,7 +310,7 @@ class _FakeManager:
         self.cancelled_sessions: list[str] = []
         self.closed_sessions: list[str] = []
         self.lifecycle_calls: list[str] = []
-        self.state_store = _FakeStateStore()
+        self.state_store: Any = _FakeStateStore()
 
     def get(self, session_id: str) -> _FakeSession:
         assert session_id == "s1"
@@ -373,13 +384,19 @@ class _FakeManager:
 
     async def session_history(self, *, cwd: str | None, session_id: str) -> tuple[str, SessionTranscript | None]:
         self.history_reads.append((cwd, session_id))
-        return session_id, await self.state_store.load_session_transcript(session_id)
+        return session_id, await self.state_store.load_session_transcript(session_id, include_folds=True)
 
     async def session_turn_context(self, *, cwd: str | None, session_id: str) -> tuple[str, Path, list[TurnRecord]]:
         self.turn_context_reads.append((cwd, session_id))
         return session_id, self.turn_context_dir, list(self.turn_records)
 
-    async def set_workspace(self, session_id: str, primary_cwd: str) -> WorkspaceUpdated:
+    async def set_workspace(
+        self,
+        session_id: str,
+        primary_cwd: str,
+        *,
+        warnings: list[Warning] | None = None,
+    ) -> WorkspaceUpdated:
         self.workspace_updates.append((session_id, primary_cwd))
         return WorkspaceUpdated(primary_cwd=primary_cwd, working_dirs=[primary_cwd], reference_files=[])
 
@@ -515,7 +532,8 @@ class _FakeLoadManager:
     def list_model_profiles(self) -> list[dict[str, object]]:
         return [{"id": "m1", "name": "Model", "modelId": "gpt"}]
 
-    async def close(self, session_id: str) -> None:
+    async def close(self, session_id: str, *, expected: _LoadedSession | None = None) -> None:
+        assert expected is None or expected is self.session
         self.closed.append(session_id)
 
 

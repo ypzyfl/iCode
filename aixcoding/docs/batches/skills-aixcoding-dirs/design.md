@@ -76,6 +76,23 @@
     连字符、超 64 字符）仍被拒——上游 `tests/service/skills/test_loader.py` 语义不变，
     本批不改任何上游测试文件。
 
+> **边界补记（2026-11-30，upstream-merge-v0.38.0 实施，非本批决策变更）**：第 6 条"上游测试
+> 套件不因定制变红"的机制性保证在 **0.35.x 基线**成立。上游 0.37+ 新增
+> `tests/service/skills/test_adapter.py` 的 `_isolate_auto_skill_dirs` 隔离 fixture 只重定向
+> `config_dir` / `user_agents_dir`，其假 platform 为 `type("P", (), {"config_dir": …})`——**没有**
+> 本批加的 `aixcoding_dir` / `app_data_dir` 字段。HOME 级 `.aixcoding` 根在此 fixture 下**并非被
+> platform 重定向覆盖**，而是 `user_aixcoding_dir()` 访问缺失属性抛 `AttributeError`、被 adapter 的
+> 宽带降级（`logger.debug(exc_info=True)`）跳过；cwd 级 `<cwd>/.aixcoding/skills`
+> （`cwd_aixcoding_skill_paths` 读 `runtime.cwd`）则真实进入列表。该文件两个精确列表断言测试
+> （`test_workspace_skill_paths_follow_workspace_gates_and_keep_unspecified_list` ×4、
+> `test_workspace_skill_paths_read_workspace_and_alias_roots_once`，后者仅 CI symlink 可用时运行）
+> 因此在上游 0.38.0 + 本批定制下变红。追上游批次按其责任人裁决以上游测试侧 helper
+> `_isolated_skills_config()`（`auto_load_aixcoding_user_skills=False, auto_load_aixcoding_cwd_skills=
+> False`，两级根**显式**关闭，隔离不再依赖异常降级——评审 Kimi-K3.1-Pro suggestion 5）适配，登记为
+> `C186`（`aixcoding/docs/batches/upstream-merge-v0.38.0/design.md`）。
+> 本批"不依赖逐测试关开关"的承诺由此出现一处上游侧例外；两级开关的产品语义不变。
+> 该补记不触动本 design 登记表与决策，是否修订第 6/10 条措辞由本批责任人裁决。
+
 ## 方案概述（B1：函数体下沉定制包，上游留挂点；目录根挂 platform 单例）
 
 ```

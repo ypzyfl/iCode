@@ -44,6 +44,7 @@ from chrys.foundation.trajectory_timing import TRAJECTORY_TIMING_KEY
 from chrys.kernel import (
     TELEMETRY_GATE,
     ChatClientException,
+    LastWordsCompletion,
     Message,
     ResponseStream,
     instrumentation,
@@ -475,7 +476,7 @@ async def test_the_last_words_side_call_reports_an_exchange_of_its_own(
         with trajectory_scope(context):
             note = await completer.complete_last_words(case.messages(), "Write the note.", max_output_tokens=512)
 
-    assert note == "Sunny for note."
+    assert note == LastWordsCompletion("Sunny for note.")
     started = sink.only(EventType.MODEL_EXCHANGE_STARTED)
     finished = sink.only(EventType.MODEL_EXCHANGE_FINISHED)
     assert sink.event_types == [
@@ -971,6 +972,12 @@ _BUILD_CLIENTS = textwrap.dedent(
 def test_importing_the_llm_package_loads_no_provider_sdk(tmp_path: Any) -> None:
     code = "import chrys.service.llm\nimport chrys.service.llm.clients\n" + _PRINT_PROVIDER_SDKS
     assert _fresh_interpreter_output(code, tmp_path) == "[]"
+
+
+@pytest.mark.parametrize("module", ["chrys.foundation.text.model_json", "chrys.kernel", "chrys.service.llm"])
+def test_module_imports_in_a_fresh_interpreter(module: str, tmp_path: Any) -> None:
+    """All three first imports also succeed on main."""
+    _fresh_interpreter_output(f"import {module}", tmp_path)
 
 
 _RECORD_FIRST_THREADS = textwrap.dedent(

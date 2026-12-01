@@ -41,6 +41,8 @@ def install_http_interception() -> None:
         session_id: str | None = None,
         auth: httpx.Auth | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        follow_redirects: bool = True,
+        enable_hooks: bool = True,
     ) -> httpx.AsyncClient:
         client = current(
             profile,
@@ -49,7 +51,13 @@ def install_http_interception() -> None:
             session_id=session_id,
             auth=auth,
             transport=transport,
+            follow_redirects=follow_redirects,
+            enable_hooks=enable_hooks,
         )
+        # Upstream's enable_hooks=False means "no hooks at all" (model discovery probes unfinished
+        # configurations that way); the interception hooks honor the same switch instead of opting out of it.
+        if not enable_hooks:
+            return client
         try:
             _install_client_hooks(client, provider=profile.provider, model=profile.model_id)
         except Exception:

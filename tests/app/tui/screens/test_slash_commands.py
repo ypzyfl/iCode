@@ -16,8 +16,8 @@ from chrys.app.tui.widgets.chrome.commands import (
     ManPageVerbatimBlock,
     is_slash_command_candidate,
 )
-from chrys.app.tui.widgets.chrome.file_index import ProjectPathIndex
-from chrys.app.tui.widgets.chrome.file_scanner import ProjectPathSuggestion
+from chrys.app.tui.widgets.chrome.file_index import WorkdirPathIndex
+from chrys.app.tui.widgets.chrome.file_scanner import WorkdirPathSuggestion
 from chrys.app.tui.widgets.chrome.suggestion_list import SuggestionItem
 from chrys.foundation.config.settings import Settings
 from chrys.foundation.events.types import AgentRuntimeDetails, RuntimeSkillDetails
@@ -141,6 +141,7 @@ def test_build_slash_commands_uses_agents_and_no_legacy_entries() -> None:
     assert "fork" in names
     assert "clear" in names
     assert "rename" in names
+    assert "workspace" in names
     assert "agent" not in names  # "agent" is now an alias, not a primary name
     assert "agent_config" not in names
     assert "mcp" not in names
@@ -513,6 +514,7 @@ async def test_suggestion_chrome_renders_chinese_at_show_boundary_without_transl
     assert skill.disabled_reason == "被 /runtime 遮蔽"
     assert "Skill [blue]description" in skill.label.plain
 
+    screen.input_bar.value = "#"
     handler.on_agent_triggered()
     assert screen.suggestion_list.last_title == "智能体"
     agent = next(item for item in screen.suggestion_list.last_items if isinstance(item, SuggestionItem))
@@ -521,6 +523,7 @@ async def test_suggestion_chrome_renders_chinese_at_show_boundary_without_transl
     model_registry = ModelProfileRegistry()
     model_registry.register(ModelProfile(id="literal", name="Model [green]name", model_id="vendor/[model]"))
     screen.services.model_registry = model_registry
+    screen.input_bar.value = "$"
     handler.on_model_triggered()
     assert screen.suggestion_list.last_title == "模型"
     model = next(item for item in screen.suggestion_list.last_items if isinstance(item, SuggestionItem))
@@ -530,13 +533,13 @@ async def test_suggestion_chrome_renders_chinese_at_show_boundary_without_transl
     assert screen.suggestion_list.last_title == "/repo/[literal] 下的文件"
     scan = scan_result(
         "/repo/[literal]",
-        [ProjectPathSuggestion(path="a.py", kind="file")],
+        [WorkdirPathSuggestion(path="a.py", kind="file")],
         truncated=True,
         file_budget=1,
         suggestion_budget=1,
         source_truncations={"rg": True},
     )
-    index = ProjectPathIndex.build(scan)
+    index = WorkdirPathIndex.build(scan)
     truncation = handler._file_suggestion_items([], index=index)[0]
     assert truncation.label == "此有限索引之外还有更多文件"
     assert truncation.disabled_reason == "已索引 1 个文件 / 1 行"
@@ -596,3 +599,15 @@ async def test_opening_the_list_under_new_folders_starts_one_shortcut_read() -> 
     for worker in started:
         await asyncio.wait_for(worker.wait(), ENGINE_TURN_TIMEOUT)
     assert len(started) == 1
+
+
+def test_enter_runs_a_command_when_its_argument_suggestions_are_empty():
+    screen = make_suggestion_screen()
+    handler = make_suggestion_handler(screen)
+    command = next(item for item in handler.build_slash_commands() if item.name == "workspace")
+    called = []
+    command.action = called.append
+    command.subcommands = list
+    handler.on_suggestion_selected("commands", "workspace", execute=True)
+    assert called == [""]
+    assert not screen.suggestion_list.is_visible

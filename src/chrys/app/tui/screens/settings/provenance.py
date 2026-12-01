@@ -12,13 +12,13 @@ from chrys.foundation.config.spec import SettingOrigin, Source, specs_by_key
 from chrys.foundation.config.warnings import warning_display_message
 from chrys.foundation.i18n import DisplayPath, MessageRef, msg
 
-_BADGE_PROJECT = msg("tui.settings.badge.project", fallback="project")
+_BADGE_WORKDIR = msg("tui.settings.badge.workdir", fallback="working directory")
 _BADGE_ENV = msg("tui.settings.badge.env", fallback="env")
 _BADGE_THIS_SESSION = msg("tui.settings.badge.this_session", fallback="this session")
 _BADGE_PINNED = msg("tui.settings.badge.pinned", fallback="pinned")
 _BADGE_SEALED = msg("tui.settings.badge.sealed", fallback="sealed")
 
-_HINT_SET_BY_PROJECT = msg("tui.settings.provenance.project", fallback="Set by {path}.")
+_HINT_SET_BY_WORKDIR = msg("tui.settings.provenance.workdir", fallback="Set by {path}.")
 _HINT_SET_BY_ENV = msg(
     "tui.settings.provenance.env",
     fallback="Set by environment variable {variable}.",
@@ -36,7 +36,7 @@ _HINT_SEALED = msg(
     fallback="The saved value was rejected, so the built-in default is in effect.",
 )
 
-_GREYED_LAYERS = frozenset({Source.PROJECT, Source.ENV})
+_GREYED_LAYERS = frozenset({Source.WORKDIR, Source.ENV})
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,13 +56,18 @@ def is_greyed_layer(origin: SettingOrigin) -> bool:
 
 def provenance_view(loaded: LoadedSettings, key: str) -> ProvenanceView:
     """Describe how *key* renders given where its effective value came from."""
-    origin = loaded.source_for(key)
+    origin = loaded.controlling_source_for(key)
     if key in loaded.sealed_keys:
-        return ProvenanceView(editable=True, badge=_BADGE_SEALED.bind(), hint=_sealed_hint(loaded, key), sealed=True)
+        return ProvenanceView(
+            editable=not is_greyed_layer(origin),
+            badge=_BADGE_SEALED.bind(),
+            hint=_sealed_hint(loaded, key),
+            sealed=True,
+        )
     layer = origin.layer
-    if layer is Source.PROJECT:
+    if layer is Source.WORKDIR:
         path = DisplayPath(origin.path) if origin.path is not None else DisplayPath("settings.yaml")
-        return ProvenanceView(editable=False, badge=_BADGE_PROJECT.bind(), hint=_HINT_SET_BY_PROJECT.bind(path=path))
+        return ProvenanceView(editable=False, badge=_BADGE_WORKDIR.bind(), hint=_HINT_SET_BY_WORKDIR.bind(path=path))
     if layer is Source.ENV:
         return ProvenanceView(
             editable=False,
@@ -78,9 +83,9 @@ def provenance_view(loaded: LoadedSettings, key: str) -> ProvenanceView:
 
 def _sealed_hint(loaded: LoadedSettings, key: str) -> MessageRef:
     """The verdict that sealed *key*: the last rejection the loader recorded for it."""
-    for warning in reversed(loaded.warnings):
-        if warning.key == key and warning.rejected:
-            return warning_display_message(warning)
+    warning = loaded.sealing_warning(key)
+    if warning is not None:
+        return warning_display_message(warning)
     return _HINT_SEALED.bind()
 
 

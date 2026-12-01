@@ -53,6 +53,13 @@ def test_detected_encoding_preserves_primary_and_unrelated_values(tmp_path: Path
     assert yaml.safe_load(path.read_text(encoding="utf-8")) == committed
 
 
+def test_normal_writes_sort_settings_keys(tmp_path: Path) -> None:
+    path = tmp_path / "settings.yaml"
+    path.write_text("zeta: 1\nalpha:\n  foo: true\n  bar: false\n", encoding="utf-8")
+    update_yaml_doc(path, lambda doc: {**doc, "middle": 2})
+    assert path.read_text(encoding="utf-8") == "alpha:\n  bar: false\n  foo: true\nmiddle: 2\nzeta: 1\n"
+
+
 def test_update_merges_disjoint_keys_and_last_writer_wins_on_the_same_key(tmp_path: Path) -> None:
     path = tmp_path / "settings.yaml"
 
@@ -226,7 +233,10 @@ def test_a_genuinely_empty_document_still_reads_as_an_empty_mapping(tmp_path: Pa
     assert read_yaml_doc(path) == {}
 
 
-def test_a_read_still_works_when_the_lock_cannot_be_created(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("migration_probe", [False, True], ids=["read", "migration-probe"])
+def test_a_read_still_works_when_the_lock_cannot_be_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, migration_probe: bool
+) -> None:
     """A read-only config directory must not make the document unreadable."""
     # The read takes the lock as a courtesy to Windows writers, and taking it
     # means creating a sidecar. On a locked-down machine — or a directory owned
@@ -234,13 +244,23 @@ def test_a_read_still_works_when_the_lock_cannot_be_created(tmp_path: Path, monk
     # every entry point over a file we can read perfectly well.
     path = tmp_path / "settings.yaml"
     path.write_text(yaml.safe_dump({"ui": {"theme": "solar"}}), encoding="utf-8")
+    lock_attempted = False
 
     def refuse(_self: object) -> None:
+        nonlocal lock_attempted
+        lock_attempted = True
         raise OSError(13, "Permission denied")
 
     monkeypatch.setattr(yaml_store.FileLock, "acquire", refuse)
 
-    assert read_yaml_doc(path) == {"ui": {"theme": "solar"}}
+    if migration_probe:
+        document = yaml_store.migrate_yaml_doc(
+            path, lambda _doc: pytest.fail("no migration needed"), needs_edit=lambda _doc: False
+        )
+    else:
+        document = read_yaml_doc(path)
+    assert lock_attempted
+    assert document == {"ui": {"theme": "solar"}}
 
 
 def test_a_read_still_refuses_a_lock_another_process_is_holding(tmp_path: Path) -> None:
@@ -339,14 +359,14 @@ def test_readonly_read_refuses_a_symlinked_containing_directory(tmp_path: Path) 
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "settings.yaml").write_text("a: 1\n", encoding="utf-8")
-    project = tmp_path / "project"
-    project.mkdir()
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
     try:
-        (project / ".chrys").symlink_to(outside, target_is_directory=True)
+        (workdir / ".chrys").symlink_to(outside, target_is_directory=True)
     except OSError, NotImplementedError:  # pragma: no cover - Windows without symlink rights
         pytest.skip("platform cannot create symlinks")
 
-    assert read_yaml_doc_readonly(project / ".chrys" / "settings.yaml") is None
+    assert read_yaml_doc_readonly(workdir / ".chrys" / "settings.yaml") is None
     assert read_yaml_doc_readonly(outside / "settings.yaml") == {"a": 1}
 
 
@@ -469,3 +489,80 @@ def test_an_unreadable_primary_is_distinct_from_a_busy_document(
     with pytest.raises(yaml_store.ConfigDocumentError, match="Permission denied") as failure:
         yaml_store.read_yaml_document(path, strict=True)
     assert failure.value.display.definition.key == "settings.document_unreadable"
+
+
+def test_trust_migration_hands_both_originals_to_the_backup_under_the_settings_lock(tmp_path):
+    from chrys.foundation.config.user_settings import migrate_trust_settings
+    from chrys.foundation.util.lock import FileLock
+
+    path = tmp_path / "settings.yaml"
+    sibling = backup_path_for(path)
+    original = b"project.hooks_enabled: true\n"
+    previous = b"project.hooks_enabled: false\n"
+    path.write_bytes(original)
+    sibling.write_bytes(previous)
+    copies = {}
+
+    def preserve(source, raw):
+        with pytest.raises(TimeoutError), FileLock(lock_path_for(path), timeout=0):
+            pytest.fail("The settings lock must still be held")
+        copies[source] = raw
+
+    assert migrate_trust_settings(path, preserve) == (True, [])
+    assert copies == {path: original, sibling: previous}
+    assert read_yaml_doc(path) == {"workdir": {"hooks_enabled": True}}
+
+
+def test_trust_migration_does_not_replace_read_only_settings(tmp_path):
+    from chrys.foundation.config.user_settings import migrate_trust_settings
+
+    path = tmp_path / "settings.yaml"
+    original = b"project.hooks_enabled: true\n"
+    path.write_bytes(original)
+    path.chmod(0o400)
+    try:
+        assert migrate_trust_settings(path, lambda *_: pytest.fail("read-only")) == (False, [])
+    finally:
+        path.chmod(0o600)
+    assert path.read_bytes() == original
+
+
+def test_save_waits_while_migration_probe_is_reading(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, current_thread
+
+    path = tmp_path / "settings.yaml"
+    path.write_text("value: old\n", encoding="utf-8")
+    probe_reading, release_probe, save_waiting = (Event() for _ in range(3))
+    read_bytes = Path.read_bytes
+    acquire = yaml_store.FileLock.acquire
+
+    def pause_probe_read(target):
+        if target == path and current_thread().name.startswith("probe"):
+            probe_reading.set()
+            assert release_probe.wait(5)
+        return read_bytes(target)
+
+    def observe_save_lock(lock):
+        if current_thread().name.startswith("save"):
+            save_waiting.set()
+        return acquire(lock)
+
+    monkeypatch.setattr(Path, "read_bytes", pause_probe_read)
+    monkeypatch.setattr(yaml_store.FileLock, "acquire", observe_save_lock)
+
+    with (
+        ThreadPoolExecutor(1, thread_name_prefix="probe") as reader,
+        ThreadPoolExecutor(1, thread_name_prefix="save") as writer,
+    ):
+        probe = reader.submit(yaml_store.migrate_yaml_doc, path, lambda doc: doc, needs_edit=lambda _doc: False)
+        try:
+            assert probe_reading.wait(5)
+            saved = writer.submit(update_yaml_doc, path, lambda doc: {**doc, "value": "new"})
+            assert save_waiting.wait(5)
+            with pytest.raises(TimeoutError):
+                saved.result(timeout=0.2)
+        finally:
+            release_probe.set()
+        assert probe.result(timeout=5) == {"value": "old"}
+        assert saved.result(timeout=5) == {"value": "new"}

@@ -45,6 +45,7 @@ from chrys.service.profiles.models.schema import ModelProfile, is_model_profile_
 from tests.app.tui.screens._model_config_support import _model_config_result_events
 from tests.support.event_capture import capture_event_sequence
 from tests.support.tui_helpers import discard_worker
+from tests.support.waiting import wait_for
 
 
 @pytest.fixture(autouse=True)
@@ -433,7 +434,7 @@ async def test_open_model_config_keeps_the_event_loop_responsive_while_the_point
         assert await asyncio.to_thread(read_started.wait, 2)
         loop_advanced = asyncio.Event()
         asyncio.get_running_loop().call_soon(loop_advanced.set)
-        await asyncio.wait_for(loop_advanced.wait(), timeout=1)
+        await wait_for(loop_advanced.is_set, description="loop advanced")
         assert view.pushed == []
     finally:
         release_read.set()
@@ -663,14 +664,8 @@ def test_open_settings_pushes_the_dialog_on_the_requested_tab_and_attaches_it() 
     assert coordinator.attached == [dialog]
 
 
-@pytest.mark.parametrize(
-    ("requested", "noted"),
-    [("manual", "manual"), ("auto", "auto"), ("bypass", "auto")],
-)
-async def test_set_approval_mode_tells_the_settings_panel_what_the_engine_persists(
-    requested: str,
-    noted: str,
-) -> None:
+@pytest.mark.parametrize("requested", ["manual", "auto", "bypass"])
+async def test_set_approval_mode_waits_for_confirmation_before_updating_settings(requested: str) -> None:
     coordinator = _CoordinatorStub()
     controller = RuntimeConfigController(
         state=MainScreenState(),
@@ -683,11 +678,25 @@ async def test_set_approval_mode_tells_the_settings_panel_what_the_engine_persis
         await controller.set_approval_mode(requested)
     # The chat session carries the choice for the whole launch, so it is the one that is saved.
     assert len(events) == 1
-    assert (events[0].mode, events[0].session_id, events[0].persist) == (requested, None, True)
+    assert (events[0].mode, events[0].session_id, events[0].persist) == (requested, None, "frontend")
 
-    # Bypass is a per-launch posture: the engine writes ``auto`` to disk, so
-    # the panel is told ``auto`` too.
-    assert coordinator.external_writes == [("approval.default_mode", noted)]
+    assert coordinator.external_writes == []
+
+
+async def test_unknown_approval_mode_warns_without_switching_or_saving() -> None:
+    from chrys.service.approval.policy import ApprovalMode
+
+    state = MainScreenState()
+    state.runtime.approval_mode = ApprovalMode.AUTO
+    view = _View()
+    bus = EventBus()
+    controller = RuntimeConfigController(
+        state=state, services=MainScreenServices(bus=bus), view=cast(Any, view), callbacks=_callbacks()
+    )
+    async with capture_event_sequence(bus, SetApprovalMode) as events:
+        await controller.set_approval_mode("manuall")
+    assert not events
+    assert [severity for _, _, severity, _ in view.notifications] == ["warning"]
 
 
 # The close-adoption tests below, the profile-switch confirmation test, and the

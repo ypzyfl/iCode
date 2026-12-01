@@ -8,9 +8,11 @@ SDK's own SSE decoding runs for real.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, ClassVar
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -664,3 +666,127 @@ def test_waiting_row_note_is_set_and_cleared() -> None:
 
     row.set_queue_note("")
     assert row._queue_note == ""
+
+
+class _CallbackCaptured(Exception):
+    """Raised by the build stand-in once it has the keyword arguments this test anchors."""
+
+
+async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A restored session's queue events carry the *target* session id, so the chat keeps showing them.
+
+    Upstream 0.38.0 builds the client for ``target = staged.restore_session or session``. The frontends
+    drop queue events whose session id is not the chat's, so a publisher bound to the outbound
+    ``session`` silently loses the queue position on restore and on ``/sessions`` switches. This drives
+    the real ``construction.build_agent`` up to the ``build_agent_fn`` call, then pushes one frame
+    through the real publisher, the real ``EventBus`` and the real TUI handler's session filter.
+    """
+    # The approval-judge wiring upstream added in 0.38 is outside this anchor: resolve it to a mock judge.
+    import chrys.service.approval.judge as judge_mod
+    import chrys.service.llm.route_sessions as route_sessions
+    import chrys.service.profiles.models.resolver as resolver
+    from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
+    from chrys.foundation.events.bus import EventBus
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+    from chrys.orchestration.engine.build import construction
+    from chrys.service.aixcoding.llm_queue import QueueStatus
+    from chrys.service.profiles.agents.schema import AgentProfile
+    from chrys.service.profiles.models.schema import ModelProfile
+
+    judge_profile = ModelProfile(id="judge", name="judge", provider="mock", model_id="mock")
+    monkeypatch.setattr(resolver, "resolve_for_agent", lambda *args, **kwargs: judge_profile)
+    monkeypatch.setattr(resolver, "resolve_judge_profile", lambda *args, **kwargs: judge_profile)
+    monkeypatch.setattr(
+        route_sessions, "derive_llm_route_session_id", lambda session_id, **kwargs: f"{session_id}:judge"
+    )
+    monkeypatch.setattr(judge_mod, "ApprovalJudge", MagicMock())
+
+    captured: dict[str, Any] = {}
+
+    async def build_agent_fn(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        raise _CallbackCaptured
+
+    outbound = SimpleNamespace(
+        session_id="session-1", approval_mode="bypass", surface="tui", pause_failed_sub_agents=False
+    )
+    restored = SimpleNamespace(
+        session_id="restored-session",
+        session_dir=None,
+        mutation_tracker=None,
+        todo_tracker=None,
+        mutation_coordinator=None,
+        spill_quota=None,
+        background_tasks=None,
+        workspace_id=None,
+        runtime_meta=None,
+    )
+    settings = SimpleNamespace(approval_auto_review=False)
+    staged = SimpleNamespace(
+        restore_session=restored,
+        loaded=SimpleNamespace(settings=settings),
+        workspace_plan=SimpleNamespace(
+            workspace=SimpleNamespace(id=None), missing_working_dirs=[], workspace_folders=[]
+        ),
+        mutation_coordinator=None,
+        hook_manager=None,
+        workspace_transaction=None,
+        restore_tracker=None,
+        prepared=None,
+    )
+    checkpoints = SimpleNamespace(
+        save_checkpoint=_noop_async,
+        flush=_noop_async,
+        persist_now=lambda *args, **kwargs: None,
+        persist_barrier=lambda *args, **kwargs: None,
+    )
+    bus = EventBus()
+    with contextlib.suppress(_CallbackCaptured):
+        await construction.build_agent(
+            AgentProfile(name="P", instructions="x"),
+            session=outbound,
+            persistence=SimpleNamespace(state_store=None),
+            bus=bus,
+            agent_registry=None,
+            model_registry=MagicMock(),
+            workspace_change_tracker=MagicMock(),
+            turn_state=MagicMock(),
+            turn_context=MagicMock(),
+            mcp_cache=MagicMock(),
+            allow_user_interaction=False,
+            checkpoints=checkpoints,
+            usage_publisher=MagicMock(),
+            fire_pre_compact=_noop_async,
+            publish_load_progress=_noop_async,
+            hold_injection_notification=lambda task: None,
+            staged=staged,
+            build_agent_fn=build_agent_fn,
+        )
+
+    # The client is built for the restored target, and the publisher is bound to the very same id.
+    assert captured["session_id"] == "restored-session"
+
+    # The real TUI handler, showing the restored chat, keeps the frame the publisher puts on the bus.
+    shown: list[tuple[int, int]] = []
+
+    class _Presenter:
+        def chat_session_id(self) -> str:
+            return "restored-session"
+
+        def show_queue_status(self, position: int, queue_size: int = 0) -> None:
+            shown.append((position, queue_size))
+
+    handler = object.__new__(BackendEventHandler)
+    handler._presenter = _Presenter()  # type: ignore[attr-defined]
+    handler._state = SimpleNamespace(run=SimpleNamespace(agent_running=True))  # type: ignore[attr-defined]
+    handler._predates_active_run = lambda event: False  # type: ignore[method-assign]
+    await bus.subscribe(GatewayQueueStatus, handler.on_queue_status)
+
+    # EventBus.publish awaits every handler in turn, so the frame is on the presenter when this returns.
+    await captured["on_queue_status"](QueueStatus(position=2, queue_size=5, request_id="rid-1"))
+
+    assert shown == [(2, 5)]
+
+
+async def _noop_async(*args: Any, **kwargs: Any) -> None:
+    return None
