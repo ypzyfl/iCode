@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Spec tests for loading prompt shortcut files from global and project folders."""
+"""Spec tests for loading prompt shortcut files from global and workdir folders."""
 
 from __future__ import annotations
 
@@ -15,8 +15,13 @@ from typing import Any
 import pytest
 
 import chrys.service.prompt_shortcuts.loader as loader_module
-from chrys.service.prompt_shortcuts import PromptShortcut, load_prompt_shortcuts, project_roots, prompt_shortcut_sources
-from chrys.service.prompt_shortcuts.loader import working_folder_dirs
+from chrys.service.prompt_shortcuts import (
+    PromptShortcut,
+    load_prompt_shortcuts,
+    prompt_shortcut_sources,
+    shortcut_search_dirs,
+)
+from chrys.service.prompt_shortcuts.loader import prompt_shortcut_folders, working_folder_dirs
 from tests.support.symlinks import symlink_or_skip
 
 
@@ -62,9 +67,9 @@ def test_the_shortcuts_folder_loads_with_nested_names(config_dir: Path) -> None:
     assert commands["review"].template == "Review the change."
 
 
-def test_workspace_none_turns_project_shortcuts_off(config_dir: Path, tmp_path: Path) -> None:
+def test_workspace_none_turns_workdir_shortcuts_off(config_dir: Path, tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
-    _write(workspace / ".chrys" / "shortcuts" / "proj.md", "Project prompt")
+    _write(workspace / ".chrys" / "shortcuts" / "proj.md", "Workdir prompt")
     _write(config_dir / "shortcuts" / "mine.md", "My prompt")
 
     assert [c.name for c in load_prompt_shortcuts(config_dir=config_dir, workspace=None)] == ["mine"]
@@ -185,13 +190,13 @@ def test_opencode_folder_names_are_not_read(config_dir: Path, tmp_path: Path) ->
     _write(config_dir / "commands" / "global-plural.md", "Global plural")
     _write(config_dir / "command" / "global-singular.md", "Global singular")
     workspace = tmp_path / "ws"
-    _write(workspace / ".chrys" / "commands" / "project-plural.md", "Project plural")
-    _write(workspace / ".chrys" / "command" / "project-singular.md", "Project singular")
-    _write(workspace / ".chrys" / "shortcuts" / "project.md", "Project")
+    _write(workspace / ".chrys" / "commands" / "workdir-plural.md", "Workdir plural")
+    _write(workspace / ".chrys" / "command" / "workdir-singular.md", "Workdir singular")
+    _write(workspace / ".chrys" / "shortcuts" / "workdir.md", "Workdir")
 
     commands = load_prompt_shortcuts(config_dir=config_dir, workspace=str(workspace))
 
-    assert [c.name for c in commands] == ["project"]
+    assert [c.name for c in commands] == ["workdir"]
 
 
 def test_outside_a_repo_only_the_workspace_is_read(config_dir: Path, tmp_path: Path) -> None:
@@ -201,14 +206,14 @@ def test_outside_a_repo_only_the_workspace_is_read(config_dir: Path, tmp_path: P
     _write(parent / ".chrys" / "shortcuts" / "parent.md", "Parent")
     _write(workspace / ".chrys" / "shortcuts" / "child.md", "Child")
 
-    assert [p.resolve() for p in project_roots(str(workspace))] == [workspace.resolve()]
+    assert [p.resolve() for p in shortcut_search_dirs(str(workspace))] == [workspace.resolve()]
     commands = load_prompt_shortcuts(config_dir=config_dir, workspace=str(workspace))
     assert [c.name for c in commands] == ["child"]
     assert _under(commands[0].path, workspace / ".chrys")
 
 
 @pytest.mark.parametrize("marker", ["dir", "file"])
-def test_project_roots_walk_up_to_the_nearest_git_marker(tmp_path: Path, marker: str) -> None:
+def test_workdir_roots_walk_up_to_the_nearest_git_marker(tmp_path: Path, marker: str) -> None:
     above = tmp_path / "above"
     repo = above / "repo"
     workspace = repo / "pkg" / "sub"
@@ -218,12 +223,12 @@ def test_project_roots_walk_up_to_the_nearest_git_marker(tmp_path: Path, marker:
     else:
         (repo / ".git").write_text("gitdir: ../elsewhere/.git\n", encoding="utf-8")
 
-    roots = [p.resolve() for p in project_roots(str(workspace))]
+    roots = [p.resolve() for p in shortcut_search_dirs(str(workspace))]
 
     assert roots == [workspace.resolve(), (repo / "pkg").resolve(), repo.resolve()]
 
 
-def test_project_roots_at_repo_root_and_nested_repo(tmp_path: Path) -> None:
+def test_workdir_roots_at_repo_root_and_nested_repo(tmp_path: Path) -> None:
     outer = tmp_path / "outer"
     inner = outer / "inner"
     workspace = inner / "x"
@@ -231,11 +236,11 @@ def test_project_roots_at_repo_root_and_nested_repo(tmp_path: Path) -> None:
     (outer / ".git").mkdir()
     (inner / ".git").write_text("gitdir: ../.git/modules/inner\n", encoding="utf-8")
 
-    assert [p.resolve() for p in project_roots(str(outer))] == [outer.resolve()]
-    assert [p.resolve() for p in project_roots(str(workspace))] == [workspace.resolve(), inner.resolve()]
+    assert [p.resolve() for p in shortcut_search_dirs(str(outer))] == [outer.resolve()]
+    assert [p.resolve() for p in shortcut_search_dirs(str(workspace))] == [workspace.resolve(), inner.resolve()]
 
 
-def test_project_shortcuts_from_every_level_load_nearest_first(config_dir: Path, tmp_path: Path) -> None:
+def test_workdir_shortcuts_from_every_level_load_nearest_first(config_dir: Path, tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     pkg = repo / "pkg"
     workspace = pkg / "sub"
@@ -255,7 +260,7 @@ def test_project_shortcuts_from_every_level_load_nearest_first(config_dir: Path,
     assert _under(by_name["root-only"].path, repo / ".chrys")
 
 
-def test_same_names_dedupe_global_first_then_nearest_project(config_dir: Path, tmp_path: Path) -> None:
+def test_same_names_dedupe_global_first_then_nearest_workdir(config_dir: Path, tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     workspace = repo / "pkg"
     workspace.mkdir(parents=True)
@@ -278,19 +283,19 @@ def test_same_names_dedupe_global_first_then_nearest_project(config_dir: Path, t
 def test_same_name_comparison_is_case_insensitive(config_dir: Path, tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
     _write(config_dir / "shortcuts" / "Review.md", "Global review")
-    _write(workspace / ".chrys" / "shortcuts" / "review.md", "Project review")
-    _write(workspace / ".chrys" / "shortcuts" / "Git" / "Commit.md", "Project commit")
+    _write(workspace / ".chrys" / "shortcuts" / "review.md", "Workdir review")
+    _write(workspace / ".chrys" / "shortcuts" / "Git" / "Commit.md", "Workdir commit")
 
     commands = load_prompt_shortcuts(config_dir=config_dir, workspace=str(workspace))
 
-    assert [c.template for c in commands] == ["Project commit", "Global review"]
+    assert [c.template for c in commands] == ["Workdir commit", "Global review"]
     assert [_under(c.path, workspace) for c in commands] == [True, False]
 
 
 def test_shortcuts_are_sorted_by_name_whatever_their_folder(config_dir: Path, tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
-    _write(workspace / ".chrys" / "shortcuts" / "aaa.md", "Project")
-    _write(workspace / ".chrys" / "shortcuts" / "Mmm.md", "Project upper")
+    _write(workspace / ".chrys" / "shortcuts" / "aaa.md", "Workdir")
+    _write(workspace / ".chrys" / "shortcuts" / "Mmm.md", "Workdir upper")
     _write(config_dir / "shortcuts" / "zzz.md", "Global")
     _write(config_dir / "shortcuts" / "bbb.md", "Global b")
 
@@ -318,7 +323,7 @@ def test_workspace_at_home_reads_config_dir_only_as_global(tmp_path: Path) -> No
 def test_paths_are_unique_and_edits_show_on_next_load(config_dir: Path, tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
     target = _write(config_dir / "shortcuts" / "edit-me.md", "Before")
-    _write(workspace / ".chrys" / "shortcuts" / "proj.md", "Project")
+    _write(workspace / ".chrys" / "shortcuts" / "proj.md", "Workdir")
 
     first = load_prompt_shortcuts(config_dir=config_dir, workspace=str(workspace))
     assert len({c.path for c in first}) == len(first) == 2
@@ -396,8 +401,8 @@ def test_sources_drop_shadowed_names_and_folders_left_empty(config_dir: Path, tm
     workspace = tmp_path / "ws"
     _write(config_dir / "shortcuts" / "Review.md", "Global review")
     _write(config_dir / "shortcuts" / "fix.md", "Global fix")
-    _write(workspace / ".chrys" / "shortcuts" / "REVIEW.md", "Project review")
-    _write(workspace / ".chrys" / "shortcuts" / "Fix.md", "Project fix")
+    _write(workspace / ".chrys" / "shortcuts" / "REVIEW.md", "Workdir review")
+    _write(workspace / ".chrys" / "shortcuts" / "Fix.md", "Workdir fix")
 
     sources = prompt_shortcut_sources(config_dir=config_dir, workspace=str(workspace))
 
@@ -427,6 +432,137 @@ def test_load_prompt_shortcuts_is_the_sorted_union_of_the_sources(config_dir: Pa
         (c.name, c.path, c.template) for c in sorted(union, key=lambda c: c.name.casefold())
     ]
     assert next(c for c in loaded if c.name == "dup").template == "Global dup"
+
+
+def test_workspace_folders_follow_workspace_sources_without_searching_their_parents(
+    config_dir: Path, tmp_path: Path
+) -> None:
+    repo = tmp_path / "work-repo"
+    workspace = repo / "package"
+    (repo / ".git").mkdir(parents=True)
+    primary = tmp_path / "primary-repo" / "root"
+    related = tmp_path / "related-repo" / "root"
+    for parent in (primary.parent, related.parent):
+        (parent / ".git").mkdir(parents=True)
+        _write(parent / ".chrys" / "shortcuts" / "parent-only.md", "Do not search this parent")
+    for root, name in (
+        (config_dir, "user"),
+        (workspace / ".chrys", "cwd"),
+        (repo / ".chrys", "ancestor"),
+        (primary / ".chrys", "primary"),
+        (related / ".chrys", "related"),
+    ):
+        _write(root / "shortcuts" / f"{name}.md", name)
+        _write(root / "shortcuts" / "shared.md", name)
+    _write(workspace / ".chrys" / "shortcuts" / "local.md", "cwd")
+    _write(primary / ".chrys" / "shortcuts" / "LOCAL.md", "primary")
+    _write(primary / ".chrys" / "shortcuts" / "workspace-order.md", "primary")
+    _write(related / ".chrys" / "shortcuts" / "WORKSPACE-ORDER.md", "related")
+
+    sources = prompt_shortcut_sources(
+        config_dir=config_dir, workspace=str(workspace), workspace_folders=(str(primary), str(related))
+    )
+
+    assert [(folder, [command.name for command in found]) for folder, found in sources] == [
+        (config_dir / "shortcuts", ["shared", "user"]),
+        (workspace / ".chrys" / "shortcuts", ["cwd", "local"]),
+        (repo / ".chrys" / "shortcuts", ["ancestor"]),
+        (primary / ".chrys" / "shortcuts", ["primary", "workspace-order"]),
+        (related / ".chrys" / "shortcuts", ["related"]),
+    ]
+    commands = {command.name: command.template for _folder, found in sources for command in found}
+    assert commands["shared"] == "user"
+    assert commands["local"] == "cwd"
+    assert commands["workspace-order"] == "primary"
+
+
+def test_workspace_folder_directory_aliases_are_loaded_once(config_dir: Path, tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    primary = tmp_path / "primary"
+    alias = tmp_path / "alias"
+    _write(workspace / ".chrys" / "shortcuts" / "local.md", "Local")
+    _write(primary / ".chrys" / "shortcuts" / "primary.md", "Primary")
+    symlink_or_skip(alias, primary, target_is_directory=True)
+
+    sources = prompt_shortcut_sources(
+        config_dir=config_dir,
+        workspace=str(workspace),
+        workspace_folders=(str(workspace), str(primary), str(alias)),
+    )
+
+    assert _sources_view(sources) == [
+        ((workspace / ".chrys" / "shortcuts").resolve(), ["local"]),
+        ((primary / ".chrys" / "shortcuts").resolve(), ["primary"]),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["directory", "file"])
+def test_each_workspace_source_uses_its_own_repository_boundary(config_dir: Path, tmp_path: Path, kind: str) -> None:
+    workspace = tmp_path / "workspace"
+    other_repo = tmp_path / "other-repo"
+    workspace_folder = other_repo / "package"
+    (workspace / ".git").mkdir(parents=True)
+    (other_repo / ".git").mkdir(parents=True)
+    inside = _write(other_repo / "shared" / "inside.md", "Inside the workspace source's repository")
+    outside = _write(workspace / "outside.md", "Inside cwd's repository, outside the workspace source's")
+    directory = workspace_folder / ".chrys" / "shortcuts"
+    if kind == "directory":
+        directory.parent.mkdir(parents=True)
+        symlink_or_skip(directory, inside.parent, target_is_directory=True)
+        symlink_or_skip(inside.parent / "outside.md", outside)
+    else:
+        directory.mkdir(parents=True)
+        symlink_or_skip(directory / "inside.md", inside)
+        symlink_or_skip(directory / "outside.md", outside)
+
+    commands = load_prompt_shortcuts(
+        config_dir=config_dir, workspace=str(workspace), workspace_folders=(str(workspace_folder),)
+    )
+
+    assert [(command.name, command.template) for command in commands] == [
+        ("inside", "Inside the workspace source's repository")
+    ]
+
+
+def test_a_workspace_shortcuts_directory_cannot_link_into_the_working_folders_repository(
+    config_dir: Path, tmp_path: Path
+) -> None:
+    workspace, other_repo = tmp_path / "workspace", tmp_path / "other-repo"
+    (workspace / ".git").mkdir(parents=True)
+    (other_repo / ".git").mkdir(parents=True)
+    outside = _write(workspace / "shared" / "outside.md", "Outside the workspace source's repository")
+    (other_repo / ".chrys").mkdir()
+    symlink_or_skip(other_repo / ".chrys" / "shortcuts", outside.parent, target_is_directory=True)
+
+    assert (
+        load_prompt_shortcuts(config_dir=config_dir, workspace=str(workspace), workspace_folders=(str(other_repo),))
+        == []
+    )
+
+
+def test_unspecified_workspace_preserves_the_existing_folder_arguments_and_source_order(
+    config_dir: Path, tmp_path: Path
+) -> None:
+    repo = tmp_path / "repo"
+    workspace = repo / "package"
+    (repo / ".git").mkdir(parents=True)
+    _write(config_dir / "shortcuts" / "user.md", "User")
+    _write(workspace / ".chrys" / "shortcuts" / "cwd.md", "Cwd")
+    _write(repo / ".chrys" / "shortcuts" / "ancestor.md", "Ancestor")
+    kwargs = {"config_dir": config_dir, "workspace": str(workspace)}
+
+    assert prompt_shortcut_folders(str(workspace)) == {
+        "config_dir": loader_module.get_platform().config_dir,
+        "workspace": str(workspace),
+    }
+    expected = [
+        (config_dir / "shortcuts", ["user"]),
+        (workspace / ".chrys" / "shortcuts", ["cwd"]),
+        (repo / ".chrys" / "shortcuts", ["ancestor"]),
+    ]
+    for sources in (prompt_shortcut_sources(**kwargs), prompt_shortcut_sources(**kwargs, workspace_folders=())):
+        assert [(folder, [command.name for command in found]) for folder, found in sources] == expected
+    assert load_prompt_shortcuts(**kwargs) == load_prompt_shortcuts(**kwargs, workspace_folders=())
 
 
 # -- what a shortcut carries ---------------------------------------------------
@@ -504,7 +640,7 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
-def test_a_project_folder_linked_out_of_its_repository_is_skipped_with_one_warning(
+def test_a_workdir_folder_linked_out_of_its_repository_is_skipped_with_one_warning(
     config_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     repo = _repo(tmp_path)
@@ -522,7 +658,7 @@ def test_a_project_folder_linked_out_of_its_repository_is_skipped_with_one_warni
     assert caplog.text.count("leads out of") == 1
 
 
-def test_a_project_config_folder_linked_out_of_its_repository_is_skipped(config_dir: Path, tmp_path: Path) -> None:
+def test_a_workdir_config_folder_linked_out_of_its_repository_is_skipped(config_dir: Path, tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     outside = tmp_path / "elsewhere"
     _write(outside / "shortcuts" / "leak.md", "Leak")
@@ -531,7 +667,7 @@ def test_a_project_config_folder_linked_out_of_its_repository_is_skipped(config_
     assert load_prompt_shortcuts(config_dir=config_dir, workspace=str(repo)) == []
 
 
-def test_a_project_folder_linked_inside_its_repository_loads(config_dir: Path, tmp_path: Path) -> None:
+def test_a_workdir_folder_linked_inside_its_repository_loads(config_dir: Path, tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     shared = repo / "tools" / "shared-shortcuts"
     _write(shared / "review.md", "Review")
@@ -547,7 +683,7 @@ def test_a_project_folder_linked_inside_its_repository_loads(config_dir: Path, t
     ]
 
 
-def test_a_project_shortcut_file_linked_out_of_its_repository_is_skipped_with_one_warning(
+def test_a_workdir_shortcut_file_linked_out_of_its_repository_is_skipped_with_one_warning(
     config_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     repo = _repo(tmp_path)
@@ -565,7 +701,7 @@ def test_a_project_shortcut_file_linked_out_of_its_repository_is_skipped_with_on
     assert caplog.text.count("leads out of") == 1
 
 
-def test_a_project_shortcut_file_linked_inside_its_repository_loads(config_dir: Path, tmp_path: Path) -> None:
+def test_a_workdir_shortcut_file_linked_inside_its_repository_loads(config_dir: Path, tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     shared = repo / "prompts" / "review.md"
     _write(shared, "Review")
@@ -698,7 +834,7 @@ def test_an_unchanged_file_keeps_its_parse_even_when_its_text_differs(
     assert parsed.paths == []
 
 
-# -- the user folder is never a project folder -------------------------------------
+# -- the user folder is never a workdir folder -------------------------------------
 
 
 def test_workspace_at_home_reads_the_config_dir_once_as_the_users_own(tmp_path: Path) -> None:

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import dataclasses
+import functools
 import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -20,6 +21,7 @@ from chrys.foundation.config.settings import Settings
 from chrys.foundation.config.settings_store import LoadedSettings, SettingsHandle, load_settings
 from chrys.foundation.config.spec import Apply, SettingOrigin, Source, specs_by_field
 from chrys.foundation.config.warnings import settings_warning_events
+from chrys.foundation.errors import clean_error_message
 from chrys.foundation.events.types import (
     AgentProfileSwitch,
     ApprovalModeUpdated,
@@ -33,13 +35,17 @@ from chrys.foundation.events.types import (
     SettingsReloaded,
     Warning,
     WorkspaceChange,
+    WorkspaceChangeFinished,
+    WorkspaceOperation,
     WorkspaceUpdated,
 )
 from chrys.foundation.i18n import DisplayPath, DisplaySequence, MessageRef, msg
 from chrys.foundation.i18n.formatting import format_message
-from chrys.foundation.models.workspace import Workspace
+from chrys.foundation.models.session_surface import SessionSurface
+from chrys.foundation.models.workspace import Workspace, same_directory
 from chrys.foundation.platform import safe_getcwd
 from chrys.foundation.platform.files import surrogate_safe_text
+from chrys.foundation.util.abandonable import run_abandonable
 from chrys.foundation.util.once_close import finish_close
 from chrys.orchestration.engine.reload_resources import (
     ReloadResources,
@@ -49,6 +55,17 @@ from chrys.orchestration.engine.reload_resources import (
 )
 from chrys.orchestration.engine.state.active_session import session_pin_overrides
 from chrys.orchestration.engine.state.lifecycle_permits import RebuildControlToken, RebuildPermit, RebuildPermitDenied
+from chrys.orchestration.engine.workspaces import (
+    LEAVE_MEMBERSHIP_WRITE_FAILED,
+    LeaveConfirmationRequired,
+    MembershipWrite,
+    StaleWorkspacePlan,
+    WorkspacePlan,
+    stoppable_workspace_change,
+    workspace_error_display,
+    workspace_left_warning,
+    workspace_updated_event,
+)
 from chrys.orchestration.session_hooks import read_hooks_strict
 from chrys.service.approval.policy import ApprovalMode
 from chrys.service.profiles.agents.registry import resolve_launch_profile
@@ -60,6 +77,8 @@ from chrys.service.profiles.models.resolver import (
 )
 from chrys.service.profiles.models.schema import is_model_profile_selectable
 from chrys.service.profiles.reload import ProfileReload
+from chrys.service.workspaces.paths import MissingWorkspacePrimary
+from chrys.service.workspaces.registry import RegistrySnapshot, WorkspaceRegistryError
 
 if TYPE_CHECKING:
     from chrys.foundation.events.bus import EventBus
@@ -159,6 +178,9 @@ _CONTROLS_WORKSPACE_MISSING = msg(
     "controls.workspace_missing",
     fallback="Cannot change the working directory: {path} does not exist.",
 )
+_WORKSPACE_CHANGE_FAILED = msg("controls.workspace_change_failed", fallback="Could not change workspace: {detail}")
+_WORKSPACE_CHANGE_CANCELLED = msg("controls.workspace_change_cancelled", fallback="Workspace change was cancelled.")
+_WORKSPACE_SESSION_CHANGED = msg("controls.workspace_session_changed", fallback="The active session changed.")
 _CONTROLS_SETTINGS_RESTART_REQUIRED = msg(
     "controls.settings_restart_required",
     fallback="Restart to apply these settings: {keys}.",
@@ -270,17 +292,10 @@ class RuntimeControls:
         if self._current.loaded is not None and self._current.loaded.sub_agent_tools is not None:
             self._current.loaded.sub_agent_tools.set_approval_mode(mode)
         self._workflows.set_approval_mode(mode)
-        if event.persist:
-            # Persist the user's choice so it survives restart.  BYPASS is
-            # downgraded to AUTO inside ``persist_approval_mode`` to avoid
-            # booting into unattended auto-approval on next launch — mirror
-            # that same downgrade onto the in-memory Settings so a later
-            # ``SettingsReload`` stays consistent with what's on disk.
-            #
-            # Through the overlay rather than onto the field: this key is
-            # ``Risk.DANGEROUS``, so a rejected value seals it at ``manual``, and
-            # an in-place write would leave that seal on top of the mode the user
-            # just chose.
+        updated = ApprovalModeUpdated(mode=mode.value, session_id=self._session.session_id)
+        if event.persist == "frontend":
+            updated.save_in_frontend = True
+        elif event.persist:
             try:
                 self._settings_handle.persist_approval_default(mode.value, persist=persist_approval_mode_fn)
             except (OSError, ValueError) as exc:
@@ -292,7 +307,9 @@ class RuntimeControls:
                         session_id=self._session.session_id,
                     )
                 )
-        await self._bus.publish(ApprovalModeUpdated(mode=mode.value, session_id=self._session.session_id))
+            else:
+                updated.saved_as_default = True
+        await self._bus.publish(updated)
 
     async def on_profile_switch(self, event: AgentProfileSwitch) -> None:
         """Handle agent profile switch — preserves conversation history."""
@@ -513,21 +530,13 @@ class RuntimeControls:
         self._session.model_profile_pinned = True
 
     async def _publish_workspace_updated_snapshot(
-        self,
-        session_id: str | None,
-        *,
-        primary_cwd: str | None = None,
-    ) -> None:
-        workspace = self._session.workspace
-        resolved_primary_cwd = primary_cwd if primary_cwd is not None else (workspace.primary_cwd if workspace else "")
-        await self._bus.publish(
-            WorkspaceUpdated(
-                primary_cwd=resolved_primary_cwd,
-                working_dirs=[d.path for d in workspace.working_dirs] if workspace is not None else [],
-                reference_files=list(workspace.reference_files) if workspace is not None else [],
-                session_id=session_id,
-            )
-        )
+        self, session_id: str | None, *, primary_cwd: str | None = None
+    ) -> WorkspaceUpdated:
+        update = workspace_updated_event(self._session, session_id=session_id)
+        if primary_cwd is not None:
+            update.primary_cwd = primary_cwd
+        await self._bus.publish(update)
+        return update
 
     async def _publish_model_satisfied_or_denied(
         self,
@@ -584,21 +593,28 @@ class RuntimeControls:
         profile: AgentProfile,
         *,
         operation: str,
-        workspace: Workspace | None = None,
+        workspace_plan: WorkspacePlan | None = None,
         staged_loaded: LoadedSettings | None = None,
         session: Mapping[str, Any] | None = None,
+        commit_workspace: MembershipWrite | None = None,
     ) -> None:
-        if self._current.loaded is None:
-            # The workspace rides as staged input, exactly like the settings: a
-            # build that fails before committing must leave the live root — the
-            # one the live settings and hooks were derived from — untouched.
-            await self._lifecycle.start_with_rebuild_permit(
-                permit, profile, operation=operation, staged_loaded=staged_loaded, session=session, workspace=workspace
-            )
-            return
-        await self._lifecycle.reload_with_rebuild_permit(
-            permit, profile, workspace=workspace, operation=operation, staged_loaded=staged_loaded, session=session
+        rebuild = (
+            self._lifecycle.start_with_rebuild_permit
+            if self._current.loaded is None
+            else self._lifecycle.reload_with_rebuild_permit
         )
+        await rebuild(
+            permit,
+            profile,
+            workspace_plan=workspace_plan,
+            operation=operation,
+            staged_loaded=staged_loaded,
+            session=session,
+            commit_workspace=commit_workspace,
+        )
+        if operation == "workspace_change" and staged_loaded is not None:
+            for warning in settings_warning_events(staged_loaded):
+                await self._bus.publish(dataclasses.replace(warning, session_id=self._session.session_id))
 
     async def on_set_model_profile(self, event: SetModelProfile) -> None:
         """Switch the active model profile for this session, preserving the saved default.
@@ -654,7 +670,7 @@ class RuntimeControls:
     def _reload_eval_context(self) -> EvalContext:
         """The launch mode's retry policy, passed *into* the load.
 
-        An input to the load rather than an override: the project layer's
+        An input to the load rather than an override: the working directory layer's
         tighten/loosen verdicts are evaluated against it, and every re-load must
         use the same one the initial load did.
         """
@@ -662,8 +678,8 @@ class RuntimeControls:
             frontend_default_max_transient_retries=self._settings_handle.settings.frontend_default_max_transient_retries
         )
 
-    def _session_project_root(self) -> Path:
-        """The workspace root whose project trust domain this session lives under."""
+    def _session_workdir(self) -> Path:
+        """The directory that supplies the session's local settings."""
         workspace = self._session.workspace
         return Path(workspace.primary_cwd) if workspace is not None else Path(safe_getcwd())
 
@@ -714,7 +730,7 @@ class RuntimeControls:
             try:
                 # Re-read settings from env (matches TUI behavior, which persists
                 # changes before triggering reload), for this session's workspace
-                # root — the project trust domain is root-derived, so the reload
+                # root — the working directory trust domain is root-derived, so the reload
                 # must re-derive it from where the session actually lives.
                 #
                 # Off-thread because the load reads config files and waits on their
@@ -732,7 +748,7 @@ class RuntimeControls:
                 confirmed = self._settings_handle.confirmed_overrides() if event.manual else {}
                 candidate = await asyncio.to_thread(
                     load_settings,
-                    project_root=self._session_project_root(),
+                    workdir=self._session_workdir(),
                     eval_context=self._reload_eval_context(),
                     **pins,
                 )
@@ -759,7 +775,7 @@ class RuntimeControls:
                         candidate = dataclasses.replace(
                             await asyncio.to_thread(
                                 load_settings,
-                                project_root=self._session_project_root(),
+                                workdir=self._session_workdir(),
                                 eval_context=self._reload_eval_context(),
                                 **unpinned,
                             ),
@@ -838,16 +854,16 @@ class RuntimeControls:
                 if event.manual and profile_for_restart is not None:
                     hooks = await asyncio.to_thread(
                         read_hooks_strict,
-                        project_root=str(self._session_project_root()),
-                        project_hooks_enabled=loaded.settings.project_hooks_enabled,
+                        workdir=str(self._session_workdir()),
+                        workdir_hooks_enabled=loaded.settings.workdir_hooks_enabled,
                     )
                     if hooks.problems:
                         # Rules read under the old trust setting cannot stand in for the new
                         # one, so this reload as a whole changes nothing.
                         rules_in_force = self._session.hook_manager is not None
-                        was_trusted = old_loaded.settings.project_hooks_enabled
-                        if loaded.settings.project_hooks_enabled != was_trusted:
-                            raise ConfigValueError(hook_trust_failure(hooks.problems, project_hooks_loaded=was_trusted))
+                        was_trusted = old_loaded.settings.workdir_hooks_enabled
+                        if loaded.settings.workdir_hooks_enabled != was_trusted:
+                            raise ConfigValueError(hook_trust_failure(hooks.problems, workdir_hooks_loaded=was_trusted))
                         report.append(hooks_kept_report(hooks.problems, rules_in_force=rules_in_force))
                     resources = ReloadResources(hooks)
             except Exception as exc:
@@ -1082,27 +1098,71 @@ class RuntimeControls:
             )
         )
 
+    def _workspace_refusal(self, *, missing: str | None = None) -> Error:
+        """Describe a workspace change refused before it committed."""
+        if missing is None:
+            code = "runtime_mutation_not_ready"
+            message = "No active agent — cannot change workspace"
+            display_message = _CONTROLS_WORKSPACE_SWITCH_NOT_READY.bind()
+        else:
+            code = "workspace_change_failed"
+            message = f"Working directory does not exist: {surrogate_safe_text(missing)}"
+            display_message = _CONTROLS_WORKSPACE_MISSING.bind(path=DisplayPath(missing))
+        return Error(code=code, message=message, display_message=display_message, session_id=self._session.session_id)
+
+    def _workspace_change_failure(self, exc: Exception, *, session_id: str | None = None) -> Error:
+        detail = clean_error_message(exc)
+        return Error(
+            code="workspace_change_failed",
+            message=detail,
+            display_message=workspace_error_display(exc) or _WORKSPACE_CHANGE_FAILED.bind(detail=detail),
+            session_id=session_id or self._session.session_id,
+        )
+
     async def on_workspace_change(self, event: WorkspaceChange) -> None:
+        """Use the ordinary cwd rebuild unless this request carries workspace intent."""
+        if (
+            self._session.workspace_id is None
+            and event.workspace_operation is WorkspaceOperation.NONE
+            and event.confirmation is None
+        ):
+            await self._change_unspecified_workspace(event)
+            return
+
+        error = None
+        update = None
+        try:
+            with stoppable_workspace_change(event.stop):
+                result = await self._change_workspace(event)
+            if isinstance(result, Error):
+                error = result
+                if event.report_error:
+                    await self._bus.publish(error)
+            else:
+                update = result
+        except asyncio.CancelledError:
+            display = _WORKSPACE_CHANGE_CANCELLED.bind()
+            error = Error(code="workspace_change_cancelled", message=format_message(display), display_message=display)
+            raise
+        except Exception as exc:
+            error = self._workspace_change_failure(exc, session_id=event.session_id)
+            raise
+        finally:
+            finished = WorkspaceChangeFinished(
+                request_id=event.event_id,
+                session_id=event.session_id or self._session.session_id,
+                workspace_update=update,
+                error=error,
+            )
+            await finish_close(asyncio.create_task(self._bus.publish(finished)))
+
+    async def _change_unspecified_workspace(self, event: WorkspaceChange) -> None:
         """Handle workspace/cwd change — rebuild agent with new workspace."""
         if self._session.agent_profile is None:
-            await self._bus.publish(
-                Error(
-                    code="runtime_mutation_not_ready",
-                    message="No active agent — cannot change workspace",
-                    display_message=_CONTROLS_WORKSPACE_SWITCH_NOT_READY.bind(),
-                    session_id=self._session.session_id,
-                )
-            )
+            await self._bus.publish(self._workspace_refusal())
             return
         if event.primary_cwd and (missing := Workspace.from_cwd(event.primary_cwd).missing_primary()) is not None:
-            await self._bus.publish(
-                Error(
-                    code="workspace_change_failed",
-                    message=f"Working directory does not exist: {surrogate_safe_text(missing)}",
-                    display_message=_CONTROLS_WORKSPACE_MISSING.bind(path=DisplayPath(missing)),
-                    session_id=self._session.session_id,
-                )
-            )
+            await self._bus.publish(self._workspace_refusal(missing=missing))
             return
         token = self._permits.capture_control_token()
         permit = await self._permits.acquire_rebuild_permit(token)
@@ -1113,22 +1173,10 @@ class RuntimeControls:
         new_workspace = Workspace.from_cwd(event.primary_cwd)
         starting_without_executor = self._current.loaded is None
         try:
-            # A workspace change is a settings reload in disguise: the project
-            # trust domain is root-derived, so the new root's layers must be
-            # audited and applied — and the old root's dropped — by the same
-            # rebuild that installs the new workspace. Same routing as a reload
-            # (RESTART values stay in force, the command line keeps its credit),
-            # minus the restart-required warning: nothing was edited here, so any
-            # deferred value was already reported by the reload that deferred it.
             try:
-                old_loaded = self._settings_handle.base
-                candidate = await asyncio.to_thread(
-                    load_settings,
-                    project_root=Path(new_workspace.primary_cwd),
-                    eval_context=self._reload_eval_context(),
-                    **self._session_pin_overrides(),
+                staged_loaded = await self._lifecycle.stage_workspace_settings(
+                    new_workspace.primary_cwd, settings_loader=load_settings
                 )
-                staged_loaded, _ = route_restart_settings(reattribute_command_line(candidate, old_loaded), old_loaded)
             except Exception as exc:
                 # Same shape as a reload's load failure: it aborts before the
                 # rebuild publishes any completion event, and the bus swallows
@@ -1142,14 +1190,334 @@ class RuntimeControls:
                 permit,
                 self._session.agent_profile,
                 operation="workspace_change",
-                workspace=new_workspace,
+                workspace_plan=self._lifecycle.workspaces.plan(workspace=new_workspace, snapshot=RegistrySnapshot()),
                 staged_loaded=staged_loaded,
             )
-            # After the commit, not before: these verdicts describe the new
-            # root's files, and a failed rebuild keeps the old root's settings.
-            for warning in settings_warning_events(staged_loaded):
-                await self._bus.publish(dataclasses.replace(warning, session_id=self._session.session_id))
             if starting_without_executor:
                 await self._publish_workspace_updated_snapshot(token.session_id)
         finally:
             self._permits.release_rebuild_permit(permit)
+
+    async def _change_workspace(self, event: WorkspaceChange) -> WorkspaceUpdated | Error:
+        if self._session.agent_profile is None:
+            return self._workspace_refusal()
+        token = self._permits.capture_control_token()
+        operation = event.workspace_operation
+        try:
+            permit = await self._permits.acquire_rebuild_permit(token)
+            superseded = None
+            if (
+                isinstance(permit, RebuildPermitDenied)
+                and _denial_allows_already_satisfied_success(permit)
+                and token.session_id == self._session.session_id
+                and event.delete_workspace is None
+                and event.edit_workspace is None
+                and (operation is WorkspaceOperation.NONE or event.workspace_id == self._session.workspace_id)
+            ):
+                superseded = permit
+                permit = await self._permits.acquire_rebuild_permit(self._permits.capture_control_token())
+            if isinstance(permit, RebuildPermitDenied):
+                denied = superseded or permit
+                return Error(
+                    code=denied.code,
+                    message=denied.message,
+                    display_message=denied.display_message,
+                    session_id=token.session_id,
+                )
+            try:
+                token = permit.token
+                if event.session_id is not None and not self._session.owns_runtime_id(event.session_id):
+                    return Error(
+                        code="workspace_change_failed",
+                        message=format_message(_WORKSPACE_SESSION_CHANGED.bind()),
+                        display_message=_WORKSPACE_SESSION_CHANGED.bind(),
+                        session_id=event.session_id,
+                    )
+                workspaces = self._lifecycle.workspaces
+                deleting, editing = event.delete_workspace, event.edit_workspace
+                registry = workspaces.registry
+                if operation is WorkspaceOperation.ALIGN_MEMBERSHIP:
+                    installed = self._current.loaded
+                    live_plan = self._session.workspace_plan
+                    if installed is None or live_plan is None or registry is None:
+                        return self._workspace_refusal()
+                    if event.workspace_id != live_plan.workspace_id:
+                        raise RuntimeError(format_message(_WORKSPACE_SESSION_CHANGED.bind()))
+
+                    def validate_membership() -> str:
+                        if (
+                            self._session.shutting_down
+                            or self._permits.capture_control_token() != token
+                            or self._session.workspace_plan is not live_plan
+                            or self._current.loaded is not installed
+                        ):
+                            raise RuntimeError(format_message(_WORKSPACE_SESSION_CHANGED.bind()))
+                        session_id = self._session.membership_session_id
+                        if session_id is None:
+                            raise RuntimeError("Saving workspace membership requires a session ID.")
+                        return session_id
+
+                    await MembershipWrite(registry, live_plan.workspace).save_async(validate_membership)
+                    # Membership alone changed: cwd-dependent frontends must not refresh the runtime projection.
+                    return workspace_updated_event(self._session, session_id=token.session_id)
+                workspace = self._session.workspace or Workspace.from_cwd()
+                definition = editing.expected if editing is not None else deleting
+                if definition is not None:
+                    if registry is None:
+                        return self._workspace_refusal()
+                    if definition.id != self._session.workspace_id or (
+                        editing is not None
+                        and not await run_abandonable(
+                            "icode-workspace-folders",
+                            same_directory,
+                            workspace.primary_cwd,
+                            definition.primary_cwd,
+                            realpath_fallback=True,
+                        )
+                    ):
+                        commit = MembershipWrite(registry, workspace, delete=deleting, edit=editing)
+                        await commit.save_async(lambda: None)
+                        return workspace_updated_event(self._session, session_id=token.session_id)
+                snapshot = event.workspace_snapshot
+                if snapshot is None:
+                    # Explicit changes report a failed read through their terminal result.
+                    if operation is not WorkspaceOperation.NONE or event.confirmation is not None:
+                        snapshot = await workspaces.read_snapshot()
+                    else:
+                        snapshot = await workspaces.read_and_warn(self._session.session_id)
+                live_plan = self._session.workspace_plan
+                renamed_plan = None
+                if editing is not None and registry is not None:
+                    candidate = await run_abandonable(
+                        "icode-workspace-registry",
+                        registry.preview_update,
+                        snapshot,
+                        editing.expected,
+                        editing.name,
+                        editing.folders,
+                    )
+                    snapshot = dataclasses.replace(
+                        snapshot,
+                        workspaces=tuple(
+                            candidate if item.id == candidate.id else item for item in snapshot.workspaces
+                        ),
+                    )
+                    if (
+                        self._session.surface is SessionSurface.ACP
+                        and operation is WorkspaceOperation.SELECT
+                        and live_plan is not None
+                        and live_plan.workspace_id == candidate.id
+                        and editing.folders == tuple(folder.path for folder in editing.expected.working_dirs)
+                    ):
+                        # A name-only edit keeps the editor's installed roots and the registered skill scope.
+                        renamed_plan = dataclasses.replace(
+                            live_plan,
+                            workspace=dataclasses.replace(live_plan.workspace, name=candidate.name),
+                            noop=live_plan.workspace.name == candidate.name,
+                        )
+                if operation is WorkspaceOperation.NONE and self._session.workspace_id is None and event.primary_cwd:
+                    workspace = Workspace.from_cwd(event.primary_cwd)
+                planned = functools.partial(
+                    workspaces.plan,
+                    workspace=workspace,
+                    live_plan=live_plan,
+                    snapshot=snapshot,
+                    operation=operation,
+                    workspace_id=event.workspace_id,
+                    target_cwd=event.primary_cwd,
+                    require_leave_confirmation=event.require_leave_confirmation,
+                    confirmation=event.confirmation,
+                    opened_cwd=workspace.primary_cwd if editing is not None else "",
+                )
+
+                def plan_with_primary() -> tuple[WorkspacePlan, str | None]:
+                    plan = renamed_plan or planned()
+                    return plan, plan.workspace.missing_primary() if operation is WorkspaceOperation.NONE else None
+
+                # Planning probes every folder of the workspace; one on a mount that stops answering must not hold the loop.
+                plan, missing = await run_abandonable("icode-workspace-plan", plan_with_primary)
+                if missing is not None:
+                    return self._workspace_refusal(missing=missing)
+                already_loaded = self._current.loaded is not None and (
+                    plan is self._session.workspace_plan or plan.noop
+                )
+                if superseded is not None and not already_loaded:
+                    return Error(
+                        code=superseded.code,
+                        message=superseded.message,
+                        display_message=superseded.display_message,
+                        session_id=token.session_id,
+                    )
+                commit = (
+                    MembershipWrite(
+                        registry,
+                        plan.workspace,
+                        delete=deleting,
+                        edit=editing,
+                        report_error=event.report_error,
+                        folders_checked=editing is not None,  # The preview above probed them on a thread.
+                    )
+                    if (deleting is not None or editing is not None) and registry is not None
+                    else workspaces.membership_write(plan, operation, source_id=self._session.workspace_id)
+                )
+                if already_loaded:
+                    if commit is not None:
+
+                        def validate_membership() -> str:
+                            if (
+                                self._session.shutting_down
+                                or self._permits.capture_control_token() != token
+                                or self._session.workspace_plan is not live_plan
+                            ):
+                                raise RuntimeError(format_message(_WORKSPACE_SESSION_CHANGED.bind()))
+                            session_id = self._session.membership_session_id
+                            if session_id is None:
+                                raise RuntimeError("Saving workspace membership requires a session ID.")
+                            return session_id
+
+                        await commit.save_async(validate_membership)
+                    if plan is self._session.workspace_plan or superseded is not None:
+                        return await self._publish_workspace_updated_snapshot(token.session_id)
+                    return workspace_updated_event(self._session, session_id=token.session_id)
+            except WorkspaceRegistryError, MissingWorkspacePrimary, LeaveConfirmationRequired:
+                raise
+            except Exception as exc:
+                return self._workspace_change_failure(exc, session_id=event.session_id)
+            else:
+                # The rebuild settles its own load lifecycle.
+                return await self._rebuild_workspace(permit, plan, commit, operation=operation)
+            finally:
+                self._permits.release_rebuild_permit(permit)
+        except (WorkspaceRegistryError, MissingWorkspacePrimary, LeaveConfirmationRequired) as exc:
+            code = (
+                "workspace_primary_missing"
+                if isinstance(exc, MissingWorkspacePrimary)
+                else "workspace_leave_confirmation_required"
+                if isinstance(exc, LeaveConfirmationRequired)
+                else "workspace_change_failed"
+                if isinstance(exc, StaleWorkspacePlan) and operation is WorkspaceOperation.NONE
+                else "workspace_selection_failed"
+            )
+            return Error(
+                code=code, message=str(exc), display_message=exc.display_message, session_id=self._session.session_id
+            )
+
+    async def _rebuild_workspace(
+        self,
+        permit: RebuildPermit,
+        plan: WorkspacePlan,
+        commit: MembershipWrite | None,
+        *,
+        operation: WorkspaceOperation,
+    ) -> WorkspaceUpdated | Error:
+        """Rebuild for *plan* and report the commit's membership result."""
+        workspace = plan.workspace
+        profile = self._session.agent_profile
+        if profile is None:
+            return self._workspace_refusal()
+        before = self._current.loaded
+        previous_plan = self._session.workspace_plan
+        update: WorkspaceUpdated | None = None
+
+        async def record_update(event: WorkspaceUpdated) -> None:
+            nonlocal update
+            if event.session_id == self._session.session_id:
+                update = event
+
+        await self._bus.subscribe(WorkspaceUpdated, record_update)
+        try:
+            try:
+                staged_loaded = await self._lifecycle.stage_workspace_settings(
+                    workspace.primary_cwd, settings_loader=load_settings
+                )
+            except Exception as exc:
+                detail = str(exc)
+                return Error(
+                    code="workspace_change_failed",
+                    message=detail,
+                    display_message=workspace_error_display(exc) or _WORKSPACE_CHANGE_FAILED.bind(detail=detail),
+                    session_id=self._session.session_id,
+                )
+
+            if commit is not None and not commit.best_effort and not commit.edits_definition:
+                try:
+                    settings = self._settings_handle.prepare(staged_loaded)
+                    self._settings_handle.check_prepared(settings)
+                    if self._session.session_id is None:
+                        self._session.begin(agent_profile=profile)
+
+                    def validate_membership() -> str:
+                        if self._session.shutting_down:
+                            raise RuntimeError(format_message(_WORKSPACE_SESSION_CHANGED.bind()))
+                        self._settings_handle.check_prepared(settings)
+                        session_id = self._session.membership_session_id
+                        if session_id is None:
+                            raise RuntimeError("Saving workspace membership requires a session ID.")
+                        return session_id
+
+                    await commit.save_async(validate_membership, stop_at_write=False)
+                except WorkspaceRegistryError:
+                    raise
+                except Exception as exc:
+                    return self._workspace_change_failure(exc)
+
+            await self._start_or_restart_with_permit(
+                permit,
+                profile,
+                operation="workspace_change",
+                workspace_plan=plan,
+                staged_loaded=staged_loaded,
+                commit_workspace=commit,
+            )
+            if (
+                commit is None
+                or commit.edit is None
+                or previous_plan is None
+                or plan.missing_working_dirs != previous_plan.missing_working_dirs
+            ):
+                await self._lifecycle.workspaces.warn_missing_references(self._session.session_id, plan)
+            departure = plan.departure
+            if plan.left_workspace and departure is not None and self._session.surface is SessionSurface.CLI:
+                await self._bus.publish(workspace_left_warning(self._session.session_id, departure.name))
+            if update is None:
+                update = await self._publish_workspace_updated_snapshot(self._session.session_id)
+            return update
+        except asyncio.CancelledError:
+            if commit is not None and commit.saved and self._current.loaded is before:
+                failure = commit.open_failure(
+                    self._session.workspace, RuntimeError(format_message(_WORKSPACE_CHANGE_CANCELLED.bind()))
+                )
+                await finish_close(
+                    asyncio.create_task(
+                        self._bus.publish(
+                            Warning(
+                                code=failure.code,
+                                message=str(failure),
+                                display_message=failure.display_message,
+                                session_id=self._session.session_id,
+                            )
+                        )
+                    )
+                )
+            raise
+        except Exception as exc:
+            if commit is not None and commit.saved:
+                current = self._session.workspace if self._current.loaded is not None else None
+                error = commit.open_failure(current, exc)
+                return Error(
+                    code=error.code,
+                    message=str(error),
+                    display_message=error.display_message,
+                    session_id=self._session.session_id,
+                )
+            raise
+        finally:
+            await self._bus.unsubscribe(WorkspaceUpdated, record_update)
+            committed = self._current.loaded is not before and self._current.loaded is not None
+            # The mapping error belongs to the installed workspace even if the request was cancelled.
+            if committed and commit is not None and commit.failure is not None and plan.departure is not None:
+                await self._lifecycle.workspaces.warn_membership_write(
+                    self._session.session_id or "",
+                    LEAVE_MEMBERSHIP_WRITE_FAILED.bind(name=plan.departure.name),
+                    commit.failure,
+                )

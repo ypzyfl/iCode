@@ -56,6 +56,7 @@ from chrys.service.trajectory.revisions import record_context_revision
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
 
+    from chrys.foundation.util.chrys_headers import RequestRole, RequestScope
     from chrys.kernel.types import ChatResponseUpdate
     from chrys.service.profiles.models.schema import ModelProfile
 
@@ -368,16 +369,36 @@ class WireCallObserver:
     share no state.
     """
 
-    __slots__ = ("_connection", "_on_intermediate_text")
+    __slots__ = ("_connection", "_on_intermediate_text", "_on_queue_status", "_queue_cancel_http")
 
     def __init__(
         self,
         *,
         on_intermediate_text: Callable[[str], None] | None = None,
+        # AIxCoding queue-progress: observer callback
+        on_queue_status: Callable[[Any], Awaitable[None]] | None = None,
+        queue_cancel_http: Mapping[str, Any] | None = None,
         connection: Mapping[str, str] | None = None,
     ) -> None:
         self._on_intermediate_text = on_intermediate_text
+        self._on_queue_status = on_queue_status
+        self._queue_cancel_http = queue_cancel_http
         self._connection = connection
+
+    @property
+    def on_queue_status(self) -> Callable[[Any], Awaitable[None]] | None:
+        """Report a gateway queue position, when the endpoint may queue this client's requests."""
+        return self._on_queue_status
+
+    @property
+    def queue_cancel_http(self) -> Mapping[str, Any] | None:
+        """httpx kwargs the queue-cancel side call shares with this client's requests.
+
+        Carries the profile's TLS ``verify`` posture and proxy bypass, so the
+        cancel reaches the gateway the way the queued request did (design
+        model-queue-client v1.6). ``None`` leaves the cancel on httpx defaults.
+        """
+        return self._queue_cancel_http
 
     def begin(
         self,
@@ -431,13 +452,21 @@ class WireCall:
         if self._recorder is not None:
             self._recorder.failed(exc)
 
-    def observe(self, result: Any) -> Any:
+    def observe(
+        self,
+        result: Any,
+        *,
+        request_role: RequestRole | None,
+        request_scope: RequestScope | None,
+    ) -> Any:
         """Hook this acquisition's reporting into the request's result.
 
         A stream is returned as is, with hooks added and nothing consumed:
         higher layers rely on its lazy resolution. A pending response is
         wrapped in a coroutine that reports it once it lands.
         """
+        self._requests.request_role = request_role
+        self._requests.request_scope = request_scope
         if self._stream:
             if isinstance(result, ResponseStream):
                 self._observe_stream(result)

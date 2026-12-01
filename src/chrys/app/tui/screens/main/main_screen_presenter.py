@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any
 
 from chrys.app.tui.screens.main.ports import (
@@ -49,11 +50,21 @@ class MainScreenPresenter:
     def apply_retry_started(self, note_message_id: str | None, opening_item_id: str | None) -> None:
         self._view.apply_retry_started(note_message_id, opening_item_id)
 
+    async def clear_settled_status(self) -> None:
+        await self._view.clear_settled_status()
+
     def set_tool_info(self, trail: StatusTrail) -> None:
         self._view.set_tool_info(trail)
 
     def show_status(self, text: StatusMessage) -> None:
         self._view.show_status(text)
+
+    # AIxCoding queue-progress: presenter facade
+    def show_queue_status(self, position: int, queue_size: int = 0) -> None:
+        self._view.show_queue_status(position, queue_size)
+
+    def clear_queue_status(self) -> None:
+        self._view.clear_queue_status()
 
     def note_output_text(self, text: str) -> None:
         self._view.note_output_text(text)
@@ -165,6 +176,12 @@ class MainScreenPresenter:
     async def change_shell_directory(self, cwd: str) -> None:
         await self._view.change_shell_directory(cwd)
 
+    async def sync_workspace_cwd(self, cwd: str, *, change_shell: bool = True) -> None:
+        self.set_input_paste_cwd(cwd)
+        self.set_chat_workspace_cwd(cwd)
+        if change_shell and os.path.isdir(cwd):
+            await self.change_shell_directory(cwd)
+
     def reset_context_usage(self, max_context_tokens: int = 0) -> None:
         self._view.reset_context_usage(max_context_tokens)
 
@@ -173,6 +190,9 @@ class MainScreenPresenter:
 
     async def add_error(self, message: str, *, action_label: MessageRef | str | None = ERROR_RETRY_ACTION) -> None:
         await self._view.add_error(message, action_label=action_label)
+
+    async def add_error_notice(self, message: str, *, action_label: MessageRef | str | None = None) -> None:
+        await self._view.add_error_notice(message, action_label=action_label)
 
     async def add_system(self, text: str, *, key: str | None = None) -> None:
         await self._view.add_system(text, key=key)

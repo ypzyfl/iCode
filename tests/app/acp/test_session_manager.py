@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from datetime import UTC, datetime, timedelta
 
@@ -30,6 +31,8 @@ from tests.app.acp._session_manager_fakes import (
     _StaticListStore,
     _unsupported_sse_mcp,
 )
+from tests.support.async_tasks import running_task, wait_for_completion
+from tests.support.waiting import wait_for
 from tests.support.workflow_history import workflow_state
 
 
@@ -268,6 +271,28 @@ async def test_list_sessions_sorts_by_updated_at_descending(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_list_sessions_sorts_naive_and_aware_updated_at(tmp_path) -> None:
+    """session/list ranks a mix of offset-free and offset-aware stamps without raising."""
+    project = tmp_path / "project"
+    project.mkdir()
+    store = JsonFileStateStore(tmp_path / "sessions")
+    for session_id, stamp in (("naive", "2026-09-02T09:30:00"), ("aware", "2026-09-03T09:30:00+00:00")):
+        await store.save_session(session_id, {"messages": [Message("user", ["hi"])]}, primary_cwd=str(project))
+        path = store.session_dir(session_id) / "session.json"
+        envelope = json.loads(path.read_text(encoding="utf-8"))
+        envelope["meta"]["created_at"] = stamp
+        envelope["meta"]["updated_at"] = stamp
+        path.write_text(json.dumps(envelope), encoding="utf-8")
+    manager = _manager(str(project), store)
+
+    sessions, next_cursor = await manager.list_sessions(cwd=str(project), cursor=None)
+
+    assert next_cursor is None
+    assert [session.session_id for session in sessions] == ["aware", "naive"]
+    assert sessions[1].updatedAt == "2026-09-02T09:30:00+00:00"
+
+
+@pytest.mark.asyncio
 async def test_list_sessions_accepts_explicit_cwd_different_from_default(tmp_path) -> None:
     project = tmp_path / "project"
     other = tmp_path / "other"
@@ -356,7 +381,7 @@ async def test_load_session_returns_existing_active_session(tmp_path, monkeypatc
         primary_cwd=str(project),
     )
     manager = _manager(str(project), store)
-    existing_host = _CloseHost()
+    existing_host = _CloseHost("project-session")
     existing = ManagedSession(  # type: ignore[arg-type]
         session_id="project-session",
         cwd=str(project),
@@ -389,7 +414,7 @@ async def test_load_session_checks_active_sessions_before_persisted_list(tmp_pat
     active_lock = FileLock(store.active_lock_path("project-session"), timeout=1.0)
     active_lock.acquire()
     manager = _manager(str(project), store)
-    existing_host = _CloseHost()
+    existing_host = _CloseHost("project-session")
     existing_host.engine.recovered_from_sidecar = True
     existing = ManagedSession(  # type: ignore[arg-type]
         session_id="project-session",
@@ -453,7 +478,7 @@ async def test_session_history_uses_active_recovery_source(tmp_path) -> None:
     active_lock = FileLock(store.active_lock_path("project-session"), timeout=1.0)
     active_lock.acquire()
     manager = _manager(str(project), store)
-    existing_host = _CloseHost()
+    existing_host = _CloseHost("project-session")
     existing_host.engine.recovered_from_sidecar = True
     manager._sessions["project-session"] = ManagedSession(  # type: ignore[assignment]
         session_id="project-session",
@@ -548,15 +573,49 @@ async def test_begin_delete_session_canonicalizes_short_ids_and_scopes_by_cwd(tm
     )
     manager = _manager(str(project), store)
 
-    canonical = await manager.begin_delete_session(cwd=str(project), session_id="saved-session")
     from_short = await manager.begin_delete_session(cwd=str(project), session_id=session_short_id("saved-session"))
 
-    assert canonical == "saved-session"
     assert from_short == "saved-session"
+    with pytest.raises(AcpSessionError, match="already being deleted"):
+        await manager.begin_delete_session(cwd=str(project), session_id="saved-session")
     with pytest.raises(AcpSessionError):
         await manager.begin_delete_session(cwd=str(other), session_id="saved-session")
     with pytest.raises(AcpSessionError):
         await manager.begin_delete_session(cwd=str(project), session_id="missing-session")
+
+
+async def test_delete_session_rejects_an_ambiguous_short_id_before_touching_active_host(tmp_path) -> None:
+    from chrys.foundation.util.session_ids import session_short_id
+    from tests.service.state._store_helpers import write_legacy_envelope
+
+    store = JsonFileStateStore(tmp_path / "sessions")
+    active_id = "ABCDEF12-3456-1111-1111-111111111111"
+    other_id = "abcdef12-3456-2222-2222-222222222222"
+    short = session_short_id(other_id)
+    assert session_short_id(active_id).lower() == short
+    await store.save_session(active_id, {"messages": []}, primary_cwd=str(tmp_path))
+    # The modern and legacy entries also coexist on case-insensitive volumes.
+    legacy = write_legacy_envelope(tmp_path / "sessions" / f"{short}.json", other_id, primary_cwd=str(tmp_path))
+    saved = store.session_dir(active_id) / "session.json"
+    before = (saved.read_bytes(), legacy.read_bytes())
+    manager = _manager(str(tmp_path), store)
+    host = _CloseHost(active_id)
+    managed = ManagedSession(  # type: ignore[arg-type]
+        session_id=active_id,
+        cwd=str(tmp_path),
+        profile_name="Code",
+        host=host,
+    )
+    manager._sessions[active_id] = managed
+
+    with pytest.raises(AcpSessionError, match="ambiguous"):
+        await manager.delete_session(cwd=str(tmp_path), session_id=short)
+
+    assert (saved.read_bytes(), legacy.read_bytes()) == before
+    assert {meta.session_id for meta in await store.list_sessions()} == {active_id, other_id}
+    assert manager.get(active_id) is managed
+    assert not managed.closing
+    assert not host.shutdown_called
 
 
 @pytest.mark.asyncio
@@ -573,7 +632,7 @@ async def test_begin_delete_session_marks_an_active_target_closing_but_not_on_re
         primary_cwd=str(project),
     )
     manager = _manager(str(project), store)
-    host = _CloseHost()
+    host = _CloseHost("saved-session")
     managed = ManagedSession(  # type: ignore[arg-type]
         session_id="saved-session",
         cwd=str(project),
@@ -624,7 +683,7 @@ async def test_load_session_rejects_a_closing_session_instead_of_reusing_or_relo
         session_id="project-session",
         cwd=str(project),
         profile_name="Code",
-        host=_CloseHost(),
+        host=_CloseHost("project-session"),
     )
     manager._sessions["project-session"] = existing  # type: ignore[assignment]
     await manager.begin_close("project-session")
@@ -660,15 +719,18 @@ async def test_close_waits_for_session_prompt_lock(tmp_path) -> None:
     )
     manager._sessions["s1"] = managed
 
-    async with managed.prompt_lock:
-        task = asyncio.create_task(manager.close("s1"))
-        await asyncio.sleep(0)
-        assert not task.done()
-        assert host.shutdown_called is False
-        with pytest.raises(AcpSessionError, match="not active"):
-            manager.get("s1")
+    async with running_task(manager.close("s1")) as task:
+        async with managed.prompt_lock:
+            await wait_for(lambda: managed.closing or task.done(), description="session marked closing")
+            if task.done():
+                await task
+            assert managed.closing
+            assert not task.done()
+            assert host.shutdown_called is False
+            with pytest.raises(AcpSessionError, match="not active"):
+                manager.get("s1")
 
-    await asyncio.wait_for(task, timeout=1)
+        await wait_for_completion(task)
     assert host.shutdown_called is True
 
 
@@ -684,7 +746,7 @@ async def test_delete_session_removes_saved_session_and_shuts_down_active_host(t
         primary_cwd=str(project),
     )
     manager = _manager(str(project), store)
-    host = _CloseHost()
+    host = _CloseHost("project-session")
     manager._sessions["project-session"] = ManagedSession(  # type: ignore[assignment]
         session_id="project-session",
         cwd=str(project),
@@ -927,7 +989,7 @@ async def test_load_session_rejects_additional_directories_for_active_session(tm
         session_id="project-session",
         cwd=str(project),
         profile_name="Code",
-        host=_CloseHost(),
+        host=_CloseHost("project-session"),
     )
 
     with pytest.raises(AcpSessionError, match="additional directories"):
@@ -956,8 +1018,8 @@ def test_session_info_prefers_title_overlays() -> None:
         title="fix the login bug",
         generated_title="Login bug fix",
     )
-    info = session_manager_module._session_info(meta)
+    info = session_manager_module._session_info(meta, meta.primary_cwd, False)
     assert info.title == "Login bug fix"
 
     meta.custom_title = "My session"
-    assert session_manager_module._session_info(meta).title == "My session"
+    assert session_manager_module._session_info(meta, meta.primary_cwd, False).title == "My session"

@@ -77,6 +77,8 @@ async def _ready(pilot: Pilot, monkeypatch: pytest.MonkeyPatch) -> tuple[MainScr
     await wait_for(ready, pilot=pilot, description="main screen ready with chat input focused")
     main = app._main_screen
     assert main is not None
+    # Until the shortcut files are read, Tab on a typed /name only says they are loading.
+    await wait_for(lambda: main._suggestions._shortcuts() is not None, pilot=pilot, description="shortcuts read")
     sent = _Sent()
     monkeypatch.setattr(main, "_submit_user_text", sent)
     return main, main.query_one("#chat-input", _ChatTextArea), sent
@@ -522,9 +524,9 @@ async def test_system_command_wins_over_same_named_shortcut_when_typed(
         dispatched: list[str] = []
         original = main._suggestions.dispatch_slash_command
 
-        def record(text: str) -> bool:
+        def record(text: str, *, draft: ChatDraft | None = None) -> bool:
             dispatched.append(text)
-            return original(text)
+            return original(text, draft=draft)
 
         monkeypatch.setattr(main._suggestions, "dispatch_slash_command", record)
 
@@ -831,9 +833,9 @@ async def test_a_long_pasted_command_runs_as_the_command(tmp_path: Path, monkeyp
         dispatched: list[str] = []
         original = main._suggestions.dispatch_slash_command
 
-        def record(text: str) -> bool:
+        def record(text: str, *, draft: ChatDraft | None = None) -> bool:
             dispatched.append(text)
-            return original(text)
+            return original(text, draft=draft)
 
         monkeypatch.setattr(main._suggestions, "dispatch_slash_command", record)
         await chat._on_paste(events.Paste(f"/help {_LONG.strip()}"))

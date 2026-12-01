@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import TYPE_CHECKING, ClassVar
 
@@ -22,6 +21,7 @@ from chrys.foundation.events.types import AgentRuntimeDetails, RuntimeModelDetai
 from chrys.foundation.i18n import MessageDef, MessageRef, msg
 from chrys.foundation.i18n.formatting import format_message, sanitize_legacy_block, sanitize_legacy_scalar
 from chrys.foundation.platform.files import surrogate_safe_text
+from chrys.foundation.util.abandonable import run_abandonable
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -106,7 +106,7 @@ _NO_HOOKS_IN_SOURCE = msg(
     "tui.runtime_details.empty.hooks_in_source",
     fallback="No hooks configured in this source.",
 )
-_PROJECT_HOOKS = msg("tui.runtime_details.section.project_hooks", fallback="Project hooks")
+_WORKDIR_HOOKS = msg("tui.runtime_details.section.workdir_hooks", fallback="Working directory hooks")
 _GLOBAL_HOOKS = msg("tui.runtime_details.section.global_hooks", fallback="Global hooks")
 _EVENT = msg("tui.runtime_details.label.event", fallback="Event")
 _MODE = msg("tui.runtime_details.label.mode", fallback="Mode")
@@ -362,7 +362,7 @@ class RuntimeDetailsDialog(BaseDialog[None]):
         sources: ShortcutSources = []
         if self._load_shortcuts is not None:
             try:
-                sources = await asyncio.to_thread(self._load_shortcuts)
+                sources = await run_abandonable("icode-prompt-shortcuts", self._load_shortcuts)
             except Exception:
                 logger.exception("Runtime details: reading prompt shortcuts failed")
         # The dialog may have closed while the folders were read.
@@ -403,7 +403,7 @@ class RuntimeDetailsDialog(BaseDialog[None]):
     def _hook_sections(self) -> list[Static]:
         sections: list[Static] = []
         for source in self._details.hook_sources:
-            title = _PROJECT_HOOKS.bind() if source.scope == "project" else _GLOBAL_HOOKS.bind()
+            title = _WORKDIR_HOOKS.bind() if source.scope == "workdir" else _GLOBAL_HOOKS.bind()
             lines: list[str] = []
             if source.hooks:
                 for hook in source.hooks:

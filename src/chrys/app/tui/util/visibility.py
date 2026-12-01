@@ -56,11 +56,12 @@ def set_rules_without_layout(
 
     *visibility* as :func:`set_widgets_visibility_without_layout` takes it. Each
     of *heights* pins a widget to that many rows; a changed one drops the
-    recorded arrangement of the widget and its ancestors, so the one remap
-    places them again (a widget sized by what it shows, such as an overlay
-    card, stays out of the screen's layout this way). With *remap* False
-    nothing is remapped yet: for a hidden widget, the flip that shows it
-    remaps it. All widgets must live on the same screen.
+    recorded arrangement of the widget and its ancestors, and the box model of
+    each ancestor sized to its content, so the one remap places and measures
+    them again (a widget sized by what it shows, such as an overlay card, stays
+    out of the screen's layout this way). With *remap* False nothing is
+    remapped yet: for a hidden widget, the flip that shows it remaps it, and
+    otherwise the next layout does. All widgets must live on the same screen.
 
     Returns whether any rule changed.
     """
@@ -77,9 +78,18 @@ def set_rules_without_layout(
             changed.append(widget)
     for widget, rows in heights:
         if widget.styles.set_rule("height", Scalar.from_number(rows)):
-            for node in widget.ancestors_with_self:
+            # The rule write changes the key of the widget's own box model only.
+            # Each ancestor keeps its box model under its layout count, so bump
+            # that count as a layout refresh does: up to the first ancestor not
+            # sized to its content, whose size the new height cannot change.
+            measured = True
+            for node in widget.ancestors:
                 if isinstance(node, Widget):
                     node._clear_arrangement_cache()
+                    if measured:
+                        node._layout_updates += 1
+                        measured = node.styles.auto_dimensions
+            widget._clear_arrangement_cache()
             changed.append(widget)
     if not changed:
         return False
@@ -221,6 +231,26 @@ def is_widget_shown(widget: Widget) -> bool:
 def is_widget_shown_on_active_screen(widget: Widget) -> bool:
     """Gate animations on the active screen's cached visible cut."""
     return _is_widget_shown(widget, active_screen_only=True)
+
+
+def is_widget_displayed_on_active_screen(widget: Widget) -> bool:
+    """Whether *widget* is displayed and laid out on the active screen.
+
+    ``is_widget_shown_on_active_screen`` also asks the compositor's visible cut,
+    which is derived from the last arranged frame: a widget that just appeared
+    can miss it for one frame. A caller whose work runs once (a page's first
+    read) uses this to tell that transient miss from a hidden widget — a real
+    hide turns ``display`` off, changes the active screen, or takes the layout
+    away (width zero), and all three answer False here.
+    """
+    if not widget.is_attached or not widget.display or not widget.visible:
+        return False
+    try:
+        screen = widget.screen
+        active = screen.app.screen
+    except NoScreen, ScreenStackError:
+        return False
+    return screen is active and widget.region.area > 0
 
 
 def _is_widget_shown(widget: Widget, *, active_screen_only: bool) -> bool:

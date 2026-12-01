@@ -13,7 +13,13 @@ from rich.style import Style
 
 from chrys.app.tui.widgets.chat.compaction_card import CompactionCard
 from chrys.app.tui.widgets.chat.context_fold import ContextFoldWidget
-from chrys.app.tui.widgets.chat.messages import AgentMessage, InterruptedMessage, ThinkingMessage, UserMessage
+from chrys.app.tui.widgets.chat.messages import (
+    AgentMessage,
+    InterruptedMessage,
+    SystemMessage,
+    ThinkingMessage,
+    UserMessage,
+)
 from chrys.app.tui.widgets.chat.panel import ChatPanel
 from chrys.app.tui.widgets.chat.process_block import ProcessBlock
 from chrys.app.tui.widgets.chat.process_controller import process_entry
@@ -26,6 +32,7 @@ from chrys.foundation.models.history_markers import HistoryMarkerKind
 from chrys.foundation.tool_kinds import KIND_FILESYSTEM_READ, KIND_SEARCH, KIND_SHELL, TOOL_CALL_KIND_METADATA_KEY
 from chrys.kernel import Content, Message
 from chrys.service.context.providers.history import CompressedBlock
+from chrys.service.state.folds import FoldItem
 from tests.support.pilot_barrier import screen_is_settled
 from tests.support.tui_helpers import ChatPanelApp, click_when_settled, rich_plain
 from tests.support.waiting import wait_for
@@ -99,17 +106,29 @@ def _terminal_status(marker: str, status_code: str | None) -> dict[str, Any]:
         (HistoryMarkerKind.AWAITING_SUB_AGENTS, None),
     ],
 )
-async def test_compressed_terminal_status_prevents_folding(inside: bool, marker: str, status_code: str | None) -> None:
+async def test_compressed_terminal_status_folds_the_stopped_turn(
+    inside: bool, marker: str, status_code: str | None
+) -> None:
     history = _history()
     history[-1] = Message("assistant", [Content.from_text("Partial answer")]).to_dict()
     status = _terminal_status(marker, status_code)
     summary, block = _archive([*history, status] if inside else history)
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
-        await panel.replay_history([summary] if inside else [summary, status], compressed_blocks={"archive": block})
+        await panel.replay_history(
+            [summary] if inside else [summary, status], folds=[FoldItem("archive", "condensed", block=block)]
+        )
         await panel.wait_replay_complete()
-        assert not panel.query(ProcessBlock)
-        assert all(message.display for message in panel.query(AgentMessage))
+        # The stopped turn folds as a finished one does; its last reply stays outside, as its answer.
+        assert _summary(panel) == [
+            (0, 1, True, "▸ 1 tool call: 1 read"),
+            (1, 1, True, "▸ 1 tool call: 1 read"),
+        ]
+        assert [message.text for message in panel.query(AgentMessage) if message.display and not message.is_status] == [
+            "Partial answer"
+        ]
         if inside:
             assert not panel.query(InterruptedMessage)
             assert all(not message.is_status for message in panel.query(AgentMessage))
@@ -134,10 +153,12 @@ async def test_compressed_failure_followed_by_success_still_folds(answer_inside:
     history.append(Message("assistant", [Content.from_text("Partial answer")]).to_dict())
     history.append(_terminal_status(HistoryMarkerKind.INTERRUPTED, HistoryMarkerKind.STATUS_EXECUTION_FAILED))
     summary, block = _archive([*history, final] if answer_inside else history)
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.replay_history(
-            [summary] if answer_inside else [summary, final], compressed_blocks={"archive": block}
+            [summary] if answer_inside else [summary, final], folds=[FoldItem("archive", "condensed", block=block)]
         )
         await panel.wait_replay_complete()
         assert _summary(panel) == [
@@ -173,9 +194,11 @@ async def test_omitted_status_never_creates_an_empty_process_or_wraps_lone_think
         ]
     )
     summary, block = _archive(history)
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
-        await panel.replay_history([summary], compressed_blocks={"archive": block})
+        await panel.replay_history([summary], folds=[FoldItem("archive", "condensed", block=block)])
         await panel.wait_replay_complete()
         assert not panel.query(ProcessBlock)
         assert not panel.query(InterruptedMessage)
@@ -199,26 +222,34 @@ async def test_omitted_failure_after_a_non_answer_still_ends_the_turn(boundary: 
         )
     history.append(_terminal_status(HistoryMarkerKind.INTERRUPTED, None))
     summary, block = _archive(history)
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
-        await panel.replay_history([summary], compressed_blocks={"archive": block})
+        await panel.replay_history([summary], folds=[FoldItem("archive", "condensed", block=block)])
         await panel.wait_replay_complete()
-        assert not panel.query(ProcessBlock)
-        assert all(message.display for message in panel.query(AgentMessage))
+        assert _summary(panel) == [
+            (0, 1, True, "▸ 1 tool call: 1 read"),
+            (1, 1, True, "▸ 1 tool call: 1 read"),
+        ]
+        assert [message.text for message in panel.query(AgentMessage) if message.display] == ["Done."]
 
 
-async def test_omitted_failure_survives_setting_changes_until_a_later_success() -> None:
-    enabled = False
+async def test_an_omitted_failure_folds_the_turn_and_a_later_success_keeps_its_sections() -> None:
     history = _history()
     history.append(_terminal_status(HistoryMarkerKind.INTERRUPTED, None))
     summary, block = _archive(history)
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: enabled).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
-        await panel.replay_history([summary], compressed_blocks={"archive": block})
+        await panel.replay_history([summary], folds=[FoldItem("archive", "condensed", block=block)])
         await panel.wait_replay_complete()
-        enabled = True
+        assert _summary(panel) == [
+            (0, 1, True, "▸ 1 tool call: 1 read"),
+            (1, 1, True, "▸ 1 tool call: 1 read"),
+        ]
         await panel.add_agent_message("")
-        assert not panel.query(ProcessBlock)
         await panel.add_agent_message("Recovered.")
         assert _summary(panel) == [
             (0, 1, True, "▸ 1 tool call: 1 read"),
@@ -258,7 +289,9 @@ def _summary(panel: ChatPanel) -> list[tuple[int, int, bool, str]]:
 
 
 async def test_live_and_replay_share_segments_counts_and_default_fold_state() -> None:
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await _live(panel)
         await pilot.pause()
@@ -289,9 +322,8 @@ async def test_live_and_replay_share_segments_counts_and_default_fold_state() ->
         assert panel.get_all_messages() == copied
 
 
-@pytest.mark.parametrize("fold", [False, True])
 @pytest.mark.parametrize("failed", [False, True])
-async def test_archived_local_tools_keep_results_and_follow_the_turn_fold_policy(fold: bool, failed: bool) -> None:
+async def test_archived_local_tools_keep_results_and_follow_the_turn_fold_policy(failed: bool) -> None:
     history = _history()
     if failed:
         history[-1] = Message(
@@ -305,9 +337,11 @@ async def test_archived_local_tools_keep_results_and_follow_the_turn_fold_policy
         [Content.from_text("Condensed")],
         additional_properties={HistoryMarkerKind.KEY: HistoryMarkerKind.SUMMARY, "_block_id": "archive"},
     ).to_dict()
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: fold).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
-        await panel.replay_history([summary], compressed_blocks={"archive": archived})
+        await panel.replay_history([summary], folds=[FoldItem("archive", "condensed", block=archived)])
         await panel.wait_replay_complete()
         groups = list(panel.query(ToolGroup))
         assert len(groups) == 2
@@ -316,21 +350,18 @@ async def test_archived_local_tools_keep_results_and_follow_the_turn_fold_policy
             [("read_file", "ok")],
             [("read_file", "ok")],
         ]
-        if failed:
-            assert not panel.query(ProcessBlock)
-            assert all(group.display for group in groups)
-        if fold and not failed:
-            # The injection still divides the turn's two tool batches into separate folded activities.
-            assert _summary(panel) == [
-                (0, 1, True, "▸ 1 tool call: 1 read"),
-                (1, 1, True, "▸ 1 tool call: 1 read"),
-            ]
-            second_narration = next(message for message in panel.query(AgentMessage) if message.text == "One more.")
-            assert second_narration.process_hidden
-            assert all(not group.display for group in groups)
-        elif not failed:
-            assert not panel.query(ProcessBlock)
-            assert all(group.display for group in groups)
+        # Failed or not, the injection divides the turn's two tool batches into separate folded activities.
+        assert _summary(panel) == [
+            (0, 1, True, "▸ 1 tool call: 1 read"),
+            (1, 1, True, "▸ 1 tool call: 1 read"),
+        ]
+        second_narration = next(message for message in panel.query(AgentMessage) if message.text == "One more.")
+        assert second_narration.process_hidden
+        assert all(not group.display for group in groups)
+        if not failed:
+            answer = panel.query(AgentMessage).last()
+            entries = panel.transcript_content_children()
+            assert entries[entries.index(panel.query_one(ContextFoldWidget)) - 1] is answer
 
 
 @pytest.mark.parametrize("retained_kind", ["hosted", "informational"])
@@ -363,9 +394,11 @@ async def test_mixed_compressed_turn_counts_tools_in_collapsed_and_expanded_titl
         [Content.from_text("Condensed")],
         additional_properties={HistoryMarkerKind.KEY: HistoryMarkerKind.SUMMARY, "_block_id": "mixed"},
     ).to_dict()
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
-        await panel.replay_history([summary], compressed_blocks={"mixed": archived})
+        await panel.replay_history([summary], folds=[FoldItem("mixed", "condensed", block=archived)])
         await panel.wait_replay_complete()
         blocks = list(panel.query(ProcessBlock))
         assert len(blocks) == 2
@@ -386,7 +419,7 @@ async def test_mixed_compressed_turn_counts_tools_in_collapsed_and_expanded_titl
 
 
 @pytest.mark.parametrize("status_code", [None, HistoryMarkerKind.STATUS_AWAITING_SUB_AGENTS])
-async def test_restored_awaiting_sub_agents_status_cannot_complete_a_turn(status_code: str | None) -> None:
+async def test_restored_awaiting_sub_agents_status_folds_the_turn_and_stays_outside(status_code: str | None) -> None:
     history = _history()
     history.append(
         Message(
@@ -399,34 +432,40 @@ async def test_restored_awaiting_sub_agents_status_cannot_complete_a_turn(status
             },
         ).to_dict()
     )
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.replay_history(history)
         await panel.wait_replay_complete()
         status = panel.query(AgentMessage).last()
         assert status.is_status and not status.is_process_final
         assert process_entry(status).kind == "failure"
-        assert not panel.query(ProcessBlock)
-        assert all(group.display for group in panel.query(ToolGroup))
+        assert _summary(panel) == [
+            (0, 1, True, "▸ 1 tool call: 1 read"),
+            (1, 1, True, "▸ 1 tool call: 1 read"),
+        ]
+        assert status.display and not any(group.display for group in panel.query(ToolGroup))
 
 
 async def test_failed_header_mount_keeps_members_visible_and_can_be_retried(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
-        mount = panel.mount_transcript_after
+        mount = panel.place_transcript_entry
 
-        async def fail_first_segment(anchor, block):
-            assert all(member.display for member in block.members)
-            if block.segment_index == 0:
-                return False
-            return await mount(anchor, block)
+        async def fail_first_segment(header, anchor, *, before=False):
+            if isinstance(header, ProcessBlock):
+                assert all(member.display for member in header.members)
+                if header.segment_index == 0:
+                    return False
+            return await mount(header, anchor, before=before)
 
-        monkeypatch.setattr(panel, "mount_transcript_after", fail_first_segment)
+        monkeypatch.setattr(panel, "place_transcript_entry", fail_first_segment)
         await _live(panel)
         assert _summary(panel) == [(1, 1, True, "▸ 1 tool call: 1 read")]
         assert panel.query(ToolGroup).first().display
         existing = panel.query_one(ProcessBlock)
-        monkeypatch.setattr(panel, "mount_transcript_after", mount)
+        monkeypatch.setattr(panel, "place_transcript_entry", mount)
         await panel._process_controller.complete_live()
         assert _summary(panel) == [
             (0, 1, True, "▸ 1 tool call: 1 read"),
@@ -436,7 +475,7 @@ async def test_failed_header_mount_keeps_members_visible_and_can_be_retried(monk
 
 
 async def test_unowned_tool_state_notifications_do_not_enter_batch_update() -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await _live(panel)
         group = panel.query(ToolGroup).first()
@@ -450,7 +489,7 @@ async def test_unowned_tool_state_notifications_do_not_enter_batch_update() -> N
 async def test_a_turn_header_counts_its_calls_by_kind_and_a_failure_that_lands_after_it_folded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test(size=(120, 24)) as pilot:
+    async with ChatPanelApp().run_test(size=(120, 24)) as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.add_user_message("prompt")
         await panel.add_tool_start("r1", "read_file", KIND_FILESYSTEM_READ, args={})
@@ -505,9 +544,9 @@ async def test_a_turn_header_counts_its_calls_by_kind_and_a_failure_that_lands_a
 
 
 async def test_an_open_turn_draws_one_unbroken_guide_down_its_members() -> None:
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test(
-        size=(100, 40)
-    ) as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test(size=(100, 40)) as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.add_user_message("prompt")
         for step in range(2):
@@ -536,7 +575,9 @@ async def test_an_open_turn_draws_one_unbroken_guide_down_its_members() -> None:
 
 
 async def test_tool_free_activity_uses_fallback_title_and_single_thinking_has_no_wrapper() -> None:
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.add_user_message("prompt")
         await panel.add_answer_delta("middle", "An intermediate update.")
@@ -557,7 +598,7 @@ async def test_tool_free_activity_uses_fallback_title_and_single_thinking_has_no
 
 
 async def test_failure_prompt_cleanup_has_no_precreated_header() -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.add_user_message("failed prompt")
         await panel.add_error("failed")
@@ -569,7 +610,7 @@ async def test_failure_prompt_cleanup_has_no_precreated_header() -> None:
 
 
 async def test_manual_expand_persists_and_fold_toggles_processes_with_their_contents() -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await _live(panel)
         block = panel.query(ProcessBlock).first()
@@ -584,30 +625,9 @@ async def test_manual_expand_persists_and_fold_toggles_processes_with_their_cont
         assert all(group.display and not group.collapsed for group in panel.query(ToolGroup))
 
 
-async def test_fold_can_open_existing_processes_after_automatic_folding_is_disabled() -> None:
-    enabled = True
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: enabled).run_test() as pilot:
-        panel = pilot.app.query_one(ChatPanel)
-        await _live(panel)
-        enabled = False
-        thinking = panel.query_one(ThinkingMessage)
-        await wait_for(lambda: not thinking.query(VirtualizedMarkdown), pilot=pilot, description="thinking released")
-        assert panel.toggle_fold_all() is False
-        assert all(not block.collapsed for block in panel.query(ProcessBlock))
-        assert all(member.display for block in panel.query(ProcessBlock) for member in block.members)
-        await wait_for(
-            lambda: bool(thinking.query(VirtualizedMarkdown)),
-            pilot=pilot,
-            description="keyboard expansion restores thinking",
-        )
-        assert not thinking.collapsed
-        assert panel.toggle_fold_all() is True
-        assert all(block.collapsed for block in panel.query(ProcessBlock))
-
-
 @pytest.mark.parametrize("lock", [False, True], ids=["running-tool", "ask-user-lock"])
 async def test_terminal_member_notification_retries_deferred_folding(lock: bool) -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.add_user_message("prompt")
         await panel.add_tool_start("c1", "read_file", "filesystem.read")
@@ -630,7 +650,7 @@ async def test_terminal_member_notification_retries_deferred_folding(lock: bool)
 
 @pytest.mark.parametrize("lock", [False, True], ids=["running-tool", "ask-user-lock"])
 async def test_fold_expansion_survives_the_last_blocker_finishing(lock: bool) -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await _live(panel)
         await panel.add_user_message("next")
@@ -659,7 +679,7 @@ async def test_fold_expansion_survives_the_last_blocker_finishing(lock: bool) ->
 
 
 async def test_fold_with_only_blocked_sections_preserves_pending_intent() -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.add_user_message("prompt")
         await panel.add_tool_start("pending", "read_file", "filesystem.read")
@@ -675,16 +695,11 @@ async def test_fold_with_only_blocked_sections_preserves_pending_intent() -> Non
         await wait_for(lambda: block.collapsed, pilot=pilot, description="preserved pending fold applied")
 
 
-async def test_sidecar_last_turn_and_disabled_setting_leave_process_visible() -> None:
-    enabled = True
-    async with ChatPanelApp(fold_finished_turns=lambda: enabled).run_test() as pilot:
+async def test_sidecar_last_turn_leaves_process_visible() -> None:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.replay_history(_history(), recovered_from_sidecar=True)
         await panel.wait_replay_complete()
-        assert not panel.query(ProcessBlock)
-        await panel.clear()
-        enabled = False
-        await _live(panel)
         assert not panel.query(ProcessBlock)
 
 
@@ -705,7 +720,7 @@ async def test_adding_tools_cannot_override_process_visibility(replay: bool) -> 
 
 
 async def test_inserted_header_preserves_cross_entry_selection_and_prepend_anchor() -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await _live(panel)
         await pilot.pause()
@@ -723,6 +738,29 @@ async def test_inserted_header_preserves_cross_entry_selection_and_prepend_ancho
         assert leaves[-1] is last
         user = panel.query(UserMessage).first()
         assert panel.transcript_entry_after(user) is panel.query(ProcessBlock).first()
+
+
+async def test_placing_and_reordering_entries_above_the_latest_turn_keeps_prepend_order() -> None:
+    async with ChatPanelApp().run_test() as pilot:
+        panel = pilot.app.query_one(ChatPanel)
+        await _live(panel)
+        opener = panel.query(UserMessage).first()
+        header = panel.query(ProcessBlock).first()
+        await panel.add_user_message("Another question")
+        latest = panel.query(UserMessage).last()
+
+        # A replay insertion into the earlier turn must fit between its neighbors.
+        notice = SystemMessage("An earlier notice")
+        assert await panel.place_transcript_entry(notice, opener)
+        assert panel.transcript_entry_after(opener) is notice
+        assert panel.transcript_entry_after(notice) is header
+
+        panel.apply_transcript_order([opener, header, notice])
+        children = panel.transcript_content_children()
+        start = children.index(opener)
+        assert children[start : start + 3] == [opener, header, notice]
+        assert children[-1] is latest
+        assert panel.transcript_entry_after(header) is notice
 
 
 def test_empty_segments_and_transient_notices_never_renumber_segments() -> None:
@@ -757,13 +795,85 @@ def test_a_compaction_starts_a_new_segment_of_its_turn_and_stays_out_of_both(
     assert [(segment.anchor, segment.index, segment.members) for segment in planned] == expected
 
 
+@pytest.mark.parametrize(
+    ("entries", "expected"),
+    [
+        pytest.param(
+            ["user", "tool", "intermediate", "tool", "failure"], (True, (1, 2, 3), None), id="stopped-in-a-tool"
+        ),
+        pytest.param(["user", "tool", "answer", "failure"], (True, (1,), 2), id="stopped-reply-is-the-answer"),
+        pytest.param(
+            ["user", "tool", "answer", "thinking", "other", "failure"], (True, (1, 3), 2), id="thinking-after-the-reply"
+        ),
+        pytest.param(["user", "failure", "tool", "answer"], (True, (1, 2), 3), id="earlier-failure-is-a-step"),
+        pytest.param(["user", "tool", "intermediate"], (False, (1, 2), None), id="not-ended"),
+        pytest.param(["user", "tool", "completion", "failure"], (False, (1, 2), None), id="completed-then-a-notice"),
+    ],
+)
+def test_a_turn_folds_once_it_ends_and_its_ending_notice_stays_outside(
+    entries: list[Any], expected: tuple[bool, tuple[int, ...], int | None]
+) -> None:
+    (segment,) = plan_process_segments([ProcessEntry(kind) for kind in entries])
+    assert (segment.fold, segment.members, segment.answer) == expected
+
+
+def test_an_omitted_failure_after_trailing_thinking_still_ends_the_turn() -> None:
+    entries = [ProcessEntry("user"), ProcessEntry("tool"), ProcessEntry("thinking", failure_after=True)]
+    (segment,) = plan_process_segments(entries)
+    assert (segment.fold, segment.members, segment.answer) == (True, (1, 2), None)
+
+
+def test_an_omitted_failure_after_the_reply_keeps_it_the_answer() -> None:
+    entries = [ProcessEntry("user"), ProcessEntry("tool"), ProcessEntry("answer", failure_after=True)]
+    (segment,) = plan_process_segments(entries)
+    assert (segment.fold, segment.members, segment.answer) == (True, (1,), 2)
+
+
+@pytest.mark.parametrize(
+    ("first", "fold"),
+    [
+        pytest.param(["user", "thinking", "intermediate", "tool"], True, id="a-later-turn-ends-it"),
+        pytest.param(["user", "tool", "completion"], False, id="a-structured-completion-shows-its-steps"),
+    ],
+)
+def test_a_turn_without_its_ending_folds_once_a_later_turn_follows(first: list[Any], fold: bool) -> None:
+    """A new prompt after a stop can drop the stop notice from history; the turn still ended."""
+    entries = [ProcessEntry(kind) for kind in [*first, "user", "answer"]]
+    earlier, _later = plan_process_segments(entries)
+    assert earlier.fold is fold
+
+
+async def test_replay_folds_a_stopped_turn_whose_notice_a_new_prompt_dropped() -> None:
+    history = [
+        *_history()[:3],
+        # Only the stop notice went; the turn's end stays.
+        Message(
+            "assistant", [], additional_properties={HistoryMarkerKind.KEY: HistoryMarkerKind.TURN, "_turn": 1}
+        ).to_dict(),
+        Message("user", [Content.from_text("next")]).to_dict(),
+        Message("assistant", [Content.from_text("Next answer.")]).to_dict(),
+    ]
+    async with ChatPanelApp(thinking_expanded=lambda: True).run_test() as pilot:
+        panel = pilot.app.query_one(ChatPanel)
+        await panel.replay_history(history)
+        await panel.wait_replay_complete()
+        assert _summary(panel) == [(0, 1, True, "▸ 1 tool call: 1 read")]
+        assert not panel.query_one(ToolGroup).display
+
+
+def test_a_structured_completion_is_its_own_kind_of_entry() -> None:
+    assert process_entry(AgentMessage("✓", is_structured_completion=True)).kind == "completion"
+
+
 def test_a_compaction_card_and_a_context_fold_are_each_a_compaction_entry() -> None:
     assert process_entry(CompactionCard("c-1")).kind == "compaction"
     assert process_entry(ContextFoldWidget("ctx-1", "Summary")).kind == "compaction"
 
 
 async def test_a_compaction_during_a_turn_stays_visible_between_the_sections_it_splits() -> None:
-    async with ChatPanelApp(thinking_expanded=lambda: True, fold_finished_turns=lambda: True).run_test() as pilot:
+    async with ChatPanelApp(
+        thinking_expanded=lambda: True,
+    ).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.add_user_message("prompt")
         await panel.add_tool_start("c1", "read_file", KIND_FILESYSTEM_READ, args={})
@@ -830,8 +940,8 @@ def test_foreground_budget_caps_visible_entries_and_total_hidden_entries() -> No
 
 
 @pytest.mark.parametrize("ending", ["error", "interrupted", "empty"])
-async def test_unsuccessful_or_empty_final_never_hides_the_last_process(ending: str) -> None:
-    async with ChatPanelApp(fold_finished_turns=lambda: True).run_test() as pilot:
+async def test_a_stopped_turn_folds_but_an_empty_final_does_not(ending: str) -> None:
+    async with ChatPanelApp().run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         await panel.add_user_message("prompt")
         await panel.add_tool_start("c", "read_file", "filesystem.read")
@@ -842,5 +952,9 @@ async def test_unsuccessful_or_empty_final_never_hides_the_last_process(ending: 
             await panel.add_interrupted()
         else:
             await panel.add_agent_message("")
-        assert not panel.query(ProcessBlock)
-        assert panel.query_one(ToolGroup).display
+        if ending == "empty":
+            assert not panel.query(ProcessBlock)
+            assert panel.query_one(ToolGroup).display
+        else:
+            assert _summary(panel) == [(0, 1, True, "▸ 1 tool call: 1 read")]
+            assert not panel.query_one(ToolGroup).display

@@ -15,6 +15,7 @@ from chrys.foundation.events.types import (
     InvocationSideQuestionEnded,
     InvocationSideQuestionFailed,
     RollbackResult,
+    SessionSaved,
     SideQuestionCancelled,
     SideQuestionHistoryRequested,
     SideQuestionRequested,
@@ -22,14 +23,20 @@ from chrys.foundation.events.types import (
 )
 from chrys.foundation.models.invocations import InvocationOrigin
 from chrys.foundation.models.side_questions import SideQuestionEntry
+from chrys.foundation.models.workspace import session_workdirs
 from chrys.foundation.trajectory.context import side_call_scope
 from chrys.foundation.trajectory.envelope import ActorRole
+from chrys.orchestration.engine.run.turn_hooks import usage_payload
 from chrys.orchestration.invoker.content_projection import ContentProjector
 from chrys.orchestration.invoker.origin import BoundEmitter
 from chrys.service.hooks.events import HookEvent
 from chrys.service.hooks.manager import check_operation
 from chrys.service.hooks.operation import HookOperation
-from chrys.service.llm.side_question import answer_side_question, conversation_snapshot
+from chrys.service.llm.side_question import (
+    answer_side_question,
+    conversation_snapshot,
+    side_question_instructions,
+)
 from chrys.service.session.side_questions import SideQuestionSessionSeed, load_side_questions, order_side_questions
 
 if TYPE_CHECKING:
@@ -85,12 +92,25 @@ class SideQuestions:
         self._store = state_store
         self._lease = lease
         self._memory_session = ""
+        self._unsaved_answer_session_id: str | None = None
         self._memory_entries: tuple[SideQuestionEntry, ...] = ()
         self._active: _Question | None = None
         self._run_tasks: set[asyncio.Task[None]] = set()
-        self._commit_tasks: set[asyncio.Task[None]] = set()
+        self._commit_tasks: dict[asyncio.Task[None], threading.Event] = {}
         self._closed = False
         self._writes_cancelled = threading.Event()
+
+    @property
+    def blocks_takeover(self) -> bool:
+        """An answer can outlive its failed save as the only copy in this window."""
+        return (
+            bool(self._run_tasks)
+            or self._writes_cancelled in self._commit_tasks.values()
+            or (
+                self._unsaved_answer_session_id is not None
+                and self._unsaved_answer_session_id == self._session.session_id
+            )
+        )
 
     async def subscribe(self) -> None:
         await self._bus.subscribe(SideQuestionRequested, self.request)
@@ -127,7 +147,7 @@ class SideQuestions:
             agent_display_name=agent.display_name if agent else "",
             agent_profile_id=agent.id if agent else "",
             primary_cwd=workspace.primary_cwd if workspace else "",
-            working_dirs=tuple(directory.path for directory in workspace.working_dirs) if workspace else (),
+            working_dirs=tuple(directory.path for directory in session_workdirs(workspace)) if workspace else (),
             model_provider=profile.provider,
             model_api_style=profile.api_style or "",
             model_id=profile.model_id,
@@ -195,6 +215,14 @@ class SideQuestions:
                     "text": question,
                     "injected": False,
                     "side_question": True,
+                    # The fields every ``user_prompt_submit`` payload carries: a hook reads
+                    # them without asking which kind of input it was handed.
+                    "usage": usage_payload(self._session),
+                    # What this call itself puts at the top, not the main agent's instructions:
+                    # a side question answers with no tools, from a prompt of its own. Built
+                    # without this check's reminders, which do not exist yet and reach the call
+                    # the way a main turn's do, after the decision.
+                    "system_prompt": side_question_instructions(),
                 },
                 scope="session",
                 trajectory_context=trajectory,
@@ -232,8 +260,8 @@ class SideQuestions:
                 # Present the answer independently of disk I/O. Completed answers remain available
                 # in this session even if best-effort persistence fails.
                 commit = asyncio.create_task(self._persist(active, entry))
-                self._commit_tasks.add(commit)
-                commit.add_done_callback(self._commit_tasks.discard)
+                self._commit_tasks[commit] = active.writes_cancelled
+                commit.add_done_callback(self._commit_tasks.pop)
                 projector = ContentProjector(active.emitter, shows_whole_segments=True)
                 await projector.publish_text("answer", answer)
                 if self._is_current(active):
@@ -263,13 +291,17 @@ class SideQuestions:
         if self._store is None or active.writes_cancelled.is_set():
             return
         try:
-            await self._store.save_side_question(
+            created_archive = await self._store.save_side_question(
                 active.emitter.origin.session_id, entry, active.seed, cancelled=active.writes_cancelled
             )
         except Exception:
             logger.warning("Failed to save side question history", exc_info=True)
             if not active.writes_cancelled.is_set():
+                self._unsaved_answer_session_id = active.emitter.origin.session_id
                 await active.emitter.publish(InvocationSideQuestionFailed(origin=active.emitter.origin, kind="save"))
+        else:
+            if created_archive:
+                await self._bus.publish(SessionSaved(session_id=active.emitter.origin.session_id))
 
     async def read_history(self, event: SideQuestionHistoryRequested) -> None:
         session_id = self._session.session_id
@@ -328,13 +360,16 @@ class SideQuestions:
 
         Store workers check the invalidation under the existing session write lock. A worker
         already holding it finishes before deletion; a queued one cannot recreate a deleted session.
-        Cancel run and commit tasks with a short cleanup grace period. Session operations never
-        await the store workers themselves, which may be waiting for the session write lock.
+        On a session change, stop running questions and let commits finish in the background.
+        A commit already holding the lock can then report that it created an archive. Closing
+        the engine cancels commit tasks as well.
         """
         self._writes_cancelled.set()
         self._writes_cancelled = threading.Event()
         self._memory_session, self._memory_entries = "", ()
-        await self._stop(tuple(self._run_tasks | self._commit_tasks))
+        self._unsaved_answer_session_id = None
+        tasks = self._run_tasks | self._commit_tasks.keys() if self._closed else self._run_tasks
+        await self._stop(tuple(tasks))
 
     async def _stop(self, tasks: tuple[asyncio.Task[None], ...]) -> None:
         cancelled = self._cancel_active()

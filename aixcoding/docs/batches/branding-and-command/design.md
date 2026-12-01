@@ -7,7 +7,7 @@
 
 - 责任人：周彬
 - 状态：已确认
-- 确认日期：2026-11-10
+- 确认日期：2026-12-01
 - 确认意见：无特别意见
 
 > 2026-11-03 责任人重裁：放弃原 `branding-ui` 的"文案先改、入口与安装别名后改"方案，
@@ -240,12 +240,9 @@ alias 归属证明与安全清理。该助手仅依赖标准库，按 ADR-0011 �
 | C050 | src/chrys/foundation/branding.py | AIxCoding branding: display name and user command | 1 | 两品牌常量 | 高 | 品牌政策变更时逐点裁决 |
 | C051 | src/chrys/service/context/providers/documentation.py | AIxCoding branding: LLM prompt self-reference | 1 | DocumentationProvider prefix 模板 | 低 | 随 C050 |
 | C052 | src/chrys/service/context/providers/documentation.py | AIxCoding branding: prompt tail self-reference | 1 | `_instructions` 后段 | 低 | 随 C050 |
-| C053 | src/chrys/service/context/providers/context_management.py | AIxCoding branding: reminder instructions self-reference | 1 | `_INSTRUCTIONS` 常量 | 低 | 随 C050 |
 | C054 | src/chrys/service/tools/builtins/web/hosted.py | AIxCoding branding: hosted-tools notice placeholder | 1 | hosted fallback | 低 | 随 C050 |
 | C055 | src/chrys/service/tools/builtins/web/hosted.py | AIxCoding branding: bind app for hosted-tools notice | 1 | hosted bind 消费点 | 低 | 随 C054 |
 | C056 | src/chrys/service/tools/builtins/filesystem.py | AIxCoding branding: read tool description | 1 | read 工具 description | 低 | 随 C050 |
-| C057 | src/chrys/service/skills/adapter.py | AIxCoding branding: skill trust notice placeholder | 1 | `SKILLS_STATIC_PROMPT` | 低 | 随 C050 |
-| C058 | src/chrys/service/skills/provider.py | AIxCoding branding: bind app for skill prompt | 1 | 两次 format 消费点 | 低 | 随 C057 |
 | C059 | src/chrys/foundation/observability/setup.py | AIxCoding branding: OTLP error message | 1 | OTLP ImportError | 低 | 随 C050 |
 | C060 | src/chrys/service/profiles/agents/builtins/Code.yaml | AIxCoding branding: built-in agent self-reference | 1 | Code instructions | 低 | 随 C050 |
 | C061 | src/chrys/service/profiles/agents/builtins/QA.yaml | AIxCoding branding: built-in agent self-reference | 1 | QA instructions | 低 | 随 C050 |
@@ -294,6 +291,18 @@ alias 归属证明与安全清理。该助手仅依赖标准库，按 ADR-0011 �
 > `aixcoding/docs/batches/logo-branding/design.md` 的退役记录，本节现役行同步删除；
 > 防崩溃语义由 C146 继承，C064 的 removal_condition 改随 C146（计数不变；GBK/无 `▀`
 > 两用例由 logo-branding 独立登记 C151-C152）；本文由责任人按 R10 重签后闭环。
+
+### 退役记录
+
+| id | 原落点 | 退役日期 | 依据 |
+|---|---|---|---|
+| C053 | src/chrys/service/context/providers/context_management.py | 2026-11-30（随 upstream-merge-v0.38.0 实施） | 上游 0.38.0 将 `_INSTRUCTIONS` 提示词整体压缩重写，压缩后该常量**无 `iCode` 字面量、无任何产品自引用句**（"When the user explicitly asks about X's reminder mechanism…" 一类句子被整体删除）——我方 `{APP_DISPLAY_NAME}` 替换失去落点，定制需求"提示词中的产品自引用须为 AIxCoding"在上游层面已自然满足。removal_condition「随 C050」，责任人 2026-11-30 签认 upstream-merge-v0.38.0/design.md 时裁决退役；文件采用上游原文，无替代定制点。详见 `aixcoding/docs/batches/upstream-merge-v0.38.0/design.md` B5 与「升级决策交付物」 |
+| C057 | src/chrys/service/skills/adapter.py | 2026-12-01（随 upstream-merge-v0.38.0 实施，peer review 发现与 C053 判断标准不一致后裁决） | 上游 0.38.0 将 `SKILLS_STATIC_PROMPT` 约束段压缩重写，`most of the iCode process environment`（0.35.2，含 `iCode`）改为 `most environment variables`——**产品名与自引用均消失**，与 C053 同一前提（"上游无自引用则需求在上游层面自然满足"）。C4 原仅因品牌替换惯性在该句重新插回 `of the {app} process`，经 PR #158 peer review 指出后责任人裁决退役；文件采用上游原文，无替代定制点。removal_condition「随 C050」 |
+| C058 | src/chrys/service/skills/provider.py | 2026-12-01（随 C057 退役） | `_create_static_instructions` 两次 `.format()` 的 `app=APP_DISPLAY_NAME` 绑定仅服务于 C057 的 `{app}` 占位；C057 退役后模板无 `{app}`，绑定与 `APP_DISPLAY_NAME` import 一并移除。removal_condition「随 C057」 |
+
+> 退役登记（2026-11-30，upstream-merge-v0.38.0 实施）：C053 因上游 0.38.0 压缩
+> `_INSTRUCTIONS` 后自引用句消失而退役，本节现役行同步删除，退役行入下方「退役记录」；
+> C050 品牌组其余成员（C051/C052 等）不受影响；本文由责任人按 R10 重签后闭环。
 
 ## 验证与发布门禁
 
