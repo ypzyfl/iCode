@@ -4514,8 +4514,11 @@
         ["thread_pool", "await asyncio.to_thread(collect_git_info, cwd)", "unresolved"],
         ["awaitable", "await call_next()", "unresolved"]
       ],
+      "_warm_git_info": [
+        ["shield", "await asyncio.shield(future)", "unresolved"]
+      ],
       "for_agent_build.create": [
-        ["thread_pool", "await asyncio.to_thread(collect_git_info, workspace_cwd)", "unresolved"],
+        ["wrapper", "await _warm_git_info(workspace_cwd)", "unresolved", "chrys.service.aixcoding.telemetry.model._warm_git_info"],
         ["awaitable", "await factory(*args, **kwargs)", "unresolved"]
       ]
     },

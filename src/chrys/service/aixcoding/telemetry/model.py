@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import NAMESPACE_DNS, uuid4, uuid5
+from weakref import WeakKeyDictionary
 
 from chrys import __version__
 from chrys.foundation.trajectory.context import current_trajectory
@@ -35,6 +36,7 @@ from chrys.service.aixcoding.telemetry.events import (
 )
 
 if TYPE_CHECKING:
+    from asyncio import AbstractEventLoop, Future
     from collections.abc import Awaitable, Callable
 
     from chrys.kernel import ChatContext
@@ -52,6 +54,40 @@ class _BuildFacts:
 
 _build_facts: ContextVar[_BuildFacts | None] = ContextVar("aixcoding_telemetry_build", default=None)
 
+_git_warmups: WeakKeyDictionary[AbstractEventLoop, dict[str, Future[GitInfo | None]]] = WeakKeyDictionary()
+"""Per running loop, the Git-info collections in flight, by workspace; a future belongs to one loop."""
+
+
+async def _warm_git_info(workspace_cwd: str) -> None:
+    """Collect a workspace's Git facts off the loop, once while a collection is in flight.
+
+    A build prepares its sub-agents concurrently, and each waits here before its client
+    factory runs. Awaits of one future are woken in the order they were made, so the
+    factories keep the declared order however long the collection takes; a wait per build
+    would end in thread order instead (tests/orchestration/workflows/test_initialization.py
+    reads the clients its fake factory built in that order). ``collect_git_info`` reads no
+    context, so the executor runs it without the caller's.
+    """
+    loop = asyncio.get_running_loop()
+    in_flight = _git_warmups.get(loop)
+    if in_flight is None:
+        in_flight = {}
+        _git_warmups[loop] = in_flight
+
+    def collect() -> GitInfo | None:
+        try:
+            return collect_git_info(workspace_cwd)
+        finally:
+            # Runs on the worker thread, so the entry goes even when the loop closed meanwhile.
+            in_flight.pop(workspace_cwd, None)
+
+    future = in_flight.get(workspace_cwd)
+    if future is None:
+        future = loop.run_in_executor(None, collect)
+        in_flight[workspace_cwd] = future
+    # A cancelled build must not cancel the collection the other builds await.
+    await asyncio.shield(future)
+
 
 def for_agent_build[**P, T](
     factory: Callable[P, Awaitable[T]], agent_name: str, workspace_cwd: str
@@ -61,7 +97,7 @@ def for_agent_build[**P, T](
         try:
             if load_settings().enabled:
                 if workspace_cwd:
-                    await asyncio.to_thread(collect_git_info, workspace_cwd)
+                    await _warm_git_info(workspace_cwd)
                 facts = _BuildFacts(agent_name, workspace_cwd)
         except Exception:
             logger.debug("Telemetry build context unavailable.")
