@@ -3,8 +3,10 @@
 """Gateway queue frames and queue rejections inside a Chat Completions stream.
 
 The in-house gateway answers a queued request with SSE *named* events that the
-OpenAI SDK parses as ordinary chunks: ``event:queue_status`` arrives with
-``choices`` null and the position in the chunk's extra fields, and
+OpenAI SDK parses as ordinary chunks: ``event:queue_status`` arrives with the
+position in the chunk's extra fields and no choice content — ``choices`` null
+at first, since then an empty array or choices with empty deltas, which a
+release without this guard swallows where a null one fails the stream — and
 ``event:queue_rejected`` arrives as a bare ``openai.APIError`` carrying the
 gateway's error body. Neither is a completion chunk for the caller:
 
@@ -32,6 +34,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
+from pydantic import BaseModel
+
 from chrys.foundation.errors import ProviderResponseError
 from chrys.kernel import report_wire_progress
 
@@ -42,6 +46,10 @@ logger = logging.getLogger(__name__)
 _detail_logger = logging.getLogger("aixcoding.detail.llm_queue")
 """File-only technical channel (ADR-0017): unlike the module logger, it reaches
 a file on every surface (CLI, TUI and ACP), at DETAIL level."""
+_main_logger = logging.getLogger("aixcoding.llm_queue")
+"""The user's log volume (``aixcoding.log`` and, when enabled, the log panel):
+a queue wait, its release and its refusal are what the user is living through,
+so each is written here in plain words, and technically to the detail channel."""
 
 TERMINAL_QUEUE_CODES: Final = frozenset({"QUEUE_TIMEOUT", "QUEUE_CANCELLED"})
 """Gateway queue rejection codes that a later attempt cannot fix."""
@@ -82,16 +90,20 @@ def queue_position(chunk: object) -> QueueStatus | None:
     """The queue position *chunk* reports, or ``None`` when it is a data chunk.
 
     The gateway's position frame is recognised by the current gateway contract:
-    ``choices`` null, no completion fields, and both integer position fields in
-    the chunk's extra fields. Anything else stays a data chunk, so a contract
-    change fails the stream loudly instead of silently dropping usage. A frame
-    that *carries* position fields but still fails the contract is reported,
-    because the stream will then fail as an invalid response with no other clue.
+    no choice content, no completion fields, and both integer position fields
+    in the chunk's extra fields. "No choice content" reads what the frame
+    carries, not the shape of ``choices``: the gateway sends the position with
+    ``choices`` null, an empty array or choices with empty deltas alike, so
+    that releases without this guard swallow the frame instead of failing the
+    stream. Anything else stays a data chunk, so a contract change is never
+    silently dropped. A frame that *carries* position fields but still fails
+    the contract is reported, because nothing else would say why the queue is
+    not shown.
     """
     choices = getattr(chunk, "choices", None)
     extra = getattr(chunk, "model_extra", None)
     queue_fields_present = isinstance(extra, dict) and any(field in extra for field in _QUEUE_STATUS_FIELDS)
-    if choices is not None:
+    if not _is_frame_without_content(choices):
         if queue_fields_present:
             _log_unrecognised_queue_frame(chunk)
         return None
@@ -110,6 +122,51 @@ def queue_position(chunk: object) -> QueueStatus | None:
     return QueueStatus(position=position, queue_size=queue_size)
 
 
+def _is_frame_without_content(choices: object) -> bool:
+    """Whether a frame's ``choices`` carry no model output.
+
+    A queue frame never carries output, but its ``choices`` is not always null:
+    the gateway also sends an empty array, or choices whose delta is empty,
+    because a release without the queue guard swallows those and fails the
+    stream on a null one. Text, a call, a refusal, a reasoning field or a finish
+    reason is output, so a frame carrying any stays a data chunk. A role alone
+    is not output: OpenAI's first chunk carries one ahead of any text.
+    """
+    if choices is None or choices == []:
+        return True
+    if not isinstance(choices, list):
+        return False
+    for choice in choices:
+        if getattr(choice, "finish_reason", None) is not None:
+            return False
+        if not _delta_is_empty(getattr(choice, "delta", None)):
+            return False
+    return True
+
+
+def _delta_is_empty(delta: object | None) -> bool:
+    """Whether a choice's delta carries no value but a role; one that cannot be read is not empty."""
+    if delta is None:
+        return True
+    items: list[tuple[str, object]]
+    if isinstance(delta, BaseModel):
+        # The SDK's delta: its declared fields and the ones it keeps as extra.
+        items = [(name, getattr(delta, name)) for name in type(delta).model_fields]
+        items.extend((delta.model_extra or {}).items())
+    else:
+        try:
+            items = list(vars(delta).items())
+        except TypeError:
+            return False
+    for name, value in items:
+        if name == "role":
+            continue
+        if value is None or value == "" or value == [] or value == {}:
+            continue
+        return False
+    return True
+
+
 def _log_unrecognised_queue_frame(chunk: object) -> None:
     """Report a queue-shaped chunk the contract does not accept, without its text.
 
@@ -122,7 +179,7 @@ def _log_unrecognised_queue_frame(chunk: object) -> None:
     queue_size = extra.get(_QUEUE_STATUS_FIELDS[1]) if isinstance(extra, dict) else None
     logger.warning(
         "无法识别的网关排队帧：choices=%s id=%r usage=%r position=%r queueSize=%r model_extra=%s；"
-        "该帧不符合契约时，流将以 invalid response 失败",
+        "该帧不符合排队帧契约，按数据帧下传",
         _choice_shape(choices),
         getattr(chunk, "id", None),
         getattr(chunk, "usage", None),
@@ -131,7 +188,7 @@ def _log_unrecognised_queue_frame(chunk: object) -> None:
         _preview(extra),
     )
     _detail_logger.warning(
-        "无法识别的网关排队帧：choices=%s id=%r usage=%r position=%r queueSize=%r model_extra=%s",
+        "无法识别的网关排队帧：choices=%s id=%r usage=%r position=%r queueSize=%r model_extra=%s；按数据帧下传",
         _choice_shape(choices),
         getattr(chunk, "id", None),
         getattr(chunk, "usage", None),
@@ -196,11 +253,16 @@ async def guard_queue_frames(
     ``on_status`` receives every absorbed position; it runs after the watchdog
     is restarted so a slow frontend never eats the stall budget, and its
     failure is logged rather than allowed to break the stream.
+
+    Every absorbed frame is written to the detail file, repeats included; a
+    new position, the release and the refusal also reach the module logger and
+    the user's log volume.
     """
     iterator = chunks.__aiter__()
     absorbed = 0
     forwarded = 0
     queued_at: float | None = None
+    last_position: int | None = None
     while True:
         try:
             chunk = await anext(iterator)
@@ -239,6 +301,12 @@ async def guard_queue_frames(
                 terminal.code,
                 _exception_summary(exc),
             )
+            if terminal.code == "QUEUE_CANCELLED":
+                _main_logger.info("模型排队已取消")
+            else:
+                _main_logger.info(
+                    "模型排队被拒绝（%s）：%s", terminal.code, _string_field(exc, "message") or terminal.code
+                )
             raise terminal from exc
         status = queue_position(chunk)
         if status is None:
@@ -247,7 +315,9 @@ async def guard_queue_frames(
                 message = "网关已放行排队请求（此前收到 %d 个排队帧）"
                 logger.info(message, absorbed)
                 if queued_at is not None:
-                    _detail_logger.info("网关排队等待 %.1f 秒后放行", time.monotonic() - queued_at)
+                    waited = time.monotonic() - queued_at
+                    _detail_logger.info("网关排队等待 %.1f 秒后放行", waited)
+                    _main_logger.info("模型排队已放行，等待 %.1f 秒", waited)
                 _detail_logger.debug("排队放行后收到首个数据帧：%s", _chunk_summary(chunk))
                 await _notify(on_status, QueueStatus(position=RELEASED_POSITION, queue_size=0))
             forwarded += 1
@@ -256,15 +326,24 @@ async def guard_queue_frames(
         absorbed += 1
         if absorbed == 1:
             queued_at = time.monotonic()
-            logger.info("网关排队：position=%d queueSize=%d", status.position, status.queue_size)
             _detail_logger.info("网关排队帧（解析后）：%s", _chunk_summary(chunk))
         else:
-            _detail_logger.debug(
+            # Kept at INFO: a queue wait can be read back from the file frame by frame.
+            _detail_logger.info(
                 "网关排队心跳：position=%d queueSize=%d（第 %d 帧），解析后：%s",
                 status.position,
                 status.queue_size,
                 absorbed,
                 _chunk_summary(chunk),
+            )
+        if status.position != last_position:
+            # A new position is news, for the logs and for the user; a repeated one is a heartbeat.
+            last_position = status.position
+            logger.info("网关排队：position=%d queueSize=%d", status.position, status.queue_size)
+            _main_logger.info("模型请求量大，排队约 %d 人（队列共 %d 人）", status.position, status.queue_size)
+        else:
+            logger.debug(
+                "网关排队心跳：position=%d queueSize=%d（第 %d 帧）", status.position, status.queue_size, absorbed
             )
         report_wire_progress()
         await _notify(on_status, status)

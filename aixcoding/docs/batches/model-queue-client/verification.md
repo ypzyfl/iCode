@@ -385,3 +385,24 @@ gen_customizations.py --strict：check OK — 133 行 / 198 标记
   `uv run python aixcoding/tools/gen_customizations.py --strict`；
   `uv run python scripts/chrys_test.py --smart --paths src/chrys/service/llm/observer.py src/chrys/service/llm/clients.py src/chrys/service/llm/chat_completions/client.py src/chrys/service/aixcoding/llm_queue/queue_cancel.py aixcoding/tests/llm/test_model_queue_cancel.py`
 - 结果回填：CI（PR #154 推送后）。
+
+## 2026-12-02 v1.7（排队帧按内容识别，排队状态进日志）
+
+分支 `main_aixcoding_cli_0.35.4_lhc`。改动：`queue_frames.py`（识别判据 + 日志）与
+`aixcoding/tests/llm/test_model_queue_frames.py`（15 个测试函数 / 16 例 → 27 个 / 36 例）。
+
+- `uv run pytest aixcoding/tests/llm/test_model_queue_frames.py -q` → **36 passed**（初版跑出 18 条
+  `PydanticDeprecatedSince211` 警告：实例上读 `model_fields`；改为 `type(delta).model_fields` +
+  `delta.model_extra` 后复跑 **36 passed**，无警告）。
+- **反向验证**：把 `queue_position` 换回改前实现（`git show HEAD:<path>`）跑同一文件 → **11 failed / 25 passed**；
+  红的为识别（`…by_what_it_carries` 4 参数）、日志（detail / 模块 / 主卷）与 ACP 三类新增用例；
+  帧形状两参数端到端用例在旧判据下仍绿（旧判据把帧当数据帧下传，上游对空 `choices` 帧不产出 update，
+  流本就不失败），与 test-plan 的说明一致。换回改动版后 `git diff --stat` 与改动一致。
+- `uv run ruff check`（两文件）→ All checks passed；`uv run ruff format` → 已格式化。
+- `uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` → 三平台 All checks passed。
+- `uv run pytest tests/architecture/test_trajectory_wait_inventory.py -q` → 57 passed（等待清单无需刷新）。
+- `gen_customizations.py --strict` → 0 warning；`check_docs.py` / `check_docs.py --closure` → OK；
+  `check_import_boundaries.py` → OK。
+- 旧版兼容的外证（不在本仓库跑）：仓库外用 `git archive` 取 v0.31.0 / v0.35.2 源码、以真实
+  `openai==2.54.0` SSE 分帧驱动其 `ChatCompletionsClient`，带 `choices: []` / 空 delta 的位置帧与放行帧均不报错、
+  回答完整；`choices` 为 null 或不带仍报 `'choices' is NoneType`。结论仅对带 `choices` 数组的帧成立。

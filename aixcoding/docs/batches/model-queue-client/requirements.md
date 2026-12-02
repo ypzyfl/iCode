@@ -84,3 +84,45 @@ iCode 作为客户端，现状与网关契约冲突两处（均已实测确认�
 - profile 固定 `request_id` 的能力取消（`chrys-` 是保留前缀，配置无法覆盖）；v1.1/v1.2 的
   "同一 profile 并发共享 id"（C3）随之消失。
 - 非流式只带请求头、不武装取消；`QUEUE_TIMEOUT` 仍是终态，不自动重试。
+
+---
+
+## 追加：排队帧按内容识别，排队状态进日志（2026-12-02，责任人裁决）
+
+> 背景：网关为兼容不含本批 guard 的旧版客户端（≤ v0.35.2），把 `queue_status` 位置帧的 `choices` 由 null 改为
+> 空数组（旧版上游解码器对 `choices` 非数组的帧直接判 invalid response，对空数组静默放行；实测 v0.31.0 / v0.35.2）。
+> v1.0 的识别判据以 `choices is None` 为第一道门，新形状的帧不被识别：流不失败，但排队位置不显示，每个心跳一条
+> 「无法识别的网关排队帧」告警。责任人裁决：识别改为按帧内容判定；排队状态要能在日志中看到并落盘；
+> 每个排队状态都要能经 ACP 透传到桌面端。
+
+### 目标
+
+- 目标 7：位置帧按「帧内没有模型输出」识别——`choices` 为 null、空数组、或每个 choice 的 delta 为空
+  （可只有 role、空串、provider 的空扩展字段）三种形状同样对待；`id` / `usage` / 排队字段
+  （`position`、`queueSize` 均为 int）判据不变。
+- 目标 8：带输出（文本、推理、工具调用、拒绝、`finish_reason`）的帧，即使带排队字段、即使没有 `id`，也绝不被当成排队帧吞掉。
+- 目标 9：每个被吸收的排队帧都以 INFO 写入 `aixcoding.detail.log`（重复心跳也算）；位置变化、放行、拒绝另在
+  模块 logger 与主卷 `aixcoding.log` 各写一条（主卷为人话表述）。
+- 目标 10：识别出的每个排队状态（每个新位置、放行、拒绝）都经 ACP `queue_status` 通知到达桌面端；
+  同一请求同一位置的重复心跳沿用 progress 批 v1.4 D2 的去重，不重复通知。
+
+### 非目标
+
+- 不识别网关的显式放行帧 `{"status":"RUNNING"}`：该识别在 `llm-status-code-adaptation` 批次（v1.8），本分支不含；
+  放行仍以首个数据帧为准。带 `choices: []` 的放行帧被上游静默吸收，不影响流；**不带 `choices` 的放行帧在本分支
+  仍会以 `'choices' is NoneType` 失败**。
+- 不改旧版客户端：旧版不报错依赖网关下发带 `choices` 数组的帧，客户端无法为已发布的旧版兜底。
+- ACP 载荷词汇不变（排队中 / 放行 / 拒绝），不做帧体原样透传（在 `llm-status-code-adaptation` 批次）。
+- 不取消 ACP 对重复心跳的去重。
+
+### 验收标准
+
+- [ ] `choices` 为 null / `[]` / `[{"index":0,"delta":{},"finish_reason":null}]` 的位置帧均被识别并吸收，回复与 usage 完整。
+- [ ] delta 只有 role 或空串（含 provider 的空 `reasoning_content` 扩展字段）时仍识别为排队帧。
+- [ ] 带文本 / 工具调用 / `finish_reason` / `usage` / `id` 的帧即使带 `position`、`queueSize`、没有 `id`，也原样下传，
+      不产出排队状态；带排队字段而不符合契约的帧有「无法识别的网关排队帧」告警。
+- [ ] 每个排队帧在 `aixcoding.detail` 通道留下一条 INFO 记录；位置变化在模块 logger 为 INFO，同位置重复心跳为 DEBUG。
+- [ ] 主卷 `aixcoding.llm_queue`：排队与每次位置变化各一条、放行一条（带等待秒数）、拒绝一条（带网关原文），
+      用户取消一条「模型排队已取消」。
+- [ ] 三种帧形状下，guard 报告的每个状态按序到达 ACP 客户端（每个新位置一条「排队中」、放行一条「放行」）。
+- [ ] 不改任何上游文件；`gen_customizations --strict` 0 warning；等待清单无需刷新。

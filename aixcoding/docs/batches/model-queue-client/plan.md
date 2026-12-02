@@ -4,7 +4,9 @@
 
 ## 状态
 
-**已签认并实施至 v1.6**（2026-11-26 更正，原行停留在首稿口径）：design 与 ADR 签认于 2026-11-18，v1.1 主动取消（11-19 重签）、
+**已签认并实施至 v1.6；v1.7 已实施、未提交**（2026-12-02）：v1.7（排队帧按内容识别，排队状态进日志）按责任人指示
+走微改动路径，代码与测试在分支 `main_aixcoding_cli_0.35.4_lhc` 的工作区，验证与待办见文末「变更单 v1.7」节。
+此前（2026-11-26 更正，原行停留在首稿口径）：design 与 ADR 签认于 2026-11-18，v1.1 主动取消（11-19 重签）、
 v1.2 请求体 request_id、v1.3 改用 `Chrys-Request-Attempt-Id` 请求头（回退 v1.2 上游测试改动）、v1.4 接线归位、v1.5 cancel 凭据同源、
 v1.6 cancel 传输同源（verify/代理旁路，PR #154 评审 M1）。逐单验证见 verification.md 与 design 各变更单；2026-11-26 起 PR #154
 独立评审 + 推送后 AI 复评作为本批第二评审来源。
@@ -62,3 +64,18 @@ v1.6 cancel 传输同源（verify/代理旁路，PR #154 评审 M1）。逐单�
 - design 重签完成前不进入实现（R10）。
 - 联调前需用真实 profile 核对 `base_url` 形态能否推导出 cancel 地址（design 假设 3，最大外部依赖）。
 - 2026-11-25：progress 批 v1.4 复用本批 `QueueRequestTracker.request_id` 透传 ACP `requestId`（tracker 转发时回填 `QueueStatus.request_id`），本批代码无改动；见 `../model-queue-progress/design.md` 变更单 v1.4。
+
+## 变更单 v1.7：排队帧按内容识别，排队状态进日志（2026-12-02）
+
+> 责任人指示直接实施（微改动路径：无上游文件改动，不新建批次目录）。背景与方案见 design.md 文末变更单 v1.7，
+> 需求见 requirements.md 的 2026-12-02 追加节。落在分支 `main_aixcoding_cli_0.35.4_lhc`。
+
+- [x] `queue_frames.py::queue_position`：第一道门由「`choices` 非 null 即数据帧」换成「`choices` 带模型输出即数据帧」
+- [x] `guard_queue_frames`：每个排队帧 detail INFO；位置变化模块 logger INFO + 主卷一条；放行 / 拒绝主卷各一条
+- [x] 定制测试：`test_model_queue_frames.py` 由 15 个测试函数（16 例）增至 27 个（36 例）；原「`choices=[]` 即不识别」参数撤销
+- [x] 反向验证：改前实现下 11 failed / 25 passed
+- [x] ruff check / format、ty 三平台、gen_customizations --strict、check_docs、--closure、check_import_boundaries、等待清单守护
+- [ ] `verify.py --smart --paths`（结果回填 verification.md）
+- [ ] 责任人裁决：主卷 `aixcoding.llm_queue` 记录的归类（用户功能事件）是否成立；design.md 是否按其头部说明重签
+- [ ] 提交（git 写操作逐条授权）→ 双 AI 精简评审 → PR
+- [ ] 与网关确认：放行帧是否也带 `choices` 数组（不带则本分支仍以 `'choices' is NoneType` 失败，见 design v1.7 已知限制）

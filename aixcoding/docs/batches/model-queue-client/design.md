@@ -77,7 +77,7 @@ R2 报批说明：
 ## 对上游隐式行为的假设
 
 1. 假设：`openai==2.54.0` 的 `Stream` 把未知具名事件按普通 `data:` 解析，不丢弃、不改抛错 → 依赖方式：在 chunk 层过滤即可，不必读 `event:` → 失效表现：SDK 改为忽略未知事件则过滤空转（无害）；改为抛错则本改动失效，测试锚定。
-2. 假设：`queue_status` 的 data 恒为 `{"position": int, "queueSize": int}`，该帧无 `id`/`choices`/`usage` → 依赖方式：以 `choices is None` + `model_extra` 同时含两个 int 字段作判据 → 失效表现：服务端加字段或改名 → 帧不被识别，回退为 invalid response（**fail-loud**，不静默丢数据）。
+2. 假设：`queue_status` 的 data 恒为 `{"position": int, "queueSize": int}`，该帧无 `id`/`choices`/`usage` → 依赖方式：以 `choices is None` + `model_extra` 同时含两个 int 字段作判据 → 失效表现：服务端加字段或改名 → 帧不被识别，回退为 invalid response（**fail-loud**，不静默丢数据）。**（v1.7 起判据改为按帧内容，`choices` 可为空数组或空 delta；见文末变更单 v1.7。）**
 3. 假设：`queue_rejected` 在 SDK 层是裸 `openai.APIError`，`body` 为解包后的 `{code,message,traceId}`，`exc.code` 由其派生 → 依赖方式：从 `exc.code` 取码 → 失效表现：SDK 改为 `APIStatusError` 或形态变化 → 转译不命中，退回可重试（最多重排队 10 次，非静默），测试锚定。
 4. 假设：`classify_error` 对 `ProviderResponseError` 走 `explicit_retryable` 短路，且该判断先于 `_legacy.is_transient`（`classify.py:174` 先于 `:188`）；`chrys.foundation.errors.is_retryable` 是 classify 版本（`errors/__init__.py:24`），生产 wire 层经它判定（`attempts.py:20`）→ 依赖方式：转译 `ProviderResponseError(retryable=False)` 即可终态化 → 失效表现：上游调整短路顺序或改由 `_legacy.is_transient` 先行 → 定制测试红，需同步改分类层。
 5. **假设（评审补入，否则长排队场景仍雪崩）**：stall 看门狗按 idle 计 time，唯一续活信号是 `report_wire_progress()`（`kernel/loop.py:800-831`），`stall_timeout_seconds = http_read_timeout`（默认 300s，`schema.py:47`）→ 依赖方式：guard 丢弃 `queue_status` 帧时同时调用 `report_wire_progress()`，把网关 20s 位置心跳复用为 stall 续活 → 失效表现：若上游改为按 update 数计时或不复制 context 到 task（`start_with_wire_progress` 现为复制行为），排队 ≥ 超时即 `StreamStall` → 断连出队、重连重排（网关 FAQ Q3）。**测试边界**：定制测试只锚定"丢帧时调用了 `report_wire_progress`"（单元 + 拓扑），"chunk 拉取确实运行在 watchdog 的 progress scope 内"属上游 `_watchdog_await` 行为，定制测试不覆盖；该假设失效只能靠上游自身测试或线上现象发现。
@@ -487,3 +487,76 @@ cancel 仍发出；② 生产流客户端把观察者的 `queue_cancel_http` 原
 观察者先例即答案）；② 行为面只影响 cancel 单请求，桌面端无感知；③ 不约束后续工作模式；
 ④ 依赖均为公开面（httpx 构造参数、既有观察者）。ADR-model-queue-client--gateway-cancel-required
 （本日新立，见 B2）覆盖 cancel 链路存续本身，本单其内。
+
+---
+
+## 变更单 v1.7（2026-12-02，责任人裁决）：排队帧按内容识别，排队状态进日志
+
+> 决策来源：责任人会话裁决（2026-12-02，"直接帮我实施……必须适配保证新老版本，排队信息需要在日志中能看且落盘日志文件，
+> 每一个排队的状态都可以通过 ACP 透传到桌面端"）。流程：微改动路径（无上游文件改动，不新建批次目录），
+> 文档以本变更单 + 活文档追加承载；本单不含 R2 变更。
+> 动因：网关为兼容不含本批 guard 的旧版客户端，把 `queue_status` 位置帧的 `choices` 由 null 改为空数组
+> （旧版上游解码器对 `choices` 非数组的帧判 invalid response，对空数组静默放行——实测 v0.31.0 / v0.35.2）。
+> v1.0 的识别判据以 `choices is None` 为第一道门（本文件「对上游隐式行为的假设」第 2 条），新形状的帧因此不被
+> 识别：流不失败（上游对空 `choices` 帧不产出 update），但排队位置不显示，每个心跳一条「无法识别的网关排队帧」告警。
+
+### 方案
+
+1. **识别按内容，不按 `choices` 形状**（`queue_frames.py::queue_position`）：第一道门由「`choices` 非 null 即数据帧」
+   换成「`choices` 带模型输出即数据帧」。无输出 = `choices` 为 null / 空数组 / 每个 choice 的 delta 为空
+   （只有 role、None、空串、空列表、空对象；可有 provider 的空扩展字段）且无 `finish_reason`。
+   `id` / `usage` / 排队字段（`position`、`queueSize` 均为 int）判据原样保留；带排队字段却不符合契约的帧照旧
+   打「无法识别的网关排队帧」告警后按数据帧下传。
+2. **日志**：
+   - `aixcoding.detail.llm_queue`（落盘 `aixcoding.detail.log`）：每个被吸收的排队帧一条 INFO（首帧「网关排队帧（解析后）」，
+     其余「网关排队心跳：position=…（第 N 帧）」——v1.0 起后续帧为 DEBUG，本单提到 INFO）；
+   - 模块 logger：位置**变化**一条 INFO（`网关排队：position=…`），同位置重复心跳 DEBUG；
+   - 主卷 `aixcoding.llm_queue`（`aixcoding.log`，开启时进日志面板）按 DEVELOPMENT.md §9 归为用户功能事件、人话表述：
+     排队与位置变化「模型请求量大，排队约 N 人（队列共 M 人）」、放行「模型排队已放行，等待 X 秒」、
+     拒绝「模型排队被拒绝（CODE）：网关原文」、用户取消「模型排队已取消」。
+3. **ACP 透传**：无代码改动。识别出的每个状态经 `on_status` → tracker → `GatewayQueueStatus` → `queue_status_payload`
+   → `ext_notification("queue_status")`，与 v1.3–v1.7 相同；同一请求同一位置的重复心跳沿用 progress 批 v1.4 D2 的
+   去重（桌面端看到的是每个新位置一条 + 放行 + 拒绝）。新增端到端用例锚定三种帧形状下该链路。
+
+### 上游改动清单（R2，相对 v1.6 的增量）
+
+无。改动全在定制包 `src/chrys/service/aixcoding/llm_queue/queue_frames.py` 与
+`aixcoding/tests/llm/test_model_queue_frames.py`；marker 计数与登记表不变（`gen_customizations --strict` 0 warning）；
+等待清单无需刷新（`tests/architecture/test_trajectory_wait_inventory.py` 57 passed，未动生成产物）。
+
+### 假设与风险（增量）
+
+- 假设：SDK 的 `ChoiceDelta` 是 pydantic 模型（`extra="allow"`），声明字段经 `type(delta).model_fields` 读取、
+  扩展字段经 `delta.model_extra` 读取；测试替身（`SimpleNamespace`）走 `vars()`。读不出字段的 delta 一律按
+  「有内容」处理（宁可不识别，也不吞输出）。失效表现：SDK 换模型基类 → 帧不被识别并告警，流不失败。
+- 假设：OpenAI 流式首帧的 delta 只带 `role`（与 `content: ""`），所以 role 不算输出。排队帧由排队字段定位，
+  role 与否不影响判定。
+- 风险·判据变宽：带排队字段、无 `id`、且带输出的帧若被误判会被静默吞掉——本单以「有输出即数据帧」封住，
+  文本 / 工具调用 / `finish_reason` / 推理各有用例；`usage`、`id` 排除项不变。
+- 风险·旧版兼容只对 `choices` 为数组的帧成立：网关若回退为 null/不带 `choices`，≤ v0.35.2 立即恢复报错。
+  该兼容是网关侧性质，客户端无法为旧版兜底（已实测：SDK 不看 `event:` 名，没有别的字段可供区分）。
+- 已知限制（不在本单）：网关的显式放行帧 `{"status":"RUNNING"}` 的识别属 `llm-status-code-adaptation` v1.8，
+  本分支不含。带 `choices: []` 的放行帧被上游静默吸收、放行仍以首个数据帧为准；**不带 `choices` 的放行帧在本分支
+  仍以 `'choices' is NoneType` 失败**（与 v0.35.3 线上现象相同）。
+- 主卷新增记录的归类（用户功能事件）是 AI 的判断，依据 DEVELOPMENT.md §9（登录/登出等人话信息先例）；
+  责任人可改判，改为只写 detail 即删 4 处 `_main_logger` 调用。
+- 回滚：revert 对应提交即恢复 `choices is None` 判据与 v1.0 日志口径；无数据格式、无持久化、无对外契约变化。
+
+### 验证
+
+见 verification.md「2026-12-02 v1.7」节：本批帧测试 36 passed（改前实现下 11 failed / 25 passed，红的恰为新增用例）；
+ruff check / format 通过；ty 三平台通过；gen_customizations --strict、check_docs、--closure、check_import_boundaries 通过；
+`verify.py --smart --paths <两个改动文件>` 的结果记在该节。
+
+### ADR 判定（增量）
+
+- ① 有被认真考虑但否决的备选：**是**——(a) 保留严格判据、网关回退 null（旧版恢复报错，否决）；
+  (b) 直接删除 `choices` 判定（识别结果相同，但「带排队字段、无 id、带输出」的帧会被静默吞掉，否决）；
+  (c) 判定顺序改为「排队字段优先」（结果完全相同，只差告警时机；责任人指示只替换第 1 步，未采纳）。
+- ② 撤销代价高：否（回滚只影响排队位置的显示，流不失败）。
+- ③ 约束未来工作模式：否。
+- ④ 依赖上游非公开接口或行为：否（pydantic 公开属性；上游对空 `choices` 帧的吸收是 `StreamState.updates_for`
+  的既有分支，与 v1.0 假设 1 同源）。
+
+→ 不出 ADR；本单承载判定。ADR-model-queue-client--queue-frame-interception 的决策（在 chunk 层按数据字段过滤、
+不读 `event:` 名）不变，本单只放宽其数据字段判据。
