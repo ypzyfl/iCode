@@ -406,3 +406,14 @@ gen_customizations.py --strict：check OK — 133 行 / 198 标记
 - 旧版兼容的外证（不在本仓库跑）：仓库外用 `git archive` 取 v0.31.0 / v0.35.2 源码、以真实
   `openai==2.54.0` SSE 分帧驱动其 `ChatCompletionsClient`，带 `choices: []` / 空 delta 的位置帧与放行帧均不报错、
   回答完整；`choices` 为 null 或不带仍报 `'choices' is NoneType`。结论仅对带 `choices` 数组的帧成立。
+
+## 2026-12-02 v1.8（ACP 队列通知原样透传）
+
+- `uv run pytest aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_progress.py -q`
+  → **66 passed**（含新增：真实帧逐字透传、放行帧识别与只通知一次、放行帧体到桌面端、拒绝体透传）。
+- `uv run ruff check` / `uv run ruff format`（5 个改动文件）→ 通过（修正一处 `Any` 未导入）。
+- `uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` → 三平台通过。
+- 其余门禁（gen_customizations --strict / check_docs --closure / 导入边界 / 等待清单）见提交前复跑记录。
+- 边界实测：SDK 的 `ChatCompletionChunk` 把 `choices` 解析为声明字段，`model_extra` 只含 `type`/`status` 等
+  网关自有字段，故 `choices: []` 不可透传；真实帧的 ACP 载荷为
+  `{"sessionId","requestId","type":"queue_status","status":"QUEUED","position":2,"queueSize":5}`。

@@ -508,15 +508,149 @@ async def test_every_reported_status_reaches_the_acp_client(frame: str) -> None:
     server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
     server.on_connect(client)  # type: ignore[arg-type]
     for status in statuses:
-        event = GatewayQueueStatus(session_id="s1", position=status.position, queue_size=status.queue_size)
+        event = GatewayQueueStatus(
+            session_id="s1",
+            position=status.position,
+            queue_size=status.queue_size,
+            raw=status.raw,
+        )
+        await server._handle_turn_event("fallback", event, None)  # type: ignore[arg-type]
+
+    # Verbatim: each position's own frame body, plus the release the first data chunk implies.
+    assert client.sent == [
+        ("queue_status", {"sessionId": "s1", "position": 3, "queueSize": 5}),
+        ("queue_status", {"sessionId": "s1", "position": 2, "queueSize": 4}),
+        ("queue_status", {"sessionId": "s1", "position": 1, "queueSize": 3}),
+        ("queue_status", {"sessionId": "s1", "status": "RUNNING"}),
+    ]
+
+
+async def test_gateway_frame_body_reaches_the_desktop_verbatim() -> None:
+    """The gateway's own fields — extras included — are the ACP payload; only routing keys are added.
+
+    The SDK owns ``choices``/``id``/``usage``/``created``/``model``/``object`` and does not keep
+    them as extras, so a queue frame's ``choices: []`` cannot be forwarded; every field the
+    gateway added arrives unchanged.
+    """
+    from chrys.app.acp.server import ChrysAcpServer
+
+    body = '{"type":"queue_status","status":"QUEUED","position":2,"queueSize":5,"choices":[]}'
+    _, statuses = await _run(_sse(f"event:queue_status\ndata:{body}", CHUNK % "hi", "data: [DONE]"))
+    assert len(statuses) == 2  # the position, then the release the first data chunk implies
+
+    class _Client:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, dict[str, Any]]] = []
+
+        async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+            self.sent.append((method, params))
+
+    client = _Client()
+    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server.on_connect(client)  # type: ignore[arg-type]
+    for status in statuses:
+        event = _gateway_event(status, request_id="rid-1")
         await server._handle_turn_event("fallback", event, None)  # type: ignore[arg-type]
 
     assert client.sent == [
-        ("queue_status", {"sessionId": "s1", "status": "排队中", "position": 3, "queueSize": 5}),
-        ("queue_status", {"sessionId": "s1", "status": "排队中", "position": 2, "queueSize": 4}),
-        ("queue_status", {"sessionId": "s1", "status": "排队中", "position": 1, "queueSize": 3}),
-        ("queue_status", {"sessionId": "s1", "status": "放行"}),
+        (
+            "queue_status",
+            {
+                "sessionId": "s1",
+                "requestId": "rid-1",
+                "type": "queue_status",
+                "status": "QUEUED",
+                "position": 2,
+                "queueSize": 5,
+            },
+        ),
+        ("queue_status", {"sessionId": "s1", "requestId": "rid-1", "status": "RUNNING"}),
     ]
+
+
+def _gateway_event(status: Any, *, request_id: str | None = None) -> Any:
+    """The bus event the publisher builds for *status* (same field mapping)."""
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    return GatewayQueueStatus(
+        session_id="s1",
+        position=status.position,
+        queue_size=status.queue_size,
+        request_id=request_id,
+        rejected=status.rejected,
+        reject_message=status.reject_message,
+        trace_id=status.trace_id,
+        raw=status.raw,
+    )
+
+
+async def test_release_frame_does_not_break_the_stream_and_announces_once() -> None:
+    """``{"status":"RUNNING"}`` ends the queue at once; the first data chunk adds no second notice."""
+    release = 'event:queue_status\ndata:{"type":"queue_status","status":"RUNNING","choices":[]}'
+    frame = QUEUE_STATUS_EMPTY_CHOICES % (2, 5)
+
+    updates, statuses = await _run(_sse(frame, release, CHUNK % "hi", USAGE, "data: [DONE]"))
+
+    assert _text(updates) == "hi"
+    assert [(status.position, status.queue_size) for status in statuses] == [(2, 5), (-1, 0)]
+    # The release carries the gateway's own body — every field the SDK keeps as extra.
+    assert statuses[-1].raw == {"type": "queue_status", "status": "RUNNING"}
+
+
+async def test_release_frame_carries_the_gateway_body_to_the_desktop() -> None:
+    """The ACP payload of a release is the gateway's release frame, not a local word."""
+    from chrys.app.acp.server import ChrysAcpServer
+
+    release = 'event:queue_status\ndata:{"type":"queue_status","status":"RUNNING","choices":[]}'
+    _, statuses = await _run(_sse(QUEUE_STATUS_EMPTY_CHOICES % (2, 5), release, CHUNK % "hi", "data: [DONE]"))
+
+    class _Client:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, dict[str, Any]]] = []
+
+        async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+            self.sent.append((method, params))
+
+    client = _Client()
+    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server.on_connect(client)  # type: ignore[arg-type]
+    for status in statuses:
+        await server._handle_turn_event("fallback", _gateway_event(status), None)  # type: ignore[arg-type]
+
+    assert client.sent[-1] == (
+        "queue_status",
+        {"sessionId": "s1", "type": "queue_status", "status": "RUNNING"},
+    )
+
+
+async def test_rejection_body_reaches_the_desktop_verbatim() -> None:
+    """A refusal's own body (code/message/traceId) is forwarded as the gateway sent it."""
+    from chrys.service.aixcoding.llm_queue import QueueStatus as ServiceQueueStatus
+
+    status = ServiceQueueStatus(
+        position=-1,
+        queue_size=0,
+        rejected="QUEUE_TIMEOUT",
+        reject_message="排队等待超时",
+        trace_id="trace-1",
+        raw={"code": "QUEUE_TIMEOUT", "message": "排队等待超时", "traceId": "trace-1"},
+    )
+
+    from chrys.app.aixcoding.acp.queue_notify import queue_status_payload
+
+    class _Server:
+        pass
+
+    payload = queue_status_payload(_Server(), "s1", _gateway_event(status, request_id="rid-1"))
+
+    assert payload == {
+        "sessionId": "s1",
+        "requestId": "rid-1",
+        "code": "QUEUE_TIMEOUT",
+        "message": "排队等待超时",
+        "traceId": "trace-1",
+        "status": "QUEUE_TIMEOUT",
+    }
 
 
 async def _queued_stream() -> None:

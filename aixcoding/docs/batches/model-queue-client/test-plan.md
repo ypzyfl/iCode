@@ -88,3 +88,15 @@
 - 旧版兼容（≤ v0.35.2 对带 `choices` 数组的帧不报错）是旧版代码的性质，本仓库无法对旧版跑自动化；
   结论来自 2026-12-02 在仓库外用 `git archive` 取出的 v0.31.0 / v0.35.2 源码实测（记录在 verification.md 该节）。
 - ACP 用例止于服务端钩子发出的 `ext_notification` 调用；桌面端对载荷的处理是独立仓库，不在射程内。
+
+## 变更单 v1.8 追加覆盖：ACP 原样透传（2026-12-02）
+
+| 验收标准 | 测试用例 | 层次 |
+|---|---|---|
+| 真实帧原样到达桌面端 | `test_gateway_frame_body_reaches_the_desktop_verbatim`（真实 SDK 解析 `type/status/position/queueSize/choices:[]`，断言 ACP 载荷逐字段） | 端到端（真 SDK + ACP 钩子） |
+| 放行帧识别且只通知一次 | `test_release_frame_does_not_break_the_stream_and_announces_once`、`test_release_frame_carries_the_gateway_body_to_the_desktop` | 端到端 |
+| 拒绝帧体原样透传 | `test_rejection_body_reaches_the_desktop_verbatim` | 单元（载荷构造） |
+| 三种位置帧形状的载荷 | `test_every_reported_status_reaches_the_acp_client`（三参数） | 端到端 |
+| ACP 去重 / requestId / 新一轮重置 | `test_acp_*`（既有五例，期望改为网关原词） | 端到端（ACP 钩子） |
+
+局限：`choices` 不在透传集合内（SDK 声明字段）；桌面端对未知键的容忍未验证（独立仓库）。

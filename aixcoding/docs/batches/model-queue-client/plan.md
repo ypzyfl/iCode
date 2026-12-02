@@ -79,3 +79,14 @@ v1.6 cancel 传输同源（verify/代理旁路，PR #154 评审 M1）。逐单�
 - [ ] 责任人裁决：主卷 `aixcoding.llm_queue` 记录的归类（用户功能事件）是否成立；design.md 是否按其头部说明重签
 - [ ] 提交（git 写操作逐条授权）→ 双 AI 精简评审 → PR
 - [ ] 与网关确认：放行帧是否也带 `choices` 数组（不带则本分支仍以 `'choices' is NoneType` 失败，见 design v1.7 已知限制）
+
+## 变更单 v1.8：ACP 队列通知原样透传（2026-12-02）
+
+> 责任人指示"本版本也要原样透传"。设计与边界见 design.md 变更单 v1.8。
+
+- [x] `QueueStatus.raw` 与 `queue_position` 填充（位置 / 放行 / 拒绝帧体）
+- [x] 放行帧识别与"只通知一次"；首个数据帧不再重复通知
+- [x] `GatewayQueueStatus.raw` 与发布器；ACP 载荷 spread（同键以网关为准）
+- [x] 测试：两个队列文件 66 passed；ACP 五处期望改为网关原词，新增逐字透传 / 放行帧三例
+- [ ] 门禁复跑（ruff / ty×3 / 定制套件 / 登记对账 / 等待清单）与提交推送
+- [ ] 与桌面端确认按网关原词渲染（`QUEUED` / `RUNNING` / 拒绝体字段）；不兼容时 revert 本单

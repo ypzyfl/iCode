@@ -32,7 +32,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import BaseModel
 
@@ -55,6 +55,8 @@ TERMINAL_QUEUE_CODES: Final = frozenset({"QUEUE_TIMEOUT", "QUEUE_CANCELLED"})
 """Gateway queue rejection codes that a later attempt cannot fix."""
 
 _QUEUE_STATUS_FIELDS: Final = ("position", "queueSize")
+_QUEUE_RELEASE_FIELD: Final = "status"
+_QUEUE_RELEASE_VALUE: Final = "RUNNING"
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,8 +64,9 @@ class QueueStatus:
     """One gateway queue report: a position while waiting, or the terminal rejection.
 
     ``position == RELEASED_POSITION`` says the queue let this request through:
-    the first data chunk arrived, so a frontend showing a queue note must drop
-    it (the turn may still wait later, for reasons that are not the queue).
+    the gateway's explicit release frame (``{"status":"RUNNING"}``) or the
+    first data chunk arrived, so a frontend showing a queue note must drop it
+    (the turn may still wait later, for reasons that are not the queue).
     ``request_id`` names the request the gateway queued (the per-attempt
     ``Chrys-Request-Attempt-Id``); the guard leaves it ``None`` and the tracker
     fills it before the status reaches a frontend (design v1.4). ``rejected``
@@ -72,6 +75,12 @@ class QueueStatus:
     gateway's own ``message`` and ``traceId`` for diagnostics. A rejection
     keeps ``position == RELEASED_POSITION`` so every frontend's release
     handling also clears its queue note.
+
+    ``raw`` carries the gateway's own frame body verbatim (design v1.8): the
+    desktop wire contract forwards it unchanged, so the desktop renders the
+    server's wording itself and no local Chinese phase mapping exists any more.
+    ``None`` on statuses built without a frame body (a release the first data
+    chunk implies, and rejections that carry no body dict).
     """
 
     position: int
@@ -80,6 +89,7 @@ class QueueStatus:
     rejected: str | None = None
     reject_message: str | None = None
     trace_id: str | None = None
+    raw: dict[str, Any] | None = None
 
 
 RELEASED_POSITION: Final = -1
@@ -95,10 +105,13 @@ def queue_position(chunk: object) -> QueueStatus | None:
     carries, not the shape of ``choices``: the gateway sends the position with
     ``choices`` null, an empty array or choices with empty deltas alike, so
     that releases without this guard swallow the frame instead of failing the
-    stream. Anything else stays a data chunk, so a contract change is never
-    silently dropped. A frame that *carries* position fields but still fails
-    the contract is reported, because nothing else would say why the queue is
-    not shown.
+    stream. The release frame is recognised too (design v1.8):
+    ``status == "RUNNING"`` in the extra fields without any position field,
+    signalling the end of the queue ahead of the data chunks. Both carry the
+    frame body in ``raw``. Anything else stays a data chunk, so a contract
+    change is never silently dropped. A frame that *carries* position fields
+    but still fails the contract is reported, because nothing else would say
+    why the queue is not shown.
     """
     choices = getattr(chunk, "choices", None)
     extra = getattr(chunk, "model_extra", None)
@@ -107,7 +120,17 @@ def queue_position(chunk: object) -> QueueStatus | None:
         if queue_fields_present:
             _log_unrecognised_queue_frame(chunk)
         return None
-    if not isinstance(extra, dict) or not queue_fields_present:
+    if not isinstance(extra, dict):
+        return None
+    if (
+        extra.get(_QUEUE_RELEASE_FIELD) == _QUEUE_RELEASE_VALUE
+        and not queue_fields_present
+        and getattr(chunk, "id", None) is None
+        and getattr(chunk, "usage", None) is None
+    ):
+        # The gateway's release frame: the queue ended, the data chunks follow.
+        return QueueStatus(position=RELEASED_POSITION, queue_size=0, raw=dict(extra))
+    if not queue_fields_present:
         return None
     position = extra.get(_QUEUE_STATUS_FIELDS[0])
     queue_size = extra.get(_QUEUE_STATUS_FIELDS[1])
@@ -119,7 +142,7 @@ def queue_position(chunk: object) -> QueueStatus | None:
     ):
         _log_unrecognised_queue_frame(chunk)
         return None
-    return QueueStatus(position=position, queue_size=queue_size)
+    return QueueStatus(position=position, queue_size=queue_size, raw=dict(extra))
 
 
 def _is_frame_without_content(choices: object) -> bool:
@@ -246,13 +269,14 @@ async def guard_queue_frames(
     """Yield the provider's chunks, absorbing the gateway's queue frames.
 
     A position frame is absorbed after restarting the enclosing stall watchdog;
-    a terminal queue rejection is translated into :class:`ProviderResponseError`
-    with ``retryable=False``. Everything else, including the ``QUEUE_FULL``
-    rejection, passes through untouched.
+    the gateway's explicit release frame announces the end of the queue and is
+    absorbed once; a terminal queue rejection is translated into
+    :class:`ProviderResponseError` with ``retryable=False``. Everything else,
+    including the ``QUEUE_FULL`` rejection, passes through untouched.
 
-    ``on_status`` receives every absorbed position; it runs after the watchdog
-    is restarted so a slow frontend never eats the stall budget, and its
-    failure is logged rather than allowed to break the stream.
+    ``on_status`` receives every absorbed position and the release; it runs
+    after the watchdog is restarted so a slow frontend never eats the stall
+    budget, and its failure is logged rather than allowed to break the stream.
 
     Every absorbed frame is written to the detail file, repeats included; a
     new position, the release and the refusal also reach the module logger and
@@ -261,6 +285,7 @@ async def guard_queue_frames(
     iterator = chunks.__aiter__()
     absorbed = 0
     forwarded = 0
+    released = False
     queued_at: float | None = None
     last_position: int | None = None
     while True:
@@ -292,6 +317,7 @@ async def guard_queue_frames(
                         rejected=terminal.code,
                         reject_message=_string_field(exc, "message"),
                         trace_id=_trace_id(exc),
+                        raw=_body_dict(exc),
                     ),
                 )
             message = "网关拒绝排队请求：code=%s retryable=False"
@@ -310,8 +336,9 @@ async def guard_queue_frames(
             raise terminal from exc
         status = queue_position(chunk)
         if status is None:
-            if absorbed and not forwarded:
+            if absorbed and not forwarded and not released:
                 # The queue let this request through: tell the frontends once.
+                released = True
                 message = "网关已放行排队请求（此前收到 %d 个排队帧）"
                 logger.info(message, absorbed)
                 if queued_at is not None:
@@ -324,6 +351,24 @@ async def guard_queue_frames(
             yield chunk
             continue
         absorbed += 1
+        if status.position == RELEASED_POSITION:
+            # The gateway's explicit release frame: the same notice the first
+            # data chunk gives, only earlier — the queue note drops before the
+            # answer starts. Announced once; later repeats are ignored.
+            if not released:
+                released = True
+                message = "网关已放行排队请求（RUNNING 放行帧，此前收到 %d 个排队帧）"
+                logger.info(message, absorbed - 1)
+                if queued_at is not None:
+                    waited = time.monotonic() - queued_at
+                    _detail_logger.info("网关排队等待 %.1f 秒后放行（RUNNING 帧）", waited)
+                    _main_logger.info("模型排队已放行，等待 %.1f 秒", waited)
+                _detail_logger.info("网关放行帧（解析后）：%s", _chunk_summary(chunk))
+                report_wire_progress()
+                await _notify(on_status, status)
+            else:
+                _detail_logger.debug("网关重复放行帧已忽略：%s", _chunk_summary(chunk))
+            continue
         if absorbed == 1:
             queued_at = time.monotonic()
             _detail_logger.info("网关排队帧（解析后）：%s", _chunk_summary(chunk))
@@ -388,3 +433,9 @@ def _trace_id(exc: BaseException) -> str | None:
         return None
     value = body.get("traceId")
     return value if isinstance(value, str) and value else None
+
+
+def _body_dict(exc: BaseException) -> dict[str, Any] | None:
+    """The gateway's own body dict an exception carries, for verbatim forwarding."""
+    body = getattr(exc, "body", None)
+    return body if isinstance(body, dict) else None

@@ -126,3 +126,19 @@ iCode 作为客户端，现状与网关契约冲突两处（均已实测确认�
       用户取消一条「模型排队已取消」。
 - [ ] 三种帧形状下，guard 报告的每个状态按序到达 ACP 客户端（每个新位置一条「排队中」、放行一条「放行」）。
 - [ ] 不改任何上游文件；`gen_customizations --strict` 0 warning；等待清单无需刷新。
+
+---
+
+## 追加：ACP 队列通知原样透传（2026-12-02，责任人裁决）
+
+- 目标 11：ACP `queue_status` 载荷原样携带网关帧体——`type`、`status`（`QUEUED` / `RUNNING` / 拒绝体原词）、
+  `position`、`queueSize`、`traceId` 等网关自有字段不翻译、不改名；iCode 只补路由键 `sessionId`（恒有）与
+  `requestId`（tracker 武装时），同键以网关为准。
+- 目标 12：网关的显式放行帧（`status: "RUNNING"`）到达即放行，早于首个数据帧；放行通知同样携带网关帧体，
+  且只通知一次。
+- 非目标：连 `choices` 一起透传——它是 SDK 声明字段，只能在 SSE 字节层取得，v1.0 已否决该方案（过度设计）；
+  桌面端渲染不依赖它。
+- 验收：真实帧 `{"type":"queue_status","status":"QUEUED","position":2,"queueSize":5,"choices":[]}`
+  的 ACP 载荷为 `{"sessionId":…, "requestId":…, "type":"queue_status", "status":"QUEUED", "position":2, "queueSize":5}`；
+  `{"type":"queue_status","status":"RUNNING","choices":[]}` 的载荷为 `{"sessionId":…, "type":"queue_status", "status":"RUNNING"}`
+  且只发一次；拒绝帧透传网关错误体并补 `status` 兜底；同一请求同一位置的心跳仍去重。

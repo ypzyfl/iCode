@@ -57,7 +57,9 @@ class GatewayQueueStatus(Event):
     tracker armed the request (design v1.4). ``rejected`` names the queue's
     terminal refusal instead — one such event precedes the translated error
     that ends the turn, carrying the gateway's ``reject_message``/``trace_id``
-    (design v1.6).
+    (design v1.6). ``raw`` is the gateway's own frame body, forwarded verbatim
+    to the desktop (design v1.8); ``None`` when the status was built without
+    one.
     """
 
     position: int = 0
@@ -66,6 +68,7 @@ class GatewayQueueStatus(Event):
     rejected: str | None = None
     reject_message: str | None = None
     trace_id: str | None = None
+    raw: dict[str, Any] | None = None
 
 
 def make_queue_status_publisher(bus: Any, session_id: str | None) -> Callable[[Any], Awaitable[None]]:
@@ -86,6 +89,7 @@ def make_queue_status_publisher(bus: Any, session_id: str | None) -> Callable[[A
                 rejected=status.rejected,
                 reject_message=status.reject_message,
                 trace_id=status.trace_id,
+                raw=getattr(status, "raw", None),
             )
         )
 

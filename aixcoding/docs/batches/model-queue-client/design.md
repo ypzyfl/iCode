@@ -560,3 +560,68 @@ ruff check / format 通过；ty 三平台通过；gen_customizations --strict、
 
 → 不出 ADR；本单承载判定。ADR-model-queue-client--queue-frame-interception 的决策（在 chunk 层按数据字段过滤、
 不读 `event:` 名）不变，本单只放宽其数据字段判据。
+
+---
+
+## 变更单 v1.8（2026-12-02，责任人裁决）：ACP 队列通知原样透传
+
+> 决策来源：责任人会话裁决（2026-12-02，"通过 ACP 传递给桌面端本版本也要原样透传"）。
+> 动因：v1.7 前 ACP `queue_status` 载荷把相位映射为本地中文三态（排队中 / 放行 / 拒绝），
+> 桌面端拿不到网关自己的字段（`type`、`status: QUEUED/RUNNING`、拒绝体的 `code`/`message`/`traceId`）。
+> 0.38.0 分支的 `llm-status-code-adaptation` v1.8 已采用原样透传（"同键以网关为准"）；本单把同一契约
+> 落到 0.35.x 线。无上游文件改动，marker 与登记表不变。
+
+### 方案
+
+1. **帧体随状态上行**：`QueueStatus` 增加 `raw: dict | None`，由 `queue_position` 对位置帧与放行帧填入
+   `dict(chunk.model_extra)`；拒绝帧填异常携带的 body dict（`_body_dict`）。`GatewayQueueStatus`（kernel 事件）
+   与 `make_queue_status_publisher` 同步携带 `raw`。
+2. **识别网关的显式放行帧**：`status == "RUNNING"`、无位置字段、无内容、无 `id`/`usage` 的帧 →
+   `QueueStatus(RELEASED_POSITION, 0, raw=...)`。`guard_queue_frames` 收到即通知一次并吸收（早于首个数据帧），
+   首个数据帧不再重复通知；重复放行帧忽略并记 detail DEBUG。此前本分支不识别放行帧（被上游静默吸收），
+   放行通知只能等到首个数据帧、且没有帧体可传。
+3. **ACP 载荷**（`app/aixcoding/acp/queue_notify.py`）：
+   - 先放路由键 `sessionId`（恒有）/`requestId`（tracker 武装时），再 `payload.update(raw)`——**同键以网关为准**；
+   - 拒绝帧：`payload.setdefault("status", rejected_code)`（网关体自带 `status` 时以网关为准），无 raw 时保留
+     `message`/`traceId` 兜底；
+   - 放行帧：无 raw 时 `status` 兜底为 `RUNNING`；
+   - 位置帧：无 raw 时回退旧的三字段形状（`status: QUEUED`、`position`、`queueSize`）。
+   - 去重规则不变（同一请求同一位置的心跳只通知一次；放行与拒绝各一次、不参与去重）。
+4. **边界（重要）**：SDK 把 `choices`/`id`/`usage`/`created`/`model`/`object` 解析为声明字段，不进
+   `model_extra`，因此可透传的"帧体"是**网关自有字段的集合**（`type`、`status`、`position`、`queueSize`、`traceId`…），
+   `choices: []` 不在其中。要连 `choices` 一起透传须在 SSE 字节层接管（v1.0 备选 C，已否决为过度设计），
+   本单不做；桌面端按 `status`/`position`/`queueSize` 渲染，不依赖 `choices`。
+
+### 上游改动清单（R2）
+
+| 文件 | 改什么 | 行数 | 标记注释位置 |
+|---|---|---|---|
+| `tests/architecture/trajectory_wait_manifest.json` | 生成产物：`guard_queue_frames` 因放行帧分支新增 1 处 `await _notify(on_status, status)`，两处 `await` 表达式漂移（`raw=` 实参） | +3/−2 | 无（`MARKER_EXEMPTIONS` 生成产物，同 v1.0） |
+
+定制包（非 R2）：`src/chrys/service/aixcoding/llm_queue/queue_frames.py`、
+`src/chrys/kernel/aixcoding/queue_progress.py`、`src/chrys/app/aixcoding/acp/queue_notify.py` 与两个定制测试文件。
+刷新命令：`uv run python -m tests.support.trajectory_wait_inventory`；重开 6 条均为默认 `unresolved`（复核：`await _notify(...)` 为 wrapper，指向 `queue_frames._notify`，与既有行同规则）。
+
+### 假设与风险（增量）
+
+- 假设：网关的放行帧带 `choices` 数组或 null 均可被本判据识别（判据只看内容为空且 `status == RUNNING`）。
+  不带 `choices` 的放行帧（`choices` 为 null）在本版也被识别，不再需要旧版兼容的 `choices: []` 保护。
+- 风险·契约变更：桌面端收到的 `status` 词汇由中文三态变为网关原词（`QUEUED`/`RUNNING`/错误体字段）。
+  须与桌面端确认按原词渲染；发现不兼容时回退方式为 revert 本单（恢复中文三态）。
+- 风险·多余键：网关日后在帧体新增字段会原样到达桌面端；桌面端应忽略未知键。
+- 回滚：revert 对应提交；无数据迁移、无持久化。
+
+### 验证
+
+见 verification.md「2026-12-02 v1.8」节：两个队列测试文件 66 passed；ruff / ty 三平台 / 门禁与等待清单同 v1.7 口径。
+
+### ADR 判定（增量）
+
+- ① 有备选：是——(a) 维持中文三态（桌面拿不到原词，否决）；(b) 在 SSE 字节层透传完整帧（连 `choices` 一起，
+  需替换 SDK 解析路径，v1.0 已否决为过度设计）；(c) 只透传 `position`/`queueSize`（拒绝体与 `type` 丢失，否决）。
+- ② 撤销代价高：是——ACP 载荷词汇是对桌面端的契约，回退需两端同步。
+- ③ 约束未来工作模式：是——后来者会问为什么 0.35.x 与 0.38.x 都用网关原词。
+- ④ 依赖上游非公开行为：是——`model_extra` 只装非声明字段的行为属 SDK 解析语义（已在 v1.0 假设 1 家族内）。
+
+→ 按判定②③应出 ADR；责任人已在 0.38.0 分支以 v1.8 裁决该契约（llm-status-code-adaptation design v1.8 A2，
+"同键以网关为准"），本单是其在本分支的落地，不另立决策记录；如后续评审认为需要，可补一条引用该裁决的 ADR。
