@@ -1,14 +1,14 @@
 # 需求：LLM 网关统一状态码适配（B端 TUI + ACP 传递）
 
 > 活文档：随时更新、不签认（git 留痕）；意图确认由 design 签认承载。
-> 需求输入：C 端网关团队的统一状态码规范文档（线下提供，**不入库**；本地副本见批次目录
-> `reference/llm-telemetry-status.md`，仅供本机开发参考——库内以 design 映射表与
+> 需求输入：C 端网关团队的统一状态码规范文档（线下提供；**已入库**——批次目录
+> `reference/llm-telemetry-status.md`，2026-12-02 责任人追认；库内以 design 映射表与
 > `desktop-integration.md` 为准）。
 
 ## 背景与问题
 
 C 端（bocsoft CSAS LLM 代理网关）已定义统一状态码规范：同一请求在各遥测表中 `status` 一列数值完全一致，
-并给出面向客户端的中文错误文案（规范原文线下提供，不入库）。本端（B端 TUI，AIxCoding/iCode）
+并给出面向客户端的中文错误文案（规范原文见 `reference/llm-telemetry-status.md`）。本端（B端 TUI，AIxCoding/iCode）
 作为网关的 OpenAI 兼容客户端，当前对该规范的适配存在缺口：
 
 1. **流内错误帧未识别**：网关统一流式错误结束帧（`event:stream_error`，§4.2.4）以含 `error` 对象的 SSE 帧
@@ -60,6 +60,7 @@ C 端（bocsoft CSAS LLM 代理网关）已定义统一状态码规范：同一�
       retryable=false。
 - [ ] `QUEUE_FULL` 仍可重试（既有 wire 退避行为不回归）；`QUEUE_TIMEOUT`/`QUEUE_CANCELLED` 仍终态不可重试。
 - [ ] 未知 errCode 按数值统一码经 `status_kind` 归类（文档 §三 新码 409/404 样本验证）。
+      未知 errCode 遇 408 保守不重试（2026-12-02 责任人裁决，见 design.md 文末 B 节）。
 - [ ] ACP `session/prompt` 失败响应 `data` 含 `httpStatus`（100–599 整数，数值统一码）、
       `providerCode`（errCode，桌面白名单 `^[A-Za-z0-9._:-]{1,64}$` 可通过）、`requestId`（traceId，有则传）；
       既有字段（`code`/`message`/`kind`/`retryable`/`statusCode`/`hint`）不变。
@@ -71,6 +72,11 @@ C 端（bocsoft CSAS LLM 代理网关）已定义统一状态码规范：同一�
 - [ ] 失败链路写入 `aixcoding.detail.gateway_status`（status/errCode/traceId/model），主卷无技术事件。
 - [ ] 非网关错误路径回归：既有定制测试 + 上游相关测试全绿。
 - [ ] 桌面端零改动：`desktop-integration.md` 交付并经责任人确认。
+- [ ] **v1.8**（2026-12-01 实施，2026-12-02 追认）：网关放行帧 `{"status":"RUNNING"}` 被识别并吸收，放行
+      通知在该帧到达时发出（早于首个数据帧）且只发一次。
+- [ ] **v1.8**：排队通知载荷为网关帧体原样透传（`status` 为 `QUEUED` / `RUNNING`，拒绝帧为网关错误体），
+      同键以网关为准。
+- [ ] **v1.8**：重试请求排上队后，TUI 撤掉尾部重试卡片、清掉状态栏的重试倒计时，改显排队横幅；其他状态卡不受影响。
 
 ## 开放问题
 
