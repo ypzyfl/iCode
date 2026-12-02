@@ -25,9 +25,25 @@
 | 非流式 JsonResult 顶层读取 | `test_jsonresult_payload_reads_top_level_message`（真实 `ProviderErrorPayload.read`：success=false+code+message） |
 | detail 日志 | `test_gateway_failure_is_logged_with_status_and_trace`（aixcoding.detail.gateway_status：status/err_code/trace_id） |
 | carrier → facts 填充（假设 2） | `test_failure_facts_carry_gateway_fields`（真实 `failure_facts`：status_code=统一码、err_code、trace_id） |
-| 非网关错误不受影响 | `test_non_gateway_error_passes_through_the_guard_unchanged`（更新既有：非网关码原样穿透，分类不变） |
-| 降级：定制缺失不拖垮主流程 | `test_translate_failure_contained`（坏载体/坏 body → translate 返回 None，既有行为） |
+| 非网关错误不受影响 | `test_non_queue_error_passes_through_the_guard_unchanged`（更新既有：非网关码原样穿透，分类不变） |
+| 降级：定制缺失不拖垮主流程 | `test_unavailable_customization_falls_back_to_the_plain_stream`（定制包导入失败 → 退回普通流）；`test_failure_facts_survive_a_malformed_carrier`（坏载体 → facts 三字段 None）；`test_non_gateway_numeric_body_is_not_translated`（非网关 body → translate 返回 None） |
 | 上游隐式假设 1（SDK 抛帧形态） | 上述真实 SSE 用例本身即锚（APIError.body 形状被 translate 识别） |
+
+## 覆盖矩阵（v1.8 + 2026-12-02 评审整改）
+
+落点：既有用例在 `aixcoding/tests/llm/test_model_queue_frames.py` 与 `aixcoding/tests/acp/test_queue_notify.py`；
+新增用例放 `aixcoding/tests/`（TUI 用例沿 `aixcoding/tests/tui/` 的自建夹具，不依赖上游 `tests/support/`）。
+
+| 验收标准（requirements v1.8 / 整改裁决） | 用例 |
+|---|---|
+| 放行帧 `{"status":"RUNNING"}` 被识别并吸收、不破坏流 | `test_release_frame_does_not_break_the_stream`（真实 SDK SSE） |
+| 放行通知只发一次 | `test_release_frame_announces_the_release_exactly_once` |
+| 排队帧体原样透传 | `test_queue_frames_carry_the_gateway_body_verbatim`；`test_queue_notify.py` 的载荷用例 |
+| 同键以网关为准（责任人裁决不变） | 新增：网关帧体自带 `sessionId` / `requestId` 时载荷取网关值（`test_queue_notify.py`） |
+| 未知 errCode 遇 408 保守不重试 | 新增 `test_unknown_err_code_at_408_is_not_retryable`（真实 `translate_gateway_failure` → `classify_error`） |
+| 排队帧撤尾部重试卡片、不动其他状态卡 | 新增（`ChatPanel` 级，调用真实 `ChatPanel.drop_retry_note`）：尾部是 `RetryMessage` → 撤除并返回 True；尾部是 `ErrorMessage` / `InterruptedMessage` → 不动并返回 False；无尾部状态卡 → False |
+| 先撤卡再显示排队；放行帧同样撤 | 新增（handler 级，真实 `BackendEventHandler.on_queue_status`，替身只记录调用） |
+| 重试卡换成排队横幅且状态栏清空（登记表 4 个 anchor） | 新增（全链路，真实 `ChrysApp` + `MainScreen`：presenter / view adapter / panel 均为真实对象） |
 
 ## 异常与降级路径
 

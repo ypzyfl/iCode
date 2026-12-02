@@ -2,8 +2,8 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-11-30
-- 确认意见：无特殊意见（可选；审阅中形成的判断、附加条件或保留）
+- 确认日期：2026-12-02
+- 确认意见：追认 v1.8（RUNNING 放行帧、排队帧原样透传、重试卡片让位）及登记表后 5 个 TUI 上游点；裁决见文末 B 节（未知 408 保守不重试、terminal_queue_rejection 保留、reference 追认入库、同键以网关为准不变）
 
 ## 方案概述
 
@@ -52,7 +52,7 @@ src/chrys/service/aixcoding/gateway_status/
 命中即翻译上抛；未命中保持既有逻辑（QUEUE_FULL 透传重试、terminal 翻译、其余 re-raise）。  
 模块 docstring 的职责说明同步放宽（"gateway queue frames" → "gateway queue frames and failures"）。
 
-映射表（codes.py，依据网关团队统一状态码规范原文——线下提供，不入库；详见 requirements 输入节）：
+映射表（codes.py，依据网关团队统一状态码规范原文——线下提供；2026-12-02 责任人追认入库，见 `reference/llm-telemetry-status.md`；详见 requirements 输入节）：
 
 | errCode                                                                                                                           | 统一码     | kind             | retryable                                    | 备注                        |
 | --------------------------------------------------------------------------------------------------------------------------------- | ------- | ---------------- | -------------------------------------------- | ------------------------- |
@@ -67,7 +67,7 @@ src/chrys/service/aixcoding/gateway_status/
 | UPSTREAM_ERROR / UPSTREAM_STREAM_ERROR / UPSTREAM_NON_2XX / UPSTREAM_GATEWAY_ERROR / STREAM_DATA_ERROR                            | 502     | server_error     | True                                         |                           |
 | CLIENT_STOP                                                                                                                       | 418     | request_rejected | False                                        | 用户主动停止                    |
 | NETWORK_ERROR                                                                                                                     | 499     | connection_lost  | False                                        | 客户端断开                     |
-| 未知 errCode                                                                                                                        | 数值码     | status_kind(数值码) | 按 kind 是否终态（复用 in_band_failure_retryable 语义） | 向前兼容 §三 建议码               |
+| 未知 errCode                                                                                                                        | 数值码     | status_kind(数值码) | 按 kind 是否终态（复用 in_band_failure_retryable 语义）；**未知 408 落 request_rejected，保守不重试**（2026-12-02 裁决，见文末 B） | 向前兼容 §三 建议码               |
 
 ## 备选方案对比
 
@@ -128,6 +128,7 @@ src/chrys/service/aixcoding/gateway_status/
 | llm-status-code-adaptation:tui-drop-retry-note-panel     | src/chrys/app/tui/widgets/chat/panel.py            | AIxCoding llm-status-code-adaptation: retry notice yields to the queue note | 1    | _remove_trailing_status | 低   | 〔上游等价能力〕上游 ChatPanel 原生提供撤重试卡片的方法时 |
 
 **增补（2026-12-01，v1.8：RUNNING 放行帧 + 排队帧原样透传 + 重试排上队取消重试展示）**：  
+方案要素（备选对比 / 对上游隐式行为的假设 / ADR 判定）、责任人裁决与 2026-12-02 评审整改见文末「增补（v1.8 + 评审整改）」节。  
 上表后 5 行为 v1.8 新增——重试卡片让位给排队横幅需要 TUI 端到端链路（纯增量、随  
 `drop_retry_note` 新方法成组出现、成组删除）。v1.8 首次触上游文件（即此 5 点）。  
 `queue_frames.py` 的 RUNNING 帧识别与 `queue_notify.py` 的原样透传均为纯定制模块内扩展  
@@ -196,3 +197,109 @@ HTTP 错误（网关直接 4xx/5xx 应答，含非流式 JsonResult 契约 B）�
 httpStatus/providerCode/requestId）；观察者只补日志留痕，不透传、不翻译、不拦截。
 **R2**：零上游文件改动，无增补。**定制点登记**：无新上游 marker；
 `gen_customizations.py --strict` 复核 0 warning。
+
+## 增补（v1.8 + 评审整改；2026-12-01 实施，2026-12-02 补全方案要素与裁决记录）
+
+> 本节连同「定制点登记预告」表后 5 行（v1.8 新增的 5 个 TUI 上游点，属 R2 清单扩面）一并呈签。
+> v1.8 的三项裁决原记录在 `../model-queue-progress/模型排队桌面端透传说明.md`（"v1.8（2026-12-01，责任人裁决）"）；
+> 本节把它们补全为方案要素（备选对比 / 对上游隐式行为的假设 / ADR 判定），并记录 2026-12-02 独立评审后的责任人裁决。
+> 实施提交：`f8ac5cf8`（实现）、`fdbbc824`（登记表补 5 锚点、等待清单刷新），经 `164a6c76` 并入当前分支。
+
+### A. v1.8 方案
+
+**背景**：线上出现 `'choices' is NoneType` 流失败。网关在数据帧之前先发一个显式放行帧
+（`event:queue_status`，`data:{"status":"RUNNING"}`：`choices` 为 null，无 `id` / `usage`，无位置字段）。
+此前的 guard 只认带位置字段的帧，放行帧被当成数据块下传，流以 invalid response 失败。
+
+**A1 放行帧识别与放行通知时机**
+
+| 方案 | 优点 | 缺点 | 结论 |
+|---|---|---|---|
+| A：只吸收放行帧、不发通知，放行信号仍是首个数据帧（v1.7 语义） | 通知时机不变 | 横幅要等到首个 token 才消失 | 否决 |
+| B：放行帧到达即发 `RELEASED_POSITION` 通知 | 横幅在放行帧消失，早于首 token；与桌面端 v1.8 口径一致 | 通知先于数据到达；无放行帧的网关退回"首个数据帧到达时发" | 采纳（责任人裁决） |
+
+实现（纯定制，`llm_queue/queue_frames.py`）：`queue_position` 严格识别该帧形状；形状变了不会被静默吞掉——
+不被识别的帧按数据块处理，流以 invalid response 显式失败。`guard_queue_frames` 吸收后立即通知，`released`
+标志保证只通知一次。
+
+**A2 排队帧原样透传**（`app/aixcoding/acp/queue_notify.py`，纯定制）
+
+| 方案 | 优点 | 缺点 | 结论 |
+|---|---|---|---|
+| 维持 v1.7：`status` 为 iCode 归一后的中文三态（排队中 / 放行 / 拒绝），拒绝帧改写为 iCode 造的字段 | 与当时的外发规范一致 | 桌面拿不到网关原词（`QUEUED` / `RUNNING`）和拒绝帧的原始字段（`code` / `message` / `traceId`）；iCode 成为排队文案的唯一口径，网关加字段就得跟着改 | 否决 |
+| 网关帧体原样 spread | 桌面按服务端原词自行渲染；网关加字段 iCode 不用改；拒绝帧错误体完整到达 | 推翻 v1.7 中文枚举契约，外发《模型排队通知协议规范》需另行升版 | 采纳（责任人裁决） |
+
+载荷 = iCode 路由键（`sessionId` 恒有；`requestId` 仅在 tracker 武装时有）+ 网关帧体。
+**同键以网关为准**：网关字段在后 spread，路由键只在网关没有发送时补位。这是 v1.8 的既定标准
+（透传说明 §3.0），责任人 2026-12-02 重申不变。无帧体的事件（tracker 造的放行、旧生产方）保留
+`QUEUED` / `RUNNING` / errCode 兜底形状；拒绝帧保证统一相位键 `status` 存在（网关体自带时以网关为准，
+缺失时以 errCode 兜底）。
+
+**A3 重试排上队后撤尾部重试卡片**（5 个 TUI 上游点，登记表后 5 行）
+
+| 方案 | 优点 | 缺点 | 结论 |
+|---|---|---|---|
+| 不处理：重试卡片与排队横幅并存 | 零上游 | 状态栏显示重试倒计时，而请求其实已排上队；卡片与横幅表达两个互相矛盾的事实 | 否决 |
+| 排队帧到达时撤尾部 `RetryMessage`，改显排队横幅 | 界面只表达"在排队"一个事实；与桌面端约定一致（透传说明 §3.1） | 新增 TUI 接线 5 点，成组出现、成组删除 | 采纳 |
+
+R1 自查：判定与移除逻辑只在 `ChatPanel.drop_retry_note`（只撤尾部 `RetryMessage`，不动其他状态卡）；
+其余 4 点是协议声明与逐层转发，不改上游既有逻辑流。显式小 diff 优于静默 patch（R1），所以这 5 点落上游
+文件，不从定制包给上游类打补丁。
+
+**对上游隐式行为的假设（v1.8）**
+
+1. 尾部的定义由 `_find_trailing_status()` 给出（越过上下文提示与中途重试卡）。撤卡与"尾部是谁"共用这一个
+   函数；上游改定义时本链路跟着变，由行为锚定测试覆盖。
+2. `RetryMessage` 是本链路唯一撤的卡。`ErrorMessage` / `InterruptedMessage` 归 `_remove_trailing_status` 管，
+   并带 `continue_stopped_turn` 副作用；两类卡互斥，本链路不触发它。
+3. 时序：kernel 先挂重试卡再等退避，然后才发下一次请求（`on_retry` 先于 `sleep(delay)`）；卡片倒计时结束后
+   留在 transcript。所以排队帧到达时重试卡还在尾部。
+4. 放行帧在回合已结束后仍会被应用，所以撤卡对放行帧也执行（handler 注释 "(or was released)"）。
+5. `RetryMessage` 的定时器在 `on_unmount` 清理，撤卡不泄漏定时器。
+
+### B. 责任人裁决记录（2026-12-02，针对独立评审）
+
+| 项 | 裁决 | 落点 |
+|---|---|---|
+| F1 未知 errCode 的兜底 | 维持 `status_kind(数值码)` + `_FINAL_KINDS`。**未知 errCode 遇 408 保守不重试**：408 既可能是网关侧超时（已知 6 个超时码可重试），也可能是排队超时这类终态（`QUEUE_TIMEOUT` 不可重试），未知码无法区分，取不自动重试、交用户判断 | 映射表末行；测试锁定 |
+| S1 `terminal_queue_rejection` | 保留为防御性回退，不删（与 self-review 结论一致）。对 SDK 抛出的异常 translate 先命中，该分支只在异常带终态 `code` 而无 dict body 时可达 | 本节；self-review.md |
+| S2 `reference/` 入库 | 追认入库：`reference/llm-telemetry-status.md`（749 行）已随 `f8ac5cf8` 入库，敏感扫描（IP / 域名 / 密钥）未命中，仓库公开 | 本文件、requirements、plan、desktop-integration 中"不入库"的表述同步更正 |
+| F2 网关帧体同键覆盖路由键 | **不改**。同键以网关为准是 v1.8 既定标准（见 A2），评审建议的"路由键恒胜出"否决。现行规范 §4.2.5 的帧只含 `position` / `queueSize`，路由键不会被覆盖 | 本节；self-review.md |
+| P2 独立评审 | v1.8 增量由另一独立 AI 评审，记录追加 self-review.md | self-review.md |
+
+### C. 评审整改清单（2026-12-02；均在 `aixcoding/` 内，无新增上游文件）
+
+| 项 | 改动 | 落点 |
+|---|---|---|
+| F5 `drop_retry_note` 零行为测试 | 补三层测试：`ChatPanel` 级（只撤尾部 `RetryMessage`，其他状态卡不动）、handler 级（先撤卡再显示排队，放行帧同样撤）、全链路（真实 `ChrysApp` + `MainScreen`，重试卡换成排队横幅且状态栏清空） | `aixcoding/tests/`（新文件） |
+| F2 | 不改代码。补一条契约锁定测试：网关帧体自带 `sessionId` / `requestId` 时以网关为准 | `aixcoding/tests/acp/test_queue_notify.py` |
+| F1 | 未知 errCode + 408 的锁定测试 | `aixcoding/tests/llm/test_gateway_status.py` |
+| S2 | 更正"不入库 / 未随本仓库分发"的表述 | `gateway_status/codes.py` 模块 docstring 一句；`desktop-integration.md` §3 注 |
+| S3 | 明示桌面端不读 `data.retryable`，可重试性由落桶的 registry 默认值决定；更正 §7.3 的归因 | `desktop-integration.md` |
+| P3 | 补 v1.8 与本次整改的验证证据、覆盖矩阵，更正两个测试名 | `verification.md`、`test-plan.md` |
+| — | 实施说明补一节 | `implementation-notes.md` |
+
+**行为锚定测试（v1.8 与整改）**
+
+- 放行帧、帧体原样透传：`test_model_queue_frames.py` 与 `test_queue_notify.py` 既有用例（真实 SDK 解析 SSE）。
+- 未知 408：真实 `translate_gateway_failure` → `classify_error`，断言 kind 为 `request_rejected` 且不可重试。
+- `drop_retry_note`：`ChatPanel` 级与全链路测试都调用真实的 `ChatPanel.drop_retry_note`、
+  `MainScreenViewAdapter.drop_retry_note` 与 `MainScreenPresenter.drop_retry_note`，不 mock 锚点本身。
+
+### D. 风险与回滚
+
+- 同键以网关为准：若网关日后在帧体里发 `sessionId` / `requestId`，到达桌面的就是网关的值。这是既定标准，
+  不是遗漏；规范变更时按 ADR 流程重估。
+- 未知 408 不重试：网关未来新增的 408 超时类 errCode 在映射表补行之前不会被自动重试。补救是在 `codes.py`
+  加一行（纯定制）。
+- 回滚：revert 对应提交即可，无数据迁移、无配置变更。
+
+### E. ADR 判定（v1.8 增量）
+
+- ① 有被否决的备选：是（A1 的 A / B；A2 的中文三态；A3 的不处理）。
+- ② 撤销代价高：A2 是——`_queue_status` 载荷词汇是对桌面端的契约，回退需两端同步。A1 / A3 否。
+- ③ 约束未来工作模式：A2 是——后来者会问为什么 v1.7 刚定的中文三态六天后废止。
+- ④ 依赖上游非公开行为：是，已在上文假设节逐条列出，锚点见登记表。
+
+→ A2 按判定应出 ADR。**责任人裁决不出**（2026-12-02）：v1.8 的决策、"同键以网关为准"及其否决备选
+已由本节 A、B 两节与《模型排队桌面端透传说明.md》承载，不另立决策记录。

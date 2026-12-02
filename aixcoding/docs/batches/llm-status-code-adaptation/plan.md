@@ -4,7 +4,12 @@
 
 ## 状态
 
-**PR #157 已建（open），带外观察增补已实施**——主交付（commit `2c407a1f`）+ CI govern 修复
+**2026-12-02：独立评审后的整改进行中，等责任人签认**——v1.8（`f8ac5cf8` / `fdbbc824`）已随特性分支
+经 `164a6c76` 并入 `main_aixcoding_cli_0.38.0_zb_1_lhc_errorCode`（合并后替身补齐 `532695ec`）。
+独立评审（CodeBuddy / GLM-5.4）的结论经第三方核查属实；责任人裁决见 design.md 文末 B 节。
+design.md 的 v1.8 增补节与新 ADR 已备好，**待责任人重签后才开始改代码**（铁律①）。
+
+此前（2026-11-30）：PR #157 已建（open），带外观察增补已实施——主交付（commit `2c407a1f`）+ CI govern 修复
 （`45b9f6ba`，登记表锚去反引号）均已推送。2026-11-30 责任人复核确认流式路径解析/透传/日志
 全齐后，口头批准方案 A 增补：带外 HTTP 错误观察（纯定制零上游，`OutbandGatewayObserver`
 + 启动任务接线），已实施并通过全部门禁（见 verification.md §9）。
@@ -30,6 +35,11 @@
 - [ ] 带外观察增补的提交推送（逐条授权）
 - [ ] PR #157 CI 全量复核（govern 修复后的重跑结果）
 - [ ] `desktop-integration.md` 随 PR 交付，桌面团队对接确认（零改动）
+- [x] **P1** 责任人重签 design.md（v1.8 增补节 + 登记表后 5 行），2026-12-02 已签；新 ADR 经责任人裁决不出（草稿已删，裁决记在 design.md 文末 E 节）
+- [ ] 实施整改（签认后）：F5 三层行为测试、F2 契约锁定测试、F1 未知 408 锁定测试、S2 表述更正、S3 对接文档更正
+- [ ] **P3** verification.md / test-plan.md / implementation-notes.md 补 v1.8 与整改记录
+- [ ] **P2** v1.8 增量由另一独立 AI 评审，记录追加 self-review.md
+- [ ] 提交并推送（git 写操作逐条授权）
 
 ## 挂起与备忘
 
@@ -40,8 +50,11 @@
 - **升级核对项（F6）**：`gateway_status/codes.py` 的 `_FINAL_KINDS` 镜像上游
   `foundation/errors/provider.py` 的 `_FINAL_IN_BAND_KINDS`——上游升级时按
   UPGRADE-RUNBOOK 核对该私有集合是否变化（anchor：in_band_failure_retryable 语义）。
-- 需求原文档（网关团队统一状态码规范）**不入库**：本地副本在批次目录 `reference/`
-  （原件在微信接收目录），仅本机开发参考；提交时排除该目录。
+- 需求原文档（网关团队统一状态码规范）**已入库**：批次目录 `reference/llm-telemetry-status.md`
+  （随 `f8ac5cf8` 入库，2026-12-02 责任人追认；此前"不入库、提交时排除"的约定作废）。
+- **已裁决不改**（2026-12-02，勿重复提议）：`terminal_queue_rejection` 保留为防御性回退（与 self-review
+  一致）；排队通知"同键以网关为准"不变（评审的"路由键恒胜出"否决，只补契约锁定测试）；未知 errCode 遇 408
+  保守不重试。详见 design.md 文末 B 节。
 - 桌面端（agent_studio_new）为独立仓库，本批次不含其任何代码改动；交接说明见
   `desktop-integration.md`（可选增强仅建议，不要求）。
 - 并行批 precautions：`llm_queue`/`client.py` 归 model-queue-client 批次，本批次对 queue_frames.py
