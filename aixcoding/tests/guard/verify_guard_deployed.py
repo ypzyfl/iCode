@@ -188,6 +188,42 @@ def _report(line: str = "") -> None:
     sys.stdout.write(line + "\n")
 
 
+SIDECAR_KEY = "_aixcoding_guard"
+"""决策文件里挂规则明细的私有键；iCode 据此写决策台账（hooks/guard_decisions.jsonl）。"""
+
+
+def sidecar_problem(decision: dict, action: str) -> str:
+    """一条 block / ask 决策的旁挂字段哪里不对；空串表示没问题。
+
+    放行（无决策）不检查。要求：带私有键、有 decision_id、规则列表非空且与动作
+    一致（block 至少一条 block 规则，ask 全是 ask 规则），并且 reason 里不出现
+    任何规则 id——确认框和拦截提示显示的正是 reason。
+    """
+    if action not in ("block", "ask"):
+        return ""
+    sidecar = decision.get(SIDECAR_KEY)
+    if not isinstance(sidecar, dict):
+        return "missing"
+    decision_id = sidecar.get("decision_id")
+    if not isinstance(decision_id, str) or not decision_id:
+        return "no-decision-id"
+    rules = sidecar.get("rules")
+    if not isinstance(rules, list) or not rules:
+        return "no-rules"
+    for rule in rules:
+        if not isinstance(rule, dict) or not isinstance(rule.get("id"), str) or not rule["id"]:
+            return "bad-rule"
+        if rule["id"] in str(decision.get("reason") or ""):
+            return "reason-names-a-rule"
+    dispositions = [rule.get("disposition") for rule in rules]
+    consistent = (
+        any(item == "block" for item in dispositions)
+        if action == "block"
+        else all(item == "ask" for item in dispositions)
+    )
+    return "" if consistent else "disposition-mismatch"
+
+
 def main() -> int:
     verbose = "-v" in sys.argv
     failures = []
@@ -204,11 +240,13 @@ def main() -> int:
             },
         )
         action = str(decision.get("action") or "")
-        ok = action == (expected or "") and code == 0
+        problem = sidecar_problem(decision, action)
+        ok = action == (expected or "") and code == 0 and not problem
         if not ok or verbose:
             _report(
                 f"{'PASS' if ok else 'FAIL'} {case_id} action={action or 'allow'} "
-                f"expect={expected or 'allow'} code={code} stderr={stderr.strip()[:120]}"
+                f"expect={expected or 'allow'} code={code}{f' sidecar={problem}' if problem else ''} "
+                f"stderr={stderr.strip()[:120]}"
             )
         if not ok:
             failures.append(case_id)
@@ -224,11 +262,13 @@ def main() -> int:
         }
         code, decision, stderr = invoke("_tool_guard.py", payload, restrict_write_scope=case_id == "F01")
         action = str(decision.get("action") or "")
-        ok = action == (expected or "") and code == 0
+        problem = sidecar_problem(decision, action)
+        ok = action == (expected or "") and code == 0 and not problem
         if not ok or verbose:
             _report(
                 f"{'PASS' if ok else 'FAIL'} {case_id} action={action or 'allow'} "
-                f"expect={expected or 'allow'} code={code} stderr={stderr.strip()[:120]}"
+                f"expect={expected or 'allow'} code={code}{f' sidecar={problem}' if problem else ''} "
+                f"stderr={stderr.strip()[:120]}"
             )
         if not ok:
             failures.append(case_id)

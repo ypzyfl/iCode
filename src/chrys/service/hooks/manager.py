@@ -511,8 +511,12 @@ class HookManager:
                 )
             except asyncio.CancelledError:
                 await self._report(self._record_confirmation(step.run_id, "interrupted"))
+                # AIxCoding guard decisions: how the ask ended (src/chrys/kernel/aixcoding/guard/decisions)
+                await _guard_decisions("answered", step.run_id, "interrupted", "cancelled")
                 raise
         await self._report(self._record_confirmation(step.run_id, result.outcome))
+        # AIxCoding guard decisions: how the ask ended (src/chrys/kernel/aixcoding/guard/decisions)
+        await _guard_decisions("answered", step.run_id, result.outcome, result.end_reason)
         if result.outcome == "approved":
             return True
         if result.outcome == "invalidated":
@@ -637,6 +641,8 @@ class HookManager:
             exit_code=result.exit_code,
             timed_out=result.timed_out,
         )
+        # AIxCoding guard decisions: the run's block/ask with what it checked (src/chrys/kernel/aixcoding/guard/decisions)
+        await _guard_decisions("run_ended", hook, dispatch.operation, envelope, run.run_id, result, effect, applied)
         return _BlockingStep(run_id=run.run_id, ask=ask, args_changed=args_changed)
 
     # ── runs ─────────────────────────────────────────────────────────
@@ -1682,3 +1688,14 @@ def _passed(operation: HookOperation, decision: HookDecision) -> HookDecision:
     if not operation.mark_checked(operation.revision):
         decision.invalidated = True
     return decision
+
+
+# AIxCoding guard decisions: lazy bridge into the customization package (src/chrys/kernel/aixcoding/guard/decisions)
+async def _guard_decisions(moment: str, /, *facts: Any) -> None:
+    """Hand a blocking run's block or ask, or an ask's end, to the guard's decision log; never raises."""
+    try:
+        from chrys.kernel.aixcoding.guard import decisions
+
+        await decisions.note(moment, *facts)
+    except Exception:
+        logger.debug("Noting a guard decision failed", exc_info=True)
