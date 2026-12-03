@@ -151,3 +151,60 @@ def test_queue_full_rejection_is_sent_undeduped() -> None:
         assert payload["status"] == "QUEUE_FULL"
         # A refusal ends any queued view, so a later position announces afresh.
         confirm_queue_status(server, "s1", event)
+
+
+def test_forwarded_queue_status_logs_wire_time(detail_records: list[Any]) -> None:
+    """A landed notification is stamped with the wire-landed time in the shared detail volume (v1.9)."""
+    from datetime import datetime
+
+    from chrys.app.aixcoding.acp.queue_notify import confirm_queue_status, queue_status_payload
+
+    server = _Server()
+    event = _event()
+    assert queue_status_payload(server, "s1", event) is not None
+    confirm_queue_status(server, "s1", event)
+
+    line = next(record.getMessage() for record in detail_records if "queue_status 已转发" in record.getMessage())
+    assert "sessionId=s1" in line
+    assert "requestId=req-1" in line
+    assert "status=QUEUED" in line
+    assert "position=2" in line
+    stamp = line.split("转发时间=")[1].split("）")[0]
+    assert datetime.fromisoformat(stamp).utcoffset() is not None
+
+
+def test_rejection_forward_logs_wire_time(detail_records: list[Any]) -> None:
+    """A refusal that lands carries its own forward stamp, named by its errCode."""
+    from chrys.app.aixcoding.acp.queue_notify import confirm_queue_status, queue_status_payload
+
+    server = _Server()
+    event = _event(
+        position=-1,
+        queue_size=0,
+        rejected="QUEUE_FULL",
+        reject_message="模型排队已满，请稍后重试",
+        trace_id="trace-1",
+        raw={"code": "QUEUE_FULL", "message": "模型排队已满，请稍后重试", "traceId": "trace-1"},
+    )
+    assert queue_status_payload(server, "s1", event) is not None
+    confirm_queue_status(server, "s1", event)
+
+    line = next(record.getMessage() for record in detail_records if "queue_status 已转发" in record.getMessage())
+    assert "status=QUEUE_FULL" in line
+    assert "position=-1" in line
+    assert "转发时间=" in line
+
+
+def test_deduped_frame_never_gets_a_wire_time(detail_records: list[Any]) -> None:
+    """A suppressed heartbeat sends nothing and is never confirmed, so it takes no stamp."""
+    from chrys.app.aixcoding.acp.queue_notify import confirm_queue_status, queue_status_payload
+
+    server = _Server()
+    event = _event()
+    assert queue_status_payload(server, "s1", event) is not None
+    confirm_queue_status(server, "s1", event)
+    stamped = len([record for record in detail_records if "queue_status 已转发" in record.getMessage()])
+
+    # The server sends nothing for the suppressed repeat, so confirm never runs for it.
+    assert queue_status_payload(server, "s1", event) is None
+    assert len([record for record in detail_records if "queue_status 已转发" in record.getMessage()]) == stamped

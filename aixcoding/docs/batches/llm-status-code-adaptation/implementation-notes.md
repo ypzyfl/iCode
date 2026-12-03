@@ -240,3 +240,50 @@ iCode 的识别入口就是挂在异常上的这个 body。
 - TUI：重试请求排上队后（排队帧到达 `on_queue_status`），撤尾部 `RetryMessage` 卡片并清状态栏
   重试倒计时，改显排队横幅（`ChatPanel.drop_retry_note` → ports/presenter/view_adapter 链新增）。
 - 桌面端：无需新增通知——透传的 `QUEUED`/`RUNNING` 帧即取消重试横幅的信号（§3.1 配套约定）。
+
+## 8. v1.9 追加（2026-12-03，签认后实施）：排队帧接收/转发时间落盘 + QUEUE_FULL 收到即推
+
+> 分支 `feat/queue_datelog_disk`；design「增补（v1.9）」节（含 R2 扩面 1 行 + ADR 不出裁决，已签认）。
+> 动机：①排队显示慢/位置不对的定位需要对比「iCode 收到 → iCode 经 ACP 转发 → 桌面收到」三个时刻，
+> 前两者此前没有显式落盘记录（时间只在 logging asctime 里，转发侧完全没有）；②QUEUE_FULL 可重试
+> 退避窗口内桌面只收得到 `chrys/retry_attempt`（未渲染则像卡死），责任人裁决「收到即推」。
+
+### 8.1 时间戳落盘（方案 A：复用 ADR-0017 detail 通道）
+
+- 格式：`datetime.now().astimezone().isoformat(timespec="milliseconds")`，例
+  `2026-12-03T15:04:05.123+08:00`（`queue_frames.queue_timestamp()`，本地墙钟，与 asctime 同源；
+  网关帧本身不带时间字段，服务端时刻无从记录）。
+- 接收侧（`llm_queue/`，既有行追加字段、零新增行）：
+  - `queue_cancel.py` tracker 三类行：`网关拒绝排队请求：code=…（request_id=…，接收时间=…）`、
+    `网关已放行排队请求（request_id=…，接收时间=…）`、`网关排队：position=… queueSize=…（request_id=…，接收时间=…）`；
+  - `queue_frames.py` guard 心跳行（DEBUG）：`网关排队心跳：position=…（第 N 帧，接收时间=…）`。
+- 转发侧（`app/aixcoding/acp/queue_notify.py`）：`confirm_queue_status` 在 `ext_notification` await
+  成功后记一行 `queue_status 已转发：sessionId=… requestId=… status=… position=…（转发时间=…）`——
+  同卷 `aixcoding.detail.log`，一个文件 grep 出完整「接收 → 转发」时间线；被去重抑制的帧不发也不记。
+- 查看方法（同 §6）：`<config_dir>/aixcoding-logs/aixcoding.detail.log`
+  `rg "接收时间=|转发时间="`；轮转 1MB×3。
+
+### 8.2 QUEUE_FULL 收到即推（design A3，责任人裁决）
+
+- `queue_frames.py` 翻译分支：`QUEUE_FULL` 在 raise 交给 wire 重试退避**之前**，先发
+  `rejected` 事件（与 `QUEUE_TIMEOUT` 同构：网关体原样 + reject_message + traceId）→ 经既有
+  bus/ACP 拒绝透传分支到桌面 `_queue_status`（`status: QUEUE_FULL`，不去重，每次尝试各一帧）。
+  时序保证：bus `publish()` 内联 await，拒绝帧先于同次失败的 `chrys/retry_attempt`。
+- `QUEUE_TIMEOUT` 既有推送不变；`QUEUE_CANCELLED` 维持不发（用户主动取消）。
+- TUI 防闪烁（R2 扩面 1 行，`event_handlers.py::on_queue_status`）：可重试拒绝
+  （`gateway_status.codes.verdict_for(event.rejected, None).retryable`）直接返回——重试请求没排上队，
+  撤卡会与紧随 `on_retry` 的重挂相冲；终态拒绝维持既有撤卡行为。
+- wire 交接文档同批升版：`desktop-wire-reference.md`（§0.4/§1④/§4/§5.2/§6/§7.6/§10）、
+  《模型排队桌面端透传说明.md》v1.9 节（并解除 2026-11-25 的「重试耗尽才发」延期——原延期理由是
+  挂点在 kernel 热点，现落定制 guard，不触上游）、《模型排队通知协议规范.md》§4.7。
+
+### 8.3 测试（aixcoding/tests，9 例）
+
+- 推送：`test_queue_full_translates_but_stays_retryable`（扩展：on_status 先收拒绝再 raise）、
+  `test_queue_full_rejection_is_sent_undeduped`、TUI 两例（可重试拒绝不撤卡 / 终态维持）。
+- 时间戳：`test_queue_status_lines_carry_reception_timestamp`（首帧/心跳/放行三类行）、
+  `test_rejection_line_carries_reception_timestamp`、
+  `test_forwarded_queue_status_logs_wire_time` / `test_rejection_forward_logs_wire_time` /
+  `test_deduped_frame_never_gets_a_wire_time`（`tests/acp/` 新增 conftest 镜像 detail 夹具）。
+- 生成物：`trajectory_wait_manifest.json` 刷新——重开 1 wait（QUEUE_FULL 的 `await _notify`），
+  规则与既有 `_notify` 委托条目一致（fail-closed `unresolved`），已逐条复核。

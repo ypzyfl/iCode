@@ -28,7 +28,10 @@ completion chunk for the caller:
   llm-status-code-adaptation). Received means pushed (design v1.9 A3): a
   ``QUEUE_FULL`` refusal announces itself to the frontends too, before the
   raise hands the call to the wire retry lane, so a client that renders no
-  retry notice still sees the queue state instead of a silent window.
+  retry notice still sees the queue state instead of a silent window. The
+  timeline lines name the local moment each frame was received
+  (:func:`queue_timestamp`, v1.9) so the ACP forward side's stamps can be
+  joined against them.
 
 Known diagnostic gap: a stream that carries only position frames and then ends
 makes the caller report "ended without any events", because absorbed frames set
@@ -43,6 +46,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from chrys.foundation.errors import ProviderResponseError
@@ -101,6 +105,18 @@ class QueueStatus:
 
 RELEASED_POSITION: Final = -1
 """The position reported once, when the first data chunk ends the queue wait."""
+
+
+def queue_timestamp() -> str:
+    """The local wall-clock stamp the queue timeline lines carry (design v1.9).
+
+    ISO-8601 with the local offset at millisecond precision, e.g.
+    ``2026-12-03T15:04:05.123+08:00`` — the same clock ``logging``'s asctime
+    reads, so a line's explicit stamp and its file-line time agree. The
+    gateway's frames carry no time of their own, so this is the moment iCode
+    received (or, on the forward side, sent) the frame.
+    """
+    return datetime.now().astimezone().isoformat(timespec="milliseconds")
 
 
 def queue_position(chunk: object) -> QueueStatus | None:
@@ -374,10 +390,11 @@ async def guard_queue_frames(
             _detail_logger.info("网关排队帧（解析后）：%s", _chunk_summary(chunk))
         else:
             _detail_logger.debug(
-                "网关排队心跳：position=%d queueSize=%d（第 %d 帧），解析后：%s",
+                "网关排队心跳：position=%d queueSize=%d（第 %d 帧，接收时间=%s），解析后：%s",
                 status.position,
                 status.queue_size,
                 absorbed,
+                queue_timestamp(),
                 _chunk_summary(chunk),
             )
         report_wire_progress()

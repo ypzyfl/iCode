@@ -164,3 +164,48 @@ uv run pytest aixcoding/tests -m "not integration and not gc_calibration" -q
   非存量失败 0。
 uv run ruff check / format --check（全部变更文件）→ 全绿
 ```
+
+### 11. v1.9（2026-12-03，分支 `feat/queue_datelog_disk`）：时间戳落盘 + QUEUE_FULL 收到即推
+
+**统一入口**（真实执行；Summary 块为准）：
+
+```
+uv run python aixcoding/tools/verify.py --smart --paths <9 个变更路径>
+→ Summary: FAILED (exit 1)
+  tests         5013 passed, 74 skipped (exit 0)
+  architecture  7 failed, 736 passed, 2 skipped (exit 1)
+  custom        37 failed, 1272 passed, 72 skipped (exit 1)
+```
+
+**失败全部取证为存量环境/并行偶发，与本批改动零交集**（本批变更面：queue_frames / queue_cancel /
+queue_notify / event_handlers 守卫 + aixcoding 测试 3 文件 + acp conftest + 等待清单生成物）：
+
+| 族 | 数量 | 机制（取证方式） | 与本批关系 |
+|---|---|---|---|
+| `tests/architecture/test_hygiene_test_source_rules.py::test_screen_wait_guard_rejects_a_type_only_wait` | 7 | 守卫报错信息打印 Windows 分隔符 `tests\test_bad.py`，测试正则期望 POSIX `tests/test_bad\.py`；被测文件为守卫自建的合成 tmp 文件 | 零交集；单跑 `-n0` 复现一致（上游守卫 Windows 存量） |
+| `aixcoding/tests/internal_installer/…`（`[pwsh]` 变体） | ~30 | 本机缺 PowerShell 7（pwsh），仅存 Windows PowerShell 5.1——v1.8 时代已记录的存量族（当时 27 个，参数化数量随版本漂移） | 零交集 |
+| `aixcoding/tests/telemetry/test_binary_cd.py`（6 平台参数） | 6 | Git Bash 路径探测——已记录的存量族 | 零交集 |
+| `aixcoding/tests/tools/test_cd_release_versions.py` | 4 | `bash: zip: command not found`（exit 127）——本机 Git Bash 缺 `zip`；新取证的环境族（与 binary_cd 同属 Git Bash 工具链缺口），补记 plan.md 环境注记 | 零交集 |
+| `aixcoding/tests/telemetry/test_entrypoints.py::test_tui_restore_fork_and_rollback_replay_only_report_new_execution` | 2（仅并行轮） | **单跑 `-n0` passed**——xdist 满载并行偶发（TUI restore/fork 遥测路径，非本批路径）；单独复跑验证轮未再现 | 零交集；观察记录，不设隔离 |
+
+**本批直接证据**（全部真实执行）：
+
+```
+uv run pytest aixcoding/tests/llm/test_model_queue_frames.py \
+  aixcoding/tests/acp/test_queue_notify.py aixcoding/tests/llm/test_model_queue_progress.py -q
+→ 59 passed in 8.60s
+uv run pytest tests/architecture/test_trajectory_wait_inventory.py -q   （清单刷新前）
+→ 1 failed（重开 1 wait + 3 行号漂移，守卫给出刷新命令）
+uv run python -m tests.support.trajectory_wait_inventory
+→ 3247 waits, 7 reopened；git diff 仅 +1 行：QUEUE_FULL 分支的 `await _notify`，
+  规则与既有 4 条 `_notify` 委托条目一致（unresolved），逐条复核
+uv run pytest tests/architecture/test_trajectory_wait_inventory.py -q   （刷新后）
+→ 57 passed
+uv run ruff check / ruff format --check（8 个变更文件）→ All checks passed / 9 files already formatted
+uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys → All checks passed ×3
+```
+
+验收标准对照（requirements v1.9 三组）：接收每帧显式时间（3 行 + 心跳行，测试断言可解析且带时区）、
+转发成功显式时间（confirm 锚点，去重不记有锁定）、QUEUE_FULL 收到即推且早于 retry_attempt
+（guard 扩展用例 + 时序由 bus 内联契约保证，测试锁定先于 raise）——全部达成；既有行文案与
+wire 既有字段零变化（追加式字段 + 既有 59 例回归）。

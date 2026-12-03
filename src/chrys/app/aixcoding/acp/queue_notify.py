@@ -28,12 +28,22 @@ the same ``status`` vocabulary the server uses.
 
 Design: ``aixcoding/docs/batches/model-queue-progress/design.md`` (v1.3 C, v1.4
 to v1.7); verbatim contract: ``aixcoding/docs/batches/llm-status-code-adaptation``.
+Every notification that actually lands is stamped with the wire-landed local
+time (v1.9, ``confirm_queue_status``): the stamp goes to the same detail volume
+the reception side uses, so one file holds the whole recv→forward timeline.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Final
 from weakref import WeakKeyDictionary
+
+from chrys.service.aixcoding.llm_queue.queue_frames import queue_timestamp
+
+_detail_logger = logging.getLogger("aixcoding.detail.llm_queue")
+"""File-only technical channel (ADR-0017): the same volume the queue frames'
+reception lines write, so the recv→forward timeline greps from one file."""
 
 _STATUS_QUEUED: Final = "QUEUED"
 _STATUS_RELEASED: Final = "RUNNING"
@@ -102,6 +112,20 @@ def queue_status_payload(server: Any, session_key: str, event: Any) -> dict[str,
 
 def confirm_queue_status(server: Any, session_key: str, event: Any) -> None:
     """Record a landed position notification: a failed send must retry."""
+    # Landed means stamped (design v1.9): the caller runs this only after the
+    # ``ext_notification`` await succeeded, so this is the wire-landed time —
+    # a suppressed (deduped) frame sends nothing and is never confirmed, so it
+    # never gets a stamp.
+    _detail_logger.info(
+        # Full-width punctuation is this module's established Chinese log style;
+        # the exemption stays line-level (same as kernel/aixcoding/queue_progress.py).
+        "queue_status 已转发：sessionId=%s requestId=%s status=%s position=%d（转发时间=%s）",  # noqa: RUF001
+        session_key,
+        event.request_id,
+        event.rejected if event.rejected is not None else (_STATUS_RELEASED if event.position < 0 else _STATUS_QUEUED),
+        event.position,
+        queue_timestamp(),
+    )
     states = _STATES.get(server)
     if states is not None and event.position >= 0 and event.rejected is None:
         states[session_key] = (event.request_id, event.position)
