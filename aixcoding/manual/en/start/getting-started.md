@@ -32,20 +32,20 @@ chmod +x ./aixcoding-cli
 
 The Linux x86-64 package requires glibc 2.17 or later, and the ARM64 package requires glibc 2.18 or later. Distributions that provide only musl, such as Alpine Linux, are not supported by the prebuilt packages.
 
-The HTTP download root is `http://22.189.54.139/aixcoding/file/aixcoding`, which maps to the server directory `/homepage/aixcoding/`. The root holds `install.sh` and `install.ps1`; `channels/cli/prod.txt` and `channels/cli/test.txt` each hold one line with a full version number, and the packages are stored under `releases/cli/<full-version>/`. No FTP credentials are needed. macOS and Linux users can run the same command; the script detects the platform automatically and creates the `aixcoding` start command:
+The download root address is `http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding`. macOS and Linux users can run the same command:
 
 ```bash
-curl -fsSL -o install.sh 'http://22.189.54.139/aixcoding/file/aixcoding/install.sh' && bash install.sh
+curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash
 ```
 
-By default the production package is installed; to install a test build, run `bash install.sh --channel test`. The CD pipeline uploads each platform's binary artifact separately and does not package the install scripts. Place the two install scripts in the HTTP root manually, put each platform's artifact ZIP under `releases/cli/<full-version>/`, and write the full version number into the matching channel file; the build wheel does not need to be uploaded to the HTTP mirror. If only Linux is built, the artifacts contain only the Linux binary package. The five platform package names are listed in the README installation table.
+By default the production package is installed; to install a test build, run `bash install.sh --channel test`.
 
 ### Windows
 
 In PowerShell, run the following command to install the current Windows x86-64 package from the production channel:
 
 ```powershell
-irm 'http://22.189.54.139/aixcoding/file/aixcoding/install.ps1' | iex
+irm http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.ps1 | iex
 ```
 
 To install a test build, run `$env:AIXCODING_CHANNEL='test'` first, then run the command above. The installer attempts to add AIxCoding-CLI to the current user's `PATH`. Open a new terminal after installation.
