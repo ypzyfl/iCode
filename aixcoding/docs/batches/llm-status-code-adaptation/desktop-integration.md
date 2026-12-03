@@ -44,7 +44,8 @@ iCode 作为网关的客户端，本次改造后会把网关声明的**数值统
 | 499 | 失败 | `NETWORK_ERROR` | 客户端网络异常断开 |
 | 502 | 失败 | `STREAM_DATA_ERROR` / `UPSTREAM_ERROR` / `UPSTREAM_STREAM_ERROR` 等 | 上游服务调用失败 / 上游流式请求失败 |
 
-> 网关侧完整规范由网关团队线下提供（未随本仓库分发）；客户端适配以 iCode 仓库
+> 网关侧完整规范**已入库**：`aixcoding/docs/batches/llm-status-code-adaptation/reference/llm-telemetry-status.md`
+>（2026-12-02 责任人追认）；客户端适配以 iCode 仓库
 > `src/chrys/service/aixcoding/gateway_status/codes.py` 的映射表为入库事实源。
 
 ## 4. 桌面端零改动下的实际行为（现状逻辑推演，无新增分支）
@@ -187,7 +188,10 @@ httpStatusFromDetails(details) = 502 → HTTP_STATUS_TO_FAILURE 无 502 行
 ```
 
 桌面读取：`httpStatus=403` 命中 `HTTP_STATUS_TO_FAILURE[403] = 'auth.required'` →
-权限文案桶；`retryable=false` → 无重试按钮；`requestId` 缺失即不出现（该错误帧无 traceId）。
+权限文案桶。**注意归因（更正，2026-12-02 整改 S3）**：重试按钮的有无不读 `data.retryable`
+——桌面端按落桶结果的 registry 默认 `retryable` 决定（`auth.required` 桶默认 false → 无重试按钮，
+结果上与本例一致）；`data.retryable` 只是 iCode 给出的语义参考，桌面现版不消费。
+`requestId` 缺失即不出现（该错误帧无 traceId）。
 
 ### 7.4 场景四：非网关错误（对照——三字段不出现）
 

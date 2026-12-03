@@ -163,6 +163,29 @@ async def test_unknown_err_code_falls_back_to_status_kind() -> None:
     assert upstream.retryable is True
 
 
+async def test_unknown_err_code_at_408_is_not_retryable() -> None:
+    """An unknown errCode riding 408 conservatively never auto-retries (owner ruling 2026-12-02).
+
+    408 covers both the gateway's six retryable timeout codes and terminal
+    queue rejections such as ``QUEUE_TIMEOUT``; an unknown errCode cannot tell
+    them apart, so the fallback kind (``request_rejected``, a final kind) must
+    keep the classifier from retrying it.
+    """
+    from chrys.foundation.errors import classify_error, is_retryable
+    from chrys.foundation.errors.kinds import ErrorKind
+    from chrys.service.aixcoding.gateway_status import translate_gateway_failure
+
+    translated = translate_gateway_failure(_gateway_error({"code": 408, "err_code": "FUTURE_TIMEOUT", "message": "m"}))
+    assert translated is not None
+    assert translated.kind is ErrorKind.REQUEST_REJECTED
+    assert translated.retryable is False
+
+    # The classifier — the real retry lane's judge — agrees with the table.
+    verdict = classify_error(translated)
+    assert verdict.kind is ErrorKind.REQUEST_REJECTED
+    assert is_retryable(translated) is False
+
+
 async def test_queue_rejection_frame_carries_the_unified_code() -> None:
     """The queue rejection shape (string code, traceId) translates with its trace attached."""
     from chrys.service.aixcoding.gateway_status import read, translate_gateway_failure

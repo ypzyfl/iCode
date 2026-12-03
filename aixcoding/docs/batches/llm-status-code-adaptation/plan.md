@@ -4,6 +4,15 @@
 
 ## 状态
 
+**2026-12-03：新需求进入并获裁决（排队帧时间落盘 + 排队拒绝收到即推）**——分支 `feat/queue_datelog_disk`（责任人指令创建）。
+已呈开工判定单；责任人同日裁决：**QUEUE_TIMEOUT 与 QUEUE_FULL 收到即经 ACP 推送桌面端**（否则桌面拿不到状态会误判卡死）。
+按裁决起草 v1.9：requirements / design 增补节 / test-plan / 本清单；**责任人已签认 design v1.9（2026-12-03，确认日期落盘）**，
+含 R2 扩面 1 行（`event_handlers.py::on_queue_status` 守卫）与 ADR 裁决（A3 wire 词表扩面**不出 ADR**，随签认生效）。
+已实施：登记 2 行、QUEUE_FULL 收到即推、接收/转发两侧时间戳、TUI 防闪烁守卫、行为锚定测试（3 文件 9 例）、
+等待清单刷新（重开 1 wait，`unresolved` 与既有 `_notify` 条目同规）、wire 交接文档升版 3 份。
+门禁：ruff / format / ty 三平台全绿；verify.py --smart 见 verification.md。
+**提交推送待逐条授权**；v1.8 整改（F5/F2/F1/S2/S3/P2/P3）仍按 2026-12-02 签认排队执行。
+
 **2026-12-02：独立评审后的整改进行中，等责任人签认**——v1.8（`f8ac5cf8` / `fdbbc824`）已随特性分支
 经 `164a6c76` 并入 `main_aixcoding_cli_0.38.0_zb_1_lhc_errorCode`（合并后替身补齐 `532695ec`）。
 独立评审（CodeBuddy / GLM-5.4）的结论经第三方核查属实；责任人裁决见 design.md 文末 B 节。
@@ -36,10 +45,27 @@ design.md 的 v1.8 增补节与新 ADR 已备好，**待责任人重签后才开
 - [ ] PR #157 CI 全量复核（govern 修复后的重跑结果）
 - [ ] `desktop-integration.md` 随 PR 交付，桌面团队对接确认（零改动）
 - [x] **P1** 责任人重签 design.md（v1.8 增补节 + 登记表后 5 行），2026-12-02 已签；新 ADR 经责任人裁决不出（草稿已删，裁决记在 design.md 文末 E 节）
-- [ ] 实施整改（签认后）：F5 三层行为测试、F2 契约锁定测试、F1 未知 408 锁定测试、S2 表述更正、S3 对接文档更正
-- [ ] **P3** verification.md / test-plan.md / implementation-notes.md 补 v1.8 与整改记录
-- [ ] **P2** v1.8 增量由另一独立 AI 评审，记录追加 self-review.md
+- [x] 实施整改（签认后）：F5 三层行为测试、F2 契约锁定测试、F1 未知 408 锁定测试、S2 表述更正、S3 对接文档更正
+      ——2026-12-03 完成，含一轮范围调整：F5 的全链路层（真实 ChrysApp）按责任人指令（"尽快出测试包"）
+      收缩，先落 ChatPanel 级 + handler 级两层（`aixcoding/tests/tui/test_queue_status_retry_card_chain.py`），
+      全链路层挂后续补齐；F2/F1/S2/S3 全量完成（85 passed / ruff / ty 三平台绿）
+- [ ] **P3** verification.md / test-plan.md / implementation-notes.md 补 v1.8 整改证据（部分：test-plan 已记收缩，verification 证据随测试包验证补）
+- [ ] **P2** v1.8 增量由另一独立 AI 评审，记录追加 self-review.md —— 2026-12-03 快速评审已记（见 self-review.md 追加节，完整评审待测试包联调后补）
 - [ ] 提交并推送（git 写操作逐条授权）
+- [x] **v1.9** 责任人签认 design.md「增补（v1.9，草案待签认）」节（含 R2 扩面 1 行 + A3 的 ADR 裁决呈请），2026-12-03 确认日期落盘
+- [x] **v1.9** 登记：design 登记预告表 + R2 表加 `tui-keep-retry-card-on-retryable-rejection`（event_handlers.py）
+- [x] **v1.9** 实施·接收侧时间戳：`queue_cancel.py` tracker 三类行 + `queue_frames.py` 心跳行追加 `接收时间=<ISO>`
+- [x] **v1.9** 实施·转发侧时间戳：`queue_notify.py` 新增 detail logger（`aixcoding.detail.llm_queue`）+
+      `confirm_queue_status` 记 `转发时间=<ISO>`
+- [x] **v1.9** 实施·QUEUE_FULL 收到即推：`queue_frames.py` 翻译分支 raise 前发 `rejected` 事件（与 QUEUE_TIMEOUT 同构）
+- [x] **v1.9** 实施·TUI 防闪烁：`event_handlers.py::on_queue_status` 可重试拒绝守卫（`verdict_for` 判定）
+- [x] **v1.9** 行为锚定测试（test-plan v1.9 矩阵：时间戳 4 项 + 收到即推 5 项）+ 既有回归（3 文件 59 passed）
+- [x] **v1.9** wire 交接文档升版：desktop-wire-reference.md（§0/§1④/§4/§5.2/§6/§7.6/§10）+ 透传说明 v1.9 节 +
+      协议规范 §4.7 时机修订
+- [x] **v1.9** 验证（verify.py --smart）与 verification.md 补记——Summary FAILED (exit 1)，失败全部取证为
+      存量环境族（Windows 路径分隔符守卫 ×7、缺 pwsh ~30、Git Bash 路径/zip ×10）与 xdist 并行偶发 ×2
+      （单跑复绿），与本批零交集；本批直接证据全绿（59 passed / 清单守卫 57 passed / ruff / ty 三平台）
+- [ ] **v1.9** 提交并推送（git 写操作逐条授权）
 
 ## 挂起与备忘
 
@@ -59,6 +85,9 @@ design.md 的 v1.8 增补节与新 ADR 已备好，**待责任人重签后才开
   `desktop-integration.md`（可选增强仅建议，不要求）。
 - 并行批 precautions：`llm_queue`/`client.py` 归 model-queue-client 批次，本批次对 queue_frames.py
   的扩展在该文件内追加，不改其既有逻辑分支。
-- 环境注记：本机缺 pwsh（27 个 internal_installer 定制测试红）与 WorkBuddy 沙箱
-  safe-delete 守卫（上游若干临时文件类测试红）为存量环境限制，与本批次无关；
-  另 verify.py 经管道调用时 tail 会吃掉真实退出码，以 Summary 为准。
+- 环境注记：本机缺 pwsh（internal_installer `[pwsh]` 定制测试红，数量随参数化漂移）、Git Bash 工具链缺口
+  （telemetry binary_cd 路径探测 + `test_cd_release_versions` 的 `zip: command not found`，2026-12-03 取证）
+  与 WorkBuddy 沙箱 safe-delete 守卫（上游若干临时文件类测试红）为存量环境限制，与本批次无关；
+  另上游守卫 `test_screen_wait_guard_rejects_a_type_only_wait`（7 例）在 Windows 因报错信息用 `\` 而正则
+  期望 `/` 恒红（合成 tmp 文件，2026-12-03 单跑复现）；`test_entrypoints` 的 restore/fork 遥测两例在
+  xdist 满载下偶发红、单跑复绿（观察记录，未设隔离）。verify.py 经管道调用时 tail 会吃掉真实退出码，以 Summary 为准。
