@@ -25,7 +25,10 @@ completion chunk for the caller:
   a gateway failure is re-raised unchanged. A retried request that queues
   again announces itself through these same queue frames, so the frontends
   swap their retry notice for the queue position (design:
-  llm-status-code-adaptation).
+  llm-status-code-adaptation). Received means pushed (design v1.9 A3): a
+  ``QUEUE_FULL`` refusal announces itself to the frontends too, before the
+  raise hands the call to the wire retry lane, so a client that renders no
+  retry notice still sees the queue state instead of a silent window.
 
 Known diagnostic gap: a stream that carries only position frames and then ends
 makes the caller report "ended without any events", because absorbed frames set
@@ -271,6 +274,23 @@ async def guard_queue_frames(
                         ),
                     )
                 if gateway.code == "QUEUE_FULL":
+                    # Received means pushed (owner decision 2026-12-03, design v1.9
+                    # A3): the wire lane backs off next, and a frontend that shows
+                    # no retry notice would otherwise sit silent for the whole
+                    # window. Same shape as the QUEUE_TIMEOUT notice; every
+                    # attempt's refusal goes out (the ACP rejection branch never
+                    # dedupes), and a user-cancelled request stays unnotified.
+                    await _notify(
+                        on_status,
+                        QueueStatus(
+                            position=RELEASED_POSITION,
+                            queue_size=0,
+                            rejected=gateway.code,
+                            reject_message=_string_field(exc, "message"),
+                            trace_id=_trace_id(exc),
+                            raw=body,
+                        ),
+                    )
                     _detail_logger.info(
                         "网关队列已满（QUEUE_FULL），交由 wire 重试通道退避；响应解析：%s",
                         _exception_summary(exc),

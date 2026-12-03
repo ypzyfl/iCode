@@ -207,11 +207,16 @@ async def test_queue_full_translates_but_stays_retryable() -> None:
     from chrys.foundation.errors import ProviderResponseError, is_retryable
     from chrys.foundation.errors.kinds import ErrorKind
     from chrys.service.aixcoding.gateway_status import read
-    from chrys.service.aixcoding.llm_queue import guard_queue_frames
+    from chrys.service.aixcoding.llm_queue import RELEASED_POSITION, guard_queue_frames
+
+    statuses: list[Any] = []
+
+    async def on_status(status: Any) -> None:
+        statuses.append(status)
 
     error = _api_error("QUEUE_FULL")
     with pytest.raises(ProviderResponseError) as caught:
-        async for _ in guard_queue_frames(_failing(error)):
+        async for _ in guard_queue_frames(_failing(error), on_status=on_status):
             pass
 
     translated = caught.value
@@ -221,6 +226,13 @@ async def test_queue_full_translates_but_stays_retryable() -> None:
     carrier = read(translated)
     assert carrier is not None
     assert carrier.status == 429
+    # Received means pushed (v1.9 A3): the refusal reaches the frontends before
+    # the raise hands the call to the wire retry lane.
+    assert [(status.position, status.rejected) for status in statuses] == [(RELEASED_POSITION, "QUEUE_FULL")]
+    refusal = statuses[0]
+    assert refusal.reject_message == "gateway rejected the request"
+    assert refusal.trace_id == "trace-1"
+    assert refusal.raw == {"code": "QUEUE_FULL", "message": "gateway rejected the request", "traceId": "trace-1"}
 
 
 async def test_non_queue_error_passes_through_the_guard_unchanged() -> None:
@@ -306,6 +318,59 @@ async def test_rejection_body_is_logged(detail_records: list[logging.LogRecord])
 
     messages = [record.getMessage() for record in detail_records]
     assert any("响应解析" in message and "trace-1" in message for message in messages)
+
+
+async def test_queue_status_lines_carry_reception_timestamp(detail_records: list[logging.LogRecord]) -> None:
+    """The tracker's first-frame and release lines and the guard's heartbeat line name the moment received.
+
+    v1.9: the stamps land in the detail volume as ISO-8601 with the local
+    offset, so the ACP forward side's stamps join against them.
+    """
+    from datetime import datetime
+
+    from chrys.service.aixcoding.llm_queue import QueueRequestTracker, guard_queue_frames
+
+    tracker = QueueRequestTracker(request_id="rid-1", model="m", endpoint=None, token="k")
+
+    async def chunks() -> AsyncIterator[Any]:
+        yield _queue_chunk(2, 5)
+        yield _queue_chunk(1, 4)
+        yield _release_chunk()
+        yield _data_chunk("hi")
+
+    forwarded = [chunk async for chunk in guard_queue_frames(chunks(), on_status=tracker.observing(None))]
+    assert len(forwarded) == 1
+
+    stamped: set[str] = set()
+    for record in detail_records:
+        message = record.getMessage()
+        for marker in ("网关排队：position=", "网关排队心跳：position=", "网关已放行排队请求（request_id="):
+            if marker not in message:
+                continue
+            assert "接收时间=" in message
+            stamp = message.split("接收时间=")[1].split("）")[0]
+            assert datetime.fromisoformat(stamp).utcoffset() is not None
+            stamped.add(marker)
+    assert stamped == {"网关排队：position=", "网关排队心跳：position=", "网关已放行排队请求（request_id="}
+
+
+async def test_rejection_line_carries_reception_timestamp(detail_records: list[logging.LogRecord]) -> None:
+    """The tracker's rejection line names the moment the refusal arrived (v1.9)."""
+    from datetime import datetime
+
+    from chrys.foundation.errors import ProviderResponseError
+    from chrys.service.aixcoding.llm_queue import QueueRequestTracker, guard_queue_frames
+
+    tracker = QueueRequestTracker(request_id="rid-1", model="m", endpoint=None, token="k")
+
+    with pytest.raises(ProviderResponseError):
+        async for _ in guard_queue_frames(_failing(_api_error("QUEUE_TIMEOUT")), on_status=tracker.observing(None)):
+            pass
+
+    line = next(record.getMessage() for record in detail_records if "网关拒绝排队请求" in record.getMessage())
+    assert "request_id=rid-1" in line
+    stamp = line.split("接收时间=")[1].split("）")[0]
+    assert datetime.fromisoformat(stamp).utcoffset() is not None
 
 
 async def test_queue_frame_logs_name_the_request_id(detail_records: list[logging.LogRecord]) -> None:

@@ -792,3 +792,60 @@ async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.
 
 async def _noop_async(*args: Any, **kwargs: Any) -> None:
     return None
+
+
+async def test_tui_handler_keeps_the_retry_card_on_a_retryable_rejection() -> None:
+    """A QUEUE_FULL refusal is not a queue position: the retry card stays up.
+
+    The refusal means the retried attempt did not queue again, and ``on_retry``
+    re-shows the card with the same gateway message moments later — dropping it
+    here would only flicker (design v1.9 A3).
+    """
+    from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    calls: list[Any] = []
+
+    class _Presenter:
+        def chat_session_id(self) -> str:
+            return "s1"
+
+        async def drop_retry_note(self) -> None:
+            calls.append("drop")
+
+        def show_queue_status(self, position: int, queue_size: int = 0) -> None:
+            calls.append(("show", position, queue_size))
+
+    handler = object.__new__(BackendEventHandler)
+    handler._presenter = _Presenter()  # type: ignore[attr-defined]
+
+    await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_FULL"))
+
+    assert calls == []
+
+
+async def test_tui_handler_yields_the_retry_card_on_a_terminal_rejection() -> None:
+    """A QUEUE_TIMEOUT refusal keeps the existing behavior: the card yields, the note clears."""
+    from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    calls: list[Any] = []
+
+    class _Presenter:
+        def chat_session_id(self) -> str:
+            return "s1"
+
+        async def drop_retry_note(self) -> None:
+            calls.append("drop")
+
+        def show_queue_status(self, position: int, queue_size: int = 0) -> None:
+            calls.append(("show", position, queue_size))
+
+    handler = object.__new__(BackendEventHandler)
+    handler._presenter = _Presenter()  # type: ignore[attr-defined]
+    handler._state = SimpleNamespace(run=SimpleNamespace(agent_running=True))  # type: ignore[attr-defined]
+    handler._predates_active_run = lambda event: False  # type: ignore[method-assign]
+
+    await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_TIMEOUT"))
+
+    assert calls == ["drop", ("show", -1, 0)]

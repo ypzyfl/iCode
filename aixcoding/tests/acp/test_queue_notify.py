@@ -129,3 +129,25 @@ def test_rejection_without_a_body_keeps_a_readable_fallback() -> None:
         "message": "排队超时",
         "traceId": "trace-1",
     }
+
+
+def test_queue_full_rejection_is_sent_undeduped() -> None:
+    """Every attempt's QUEUE_FULL refusal passes: a repeated refusal is a fresh fact."""
+    from chrys.app.aixcoding.acp.queue_notify import confirm_queue_status, queue_status_payload
+
+    server = _Server()
+    event = _event(
+        position=-1,
+        queue_size=0,
+        rejected="QUEUE_FULL",
+        reject_message="模型排队已满，请稍后重试",
+        trace_id="trace-1",
+        raw={"code": "QUEUE_FULL", "message": "模型排队已满，请稍后重试", "traceId": "trace-1"},
+    )
+
+    for _ in range(2):
+        payload = queue_status_payload(server, "s1", event)
+        assert payload is not None
+        assert payload["status"] == "QUEUE_FULL"
+        # A refusal ends any queued view, so a later position announces afresh.
+        confirm_queue_status(server, "s1", event)
