@@ -8,9 +8,9 @@
 -->
 
 - 责任人：李海潮
-- 状态：草案
-- 确认日期：
-- 确认意见：（可选）
+- 状态：已确认
+- 确认日期：2026-12-03
+- 确认意见：无特殊意见
 - 开发 AI：GLM-5.4（account:bigmodel-individual-coding-plan/GLM-5.4），ZCode 开发会话
 - 评审 AI：GLM-5.3-Flash（account:bigmodel-individual-coding-plan；评审代理自报，未做技术验证），ZCode 独立评审代理——隔离上下文、只读，指令为 SELF-REVIEW-HOWTO §二模板；与开发 AI 不同模型
 

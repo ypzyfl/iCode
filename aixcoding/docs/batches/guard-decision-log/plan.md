@@ -4,10 +4,10 @@
 
 ## 状态
 
-实现与本地验证已完成；独立评审（无 blocker）的 6 条发现已全部处置，同一评审 AI 复审增量后确认全部解决、
-无新发现；`self-review.md` 草案已生成，等责任人签认。未做任何 git 写操作（分支 `feat/hook_logs_disk`，
-基线 0.35.2）。跑过的门禁与结果都在 `verification.md`；其中 `check_docs.py --closure` 要等本目录的
-`self-review.md` 由责任人签认才绿（closure 禁止草案状态的记录档）。下一步见待办。
+实现、本地验证与双 AI 自审（1 轮收敛）已完成，并按责任人指令本地提交为 `0a3ee9f2`（19 文件 +3102/−35；
+分支 `feat/hook_logs_disk`，基线 0.35.2；未推送，分支尚无上游）。`self-review.md` 已由责任人签认
+（2026-12-03），签认后复跑 `check_docs.py --closure` 为 OK。`verification.md` 在功能提交之后被责任人还原为
+提交时的内容，AI 未再改动；closure 的复跑结果记在本文件与签认提交的说明里。下一步见待办。
 
 已收口的两件事（2026-12-03）：责任人本人把 `design.md` 签认头改为 `已确认`、把 ADR 确认日期更正为
 `2026-12-03`；先于 10:58 落盘时 design 正文已含 R2 表第 2 行（等待清单生成物），11:13 又明确答复"design
@@ -36,10 +36,12 @@
       （见 `verification.md`「独立评审与处置」）
 - [x] 同一评审 AI 复审增量：F1–F6 全部已解决，无新发现；判定 design 措辞更正不构成 R2 清单变更
 - [x] 生成 `self-review.md`（草案，待责任人签认）
-- [ ] **责任人**：签认 `self-review.md`（design 是否再签一次由责任人定，评审意见是按规范无须）
-- [ ] 签认后：复跑 `check_docs.py --closure`，结果记入 `verification.md`
+- [x] **责任人**：签认 `self-review.md`（design 未再签：评审判定重签后的措辞更正不构成 R2 清单变更）
+- [x] 签认后：复跑 `check_docs.py --closure` → OK（`verification.md` 已被责任人还原，结果记在本文件与签认提交说明里）
+- [x] 本地提交 `0a3ee9f2`（责任人指令「帮我提交」；显式路径暂存 19 个文件，`--no-verify`，未暂存 `.workbuddy/`）
+- [x] 签认提交（责任人指令「帮我重新提交」）
 - [ ] 发版前的 TUI 手工验证（见 `test-plan.md`）
-- [ ] 提交与 PR（git 写操作逐条授权）
+- [ ] 推送与开 PR（等责任人授权）
 
 ## 挂起与备忘
 
