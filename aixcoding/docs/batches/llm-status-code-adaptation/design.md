@@ -2,7 +2,7 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-02
+- 确认日期：2026-12-03
 - 确认意见：追认 v1.8（RUNNING 放行帧、排队帧原样透传、重试卡片让位）及登记表后 5 个 TUI 上游点；裁决见文末 B 节（未知 408 保守不重试、terminal_queue_rejection 保留、reference 追认入库、同键以网关为准不变）
 
 ## 方案概述
@@ -86,6 +86,7 @@ src/chrys/service/aixcoding/gateway_status/
 | `src/chrys/foundation/errors/facts.py`    | `failure_facts()` 构建前 duck-read 异常的 `aixcoding_gateway_failure` 属性（`getattr` + 形状校验 + 全吞错），命中则填 `status_code`（统一码）与两个新字段                                 | +8   | 读取块 1 处   |
 | `src/chrys/app/acp/errors.py`             | `failure_fields()` 透出 `httpStatus`（数值统一码，取 `status_code`）、`providerCode`（`err_code`）、`requestId`（`trace_id`）；缺失字段不发（对齐桌面 `acpRequestErrorDetails` 的可选读取） | +10  | 字段组装处 1 处 |
 | `tests/architecture/trajectory_wait_manifest.json` | 生成物刷新（2026-11-30 增补）：guard 网关分支新增 `await _notify` 使 wait 清单重开（3 条行号漂移 + 1 条新增），按 AGENTS.md"随变更刷新生成物"义务再生成；新增条目沿用既有 `_notify` 委托条目的 unresolved 规则，逐条复核后确认无既有规则需回填 | 再生成 | 无（生成物，无标记） |
+| `src/chrys/app/tui/screens/main/event_handlers.py` | `on_queue_status` 新增可重试拒绝守卫（v1.9 增补 A3，2026-12-03 签认）：`event.rejected` 经 `gateway_status.codes.verdict_for` 判定为可重试（QUEUE_FULL 等）时直接返回——重试请求没排上队，撤卡会与紧随 `on_retry` 的重挂卡相冲；终态拒绝维持既有撤卡行为。注意：QUEUE_FULL 分支新增 `await _notify` 预期同样重开 wait 清单，生成物随实施刷新 | +6 | 守卫块 1 处 |
 
 **R1 自查（必答）**：业务逻辑（识别/映射/翻译/日志）已全部外置到定制模块 `gateway_status/` 与  
 `llm_queue/` 扩展；上游三点均为"字段载体 + 透出"最小接线。三点无法再集中：`FailureFacts` 由  
@@ -126,6 +127,7 @@ src/chrys/service/aixcoding/gateway_status/
 | llm-status-code-adaptation:tui-drop-retry-note-presenter | src/chrys/app/tui/screens/main/main_screen_presenter.py | AIxCoding llm-status-code-adaptation: the retried attempt queued again | 1    | show_retry_attempt | 低   | 〔上游等价能力〕同上 |
 | llm-status-code-adaptation:tui-drop-retry-note-view      | src/chrys/app/tui/screens/main/view_adapter.py     | AIxCoding llm-status-code-adaptation: the retried attempt queued again | 1    | show_queue_status | 低   | 〔上游等价能力〕同上 |
 | llm-status-code-adaptation:tui-drop-retry-note-panel     | src/chrys/app/tui/widgets/chat/panel.py            | AIxCoding llm-status-code-adaptation: retry notice yields to the queue note | 1    | _remove_trailing_status | 低   | 〔上游等价能力〕上游 ChatPanel 原生提供撤重试卡片的方法时 |
+| llm-status-code-adaptation:tui-keep-retry-card-on-retryable-rejection | src/chrys/app/tui/screens/main/event_handlers.py | AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card | 1 | on_queue_status | 低 | 〔上游等价能力〕上游在可重试排队拒绝时自行保留重试提示时 |
 
 **增补（2026-12-01，v1.8：RUNNING 放行帧 + 排队帧原样透传 + 重试排上队取消重试展示）**：  
 方案要素（备选对比 / 对上游隐式行为的假设 / ADR 判定）、责任人裁决与 2026-12-02 评审整改见文末「增补（v1.8 + 评审整改）」节。  
@@ -303,3 +305,140 @@ R1 自查：判定与移除逻辑只在 `ChatPanel.drop_retry_note`（只撤尾�
 
 → A2 按判定应出 ADR。**责任人裁决不出**（2026-12-02）：v1.8 的决策、"同键以网关为准"及其否决备选
 已由本节 A、B 两节与《模型排队桌面端透传说明.md》承载，不另立决策记录。
+
+## 增补（v1.9，草案待签认；2026-12-03 需求：排队帧接收/转发时间落盘）
+
+> 新需求原文：接收到服务端的排队消息要记录当前时间（要落盘）；通过 ACP 进行转发的时候也记录当前时间（要落盘）。
+> 本节为草案，待责任人签认后实施（铁律：方案未签，不动代码）。**R2 扩面 1 行**（A3 的 TUI 防闪烁点，
+> `event_handlers.py::on_queue_status` 内新增守卫，该文件已在册）；其余落点均为定制文件。
+> 同日裁决（2026-12-03 责任人）：QUEUE_TIMEOUT 与 QUEUE_FULL **收到即经 ACP 推送桌面端**——否则桌面
+> 拿不到状态会误判卡死。QUEUE_TIMEOUT v1.6 已实现（本轮只补测试锁定）；QUEUE_FULL 是缺口（A3）。
+
+### A. 方案
+
+**需求定位**：网关排队帧/拒绝帧本身不带时间字段，iCode 只能记本地时刻。现状接收侧三类关键点
+（首个位置帧、放行、拒绝）在 detail 通道已有带 `requestId` 的行（`llm_queue/queue_cancel.py` 的
+tracker `observe`），但时间只在 logging asctime 里、非显式字段；心跳行在 guard 侧（DEBUG）且无
+`requestId`；转发侧（ACP `ext_notification("queue_status")` 成功后）完全无落盘记录——需求点 2 是真缺口。
+
+**A1 接收侧（`llm_queue/` 两个定制文件内扩展）**
+
+| 方案 | 优点 | 缺点 | 结论 |
+|---|---|---|---|
+| A：既有 detail 行追加显式时间字段（tracker 三类行 + guard 心跳行），不新增行 | 零新增行、既有断言子串不破、一个 detail 卷 grep 出全部接收时刻 | 时间嵌在既有中文行内，机器解析弱于纯结构化行 | 采纳（草案） |
+| B：新增统一 `queue-recv ts=…` 结构化行 | 机器可解析最优 | 同一事实两行重复，日志量翻倍 | 否决 |
+| C：只靠 logging asctime（维持现状） | 零改动 | 时间非显式记录、心跳行无 requestId、转发侧仍缺——不满足需求 | 否决 |
+
+落点与格式（均为追加式，既有行文案不变）：
+
+- `queue_cancel.py` tracker `observe`：既有三类行（拒绝 / 放行 / 首个位置帧）追加
+  `接收时间=<ISO>`；
+- `queue_frames.py` guard：心跳既有 DEBUG 行追加 `接收时间=<ISO>`（`requestId` 在 guard 侧
+  不可得——tracker 尚未填充，现状结构使然，不为此改链路；心跳与带 id 行按 position / 帧序对齐）；
+- 时间格式：`datetime.now().astimezone().isoformat(timespec="milliseconds")`，例
+  `2026-12-03T15:04:05.123+08:00`——与 logging asctime 同为本地墙钟；网关帧无时间字段，
+  服务端时刻无从记录（属网关侧能力）。
+
+**A2 转发侧（`app/aixcoding/acp/queue_notify.py`，纯定制包）**
+
+| 方案 | 优点 | 缺点 | 结论 |
+|---|---|---|---|
+| A：`confirm_queue_status` 记一行转发时间 | 该函数是 `ext_notification` await 成功后的必经点（`app/acp/server.py::_handle_turn_event` 现状次序 send → confirm），记的即实际落线时刻；不碰上游文件 | 依赖上游调用次序（假设 1，行为锚定测试锁定） | 采纳（草案） |
+| B：改 `app/acp/server.py` 发送点就地记 | 锚点最直接 | 上游文件，R2 扩面，收益不增 | 否决 |
+| C：`queue_status_payload` 返回非空时记 | 不依赖上游 | payload 非空 ≠ 已发出（发送可能失败），时间偏早且可能虚记 | 否决 |
+
+落点：`queue_notify.py` 新增 `_detail_logger = logging.getLogger("aixcoding.detail.llm_queue")`
+（与接收侧同卷 `aixcoding.detail.log`——一个文件 grep 出完整接收→转发时间线），
+`confirm_queue_status` 内记一行：
+`queue_status 已转发：sessionId=… requestId=… status=… position=…（转发时间=<ISO>）`。
+被去重抑制的帧（payload 为 None）不转发也不记——需求口径即"转发的时候"。
+
+**粒度**：接收侧每帧（首个位置帧、每个心跳、放行帧、拒绝帧）——心跳是排队等待曲线的关键数据
+（需求原文口径"接收到…要记录"）；转发侧只记实际发出的帧（去重后）。
+
+**A3 排队拒绝收到即推（2026-12-03 责任人裁决：QUEUE_TIMEOUT 与 QUEUE_FULL 收到即经 ACP 推送桌面端）**
+
+**背景与动机**：`QUEUE_TIMEOUT`（终态）在 v1.6 已实现"收到即推"——guard 在 raise 前先发 `rejected`
+事件，经 bus 到 ACP `_queue_status` 拒绝帧（`queue_frames.py` 既有分支 + 测试锁定）。`QUEUE_FULL`
+（可重试）没有：guard 只写 detail 日志后 raise，交给 wire 重试退避（默认 N=10，单次退避最长 600s），
+退避窗口内桌面只收得到 `_chrys/retry_attempt`（若其未渲染该通知，整个窗口看起来像卡死）——裁决要消除的正是这个。
+
+| 方案 | 优点 | 缺点 | 结论 |
+|---|---|---|---|
+| A：guard 在 QUEUE_FULL raise 前发 `rejected` 事件（与 QUEUE_TIMEOUT 同构），复用既有 ACP 拒绝透传分支 | ACP 零改动（`queue_status_payload` 拒绝分支既有：不去重、raw 原样、status 兜底）；时序天然先于 retry_attempt | 事件同 bus 也到 TUI，需 TUI 侧忽略（见下） | 采纳（裁决） |
+| B：不改事件流，桌面靠 `_chrys/retry_attempt` 兜底 | 零代码 | 桌面未渲染 retry_attempt 时整段退避窗口无状态——正是要消除的问题 | 否决 |
+| C：新开 ACP 专用事件/通道 | TUI 不受影响 | 新事件类型 + ACP server 新分支（上游扩面更大），同构事实分裂两条管道 | 否决 |
+
+实现（`llm_queue/queue_frames.py` 翻译分支，定制文件）：`gateway.code == "QUEUE_FULL"` 时与
+QUEUE_TIMEOUT 同构，先发 `QueueStatus(position=RELEASED_POSITION, rejected=…, reject_message=…,
+trace_id=…, raw=body)` 再 raise。每次尝试的 QUEUE_FULL 拒绝都推送（`queue_status_payload` 拒绝
+分支本就不去重——每次退避重试的新事实，≤N 帧）。`QUEUE_CANCELLED` 维持不推（用户主动取消，
+v1.6 口径，本次不改）。
+
+**TUI 防闪烁（1 个上游点，R2 扩面）**：`event_handlers.py::on_queue_status` 现在不区分 `rejected`——
+拒绝事件也会撤重试卡再清横幅，而 QUEUE_FULL 的语义是"重试请求没排上队"，撤卡与紧随 `on_retry`
+的重挂卡相冲。守卫：`event.rejected is not None` 且按 `service/aixcoding/gateway_status/codes.py`
+的公开判定（`verdict_for`，app→service 合法依赖，映射表为事实源，不在 TUI 硬编码码表）为可重试时
+直接返回——重试卡保留（其 message 本就是网关中文原文）；终态拒绝维持既有撤卡 + 清横幅行为。
+登记表与 R2 表各加 1 行（`tui-keep-retry-card-on-retryable-rejection`，anchor 为新 marker）。
+
+### B. R2 与定制点登记
+
+- **R2 扩面 1 行**：`app/tui/screens/main/event_handlers.py`（上游文件）`on_queue_status` 内新增
+  可重试拒绝守卫（A3）——该文件已因 v1.8 的 `tui-drop-retry-note-handler` 在册，本次为同函数内
+  新增守卫，登记预告表与 R2 表各加 1 行。
+- 登记表不加行的部分：`queue_frames.py` / `queue_cancel.py` / `queue_notify.py` 三个定制文件的扩展
+  无上游 marker（v1.8 先例：同情形不落登记表）。
+- **wire 交接文档同批升版**（实施任务，签认后做）：`desktop-wire-reference.md`（§1 通道④加 QUEUE_FULL、
+  §5 加帧示例、§7.6"拒绝帧后必然紧跟 _chrys/error"改为按 `status` 区分：QUEUE_FULL 后跟
+  `_chrys/retry_attempt`、QUEUE_TIMEOUT 后跟 `_chrys/error`）、`../model-queue-progress/`
+  模型排队桌面端透传说明.md 与 模型排队通知协议规范.md 的 status 词表补 `QUEUE_FULL`。
+  **桌面端不改不崩**（帧体带 `message`/`status`，未知词表走其兜底），但要按新词表路由显示需桌面
+  自行小改——以文档交接，不属本批次（维持"桌面代码不改"的既有约束口径）。
+
+### C. 对上游隐式行为的假设（v1.9）
+
+1. `confirm_queue_status` 在 `ext_notification(...)` await 成功之后被调用
+   （`app/acp/server.py::_handle_turn_event` 现状次序：send → confirm），转发时间即确认时刻；
+   上游若改次序则语义漂移，由行为锚定测试锁定该次序。
+2. detail 子树 sink 由启动任务 `_ensure_file_sink` 恒挂（`diagnostics/logging_support.py::setup_logging`），
+   detail 级别恒 5：记录默认落盘 `<config_dir>/aixcoding-logs/aixcoding.detail.log`（1MB×3 轮转）；
+   sink 建立失败时记录被丢弃且不阻塞流（ADR-0017 不变量 5）——落盘是"尽力而为"而非强一致承诺。
+3. guard → tracker → publisher 为同一任务内的直 await 链；tracker 行写在向 publisher 转发之前，
+   前端回调失败不影响接收行已落盘（`guard_queue_frames._notify` 吞异常护的是流，不是日志）。
+4. bus `publish()` 内联 await 订阅者（AGENTS.md EventBus 契约）：guard 的 `_notify` 在 raise 之前
+   完成 TUI/ACP 处理器执行——所以 `_queue_status` 拒绝帧先于同次失败的 `_chrys/retry_attempt`
+   （on_retry 在 raise 之后才由 wire 策略触发），"收到即发"由该次序保证。
+5. QUEUE_FULL 拒绝到达时 TUI 重试卡可能尚不存在（首次尝试即满）——A3 守卫的"返回"分支无卡可撤，
+   无害；`verdict_for` 对未知 errCode 按数值码降级、不抛错（映射表既有行为）。
+
+### D. 风险与回滚
+
+- 日志量：接收侧零新增行（既有行加字段）；转发侧每实际发送一帧一行（低频，去重后）。
+  轮转容量（1MB×3）不变。
+- QUEUE_FULL 拒绝帧重复推送：每次退避重试的失败各推一帧（不去重，裁决口径"收到即推"），
+  上限 N（交互默认 10）；桌面按帧序/attempt 展示即可。
+- 时钟语义：本地墙钟，受系统对时影响；跨端时延对比以两端各自日志对齐，本设计不引入对时协议。
+- 回滚：revert 对应提交即可；无数据迁移、无配置变更。A3 的回退属 wire 词表收缩，需桌面端知悉
+  （详见 F 节）。
+
+### E. 测试锚定（详见 test-plan「覆盖矩阵（v1.9）」）
+
+- 真实 SSE（`httpx.MockTransport`）跑 guard + tracker，复用 `aixcoding/tests/llm/conftest.py::detail_records`：
+  三类行含 `接收时间=`、值可 `datetime.fromisoformat` 解析且带时区；心跳行同样含时间字段。
+- `queue_notify` 用例：confirm 后 detail 记录含 `转发时间=` 与 sessionId/requestId/status/position；
+  去重抑制时不产生转发行。
+- QUEUE_FULL 收到即推：扩展既有 `test_queue_full_translates_but_stays_retryable`——on_status 先收到
+  `rejected=QUEUE_FULL` 事件（raw body / message / traceId 齐）再 raise；QUEUE_TIMEOUT 既有推送
+  用例原样跑绿即锁定。
+- TUI 防闪烁：handler 级真实 `on_queue_status`——rejected=QUEUE_FULL 不撤卡不清横幅；
+  rejected=QUEUE_TIMEOUT 维持既有撤卡行为。
+- 既有用例全绿（追加式字段不破子串断言）。
+
+### F. ADR 判定（v1.9 增量）
+
+- ① 有被否决的备选：是（A1 的 B / C、A2 的 B / C、A3 的 B / C）。② 撤销代价：A1 / A2 低——纯日志
+  格式，非 wire 契约、桌面不可见；**A3 是 wire 词表扩面**（`_queue_status` 新增 `QUEUE_FULL` 相位值），
+  回退属契约收缩、需桌面端知悉。③ 不约束未来工作模式。④ 不新增对上游非公开行为的依赖（假设节为现状锁定）。
+- → **A3 与 v1.8 A2 同档（wire 词表变更按判定应出 ADR），呈请责任人裁决**（建议不出：由本节 A3 与
+  wire 交接文档承载，与 v1.8 先例一致）；A1 / A2 维持不出。
