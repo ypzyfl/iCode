@@ -4,10 +4,25 @@ param(
     [Parameter(Mandatory)][string]$ErrorFile
 )
 $ErrorActionPreference = 'Stop'
+
+function Get-FileSha256([string]$Path) {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            return [System.BitConverter]::ToString($sha.ComputeHash($stream))
+        } finally {
+            $sha.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
 try {
     $bin = Join-Path $env:LOCALAPPDATA 'chrys\bin'
     $installed = Join-Path $bin 'aixcoding-cli.exe'
-    if ((Get-FileHash -LiteralPath $Payload).Hash -ne (Get-FileHash -LiteralPath $installed).Hash) {
+    if ((Get-FileSha256 $Payload) -ne (Get-FileSha256 $installed)) {
         throw "Installed command differs from the package: $installed"
     }
     $version = & $installed --version
