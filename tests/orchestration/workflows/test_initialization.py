@@ -14,6 +14,7 @@ import chrys.orchestration.sub_agents.tools as sub_agent_module
 import chrys.service.mcp._connection as mcp_connection_module
 import chrys.service.skills.discovery as discovery_module
 from chrys.service.llm.mock import MockChatClient, MockResponse
+from chrys.service.llm.route_sessions import derive_llm_route_session_id
 from chrys.service.profiles.agents.schema import MCPServerConfig, SkillsConfig, SubAgentRef, SubAgentsConfig
 from tests.orchestration.workflows._hosting import (
     confirm,
@@ -71,8 +72,8 @@ def _tools_sent(client: MockChatClient) -> set[str]:
     return {tool.name for tool in options.get("tools") or []}
 
 
-def _child_clients(monkeypatch: pytest.MonkeyPatch) -> list[MockChatClient]:
-    clients: list[MockChatClient] = []
+def _child_clients(monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, MockChatClient]]:
+    clients: list[tuple[bool, MockChatClient]] = []
 
     async def create_client(
         model_profile,
@@ -91,7 +92,10 @@ def _child_clients(monkeypatch: pytest.MonkeyPatch) -> list[MockChatClient]:
                 MockResponse(text="child done"),
             ]
         )
-        clients.append(client)
+        child0_route = derive_llm_route_session_id(
+            parent_session_id, route_kind="sub-agent", route_parts=("Child0", "Child0"), model_profile=model_profile
+        )
+        clients.append((session_id == child0_route, client))
         return client
 
     monkeypatch.setattr(sub_agent_module, "create_client", create_client)
@@ -163,7 +167,9 @@ async def test_node_and_children_share_one_initialization_and_next_activation_re
         assert {"Child0", "Child1", "Child2", "load_skill", "remote"} <= _tools_sent(second)
         assert "Changed instructions." in _tool_result_text(second)
         assert "node connection works" in _tool_result_text(second)
-        assert "child connection works" in _tool_result_text(children[3])
+        (delegated,) = [client for is_child0, client in children[3:] if is_child0]
+        assert "child connection works" in _tool_result_text(delegated)
+        assert "child done" in _tool_result_text(second)
         assert good.exit_count == 0
     finally:
         await host.shutdown()
