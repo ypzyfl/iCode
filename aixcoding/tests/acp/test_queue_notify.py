@@ -46,6 +46,40 @@ def test_queued_frame_is_forwarded_verbatim() -> None:
     }
 
 
+def test_gateway_body_wins_over_the_routing_keys() -> None:
+    """Same-key supremacy (owner ruling): the gateway's own sessionId/requestId are kept.
+
+    The raw body spreads after the routing fields, so a gateway that starts
+    sending its own ``sessionId``/``requestId`` overrides iCode's routing
+    values verbatim — the v1.8 standard, locked here so a payload reshuffle
+    cannot silently flip the precedence.
+    """
+    from chrys.app.aixcoding.acp.queue_notify import queue_status_payload
+
+    event = _event(request_id="req-1", raw={"status": "QUEUED", "position": 2, "queueSize": 5})
+    payload = queue_status_payload(_Server(), "s1", event)
+    assert payload == {
+        "sessionId": "s1",
+        "requestId": "req-1",
+        "status": "QUEUED",
+        "position": 2,
+        "queueSize": 5,
+    }
+
+    gateway_owned = _event(
+        request_id="req-1",
+        raw={"status": "QUEUED", "position": 2, "queueSize": 5, "sessionId": "gw-session", "requestId": "gw-req"},
+    )
+    payload = queue_status_payload(_Server(), "s1", gateway_owned)
+    assert payload == {
+        "sessionId": "gw-session",
+        "requestId": "gw-req",
+        "status": "QUEUED",
+        "position": 2,
+        "queueSize": 5,
+    }
+
+
 def test_repeated_position_is_suppressed_until_confirmed() -> None:
     """A heartbeat repeat sends nothing; a confirmed landing arms the suppression."""
     from chrys.app.aixcoding.acp.queue_notify import confirm_queue_status, queue_status_payload

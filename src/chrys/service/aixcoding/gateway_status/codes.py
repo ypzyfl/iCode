@@ -2,12 +2,13 @@
 
 """The gateway errCode vocabulary and its client-side verdicts.
 
-Source of truth: the gateway team's unified status-code spec (provided out of
-band, not committed). One entry per errCode: the unified numeric status it
-travels with, the local :class:`ErrorKind` the classifier and the frontends
-see, and whether sending the same request again can succeed. An errCode the
-spec adds later that is missing here degrades to the numeric status's coarse
-kind instead of vanishing into ``unknown``.
+Source of truth: the gateway team's unified status-code spec, committed in
+this repo at ``aixcoding/docs/batches/llm-status-code-adaptation/reference/
+llm-telemetry-status.md`` (owner-approved 2026-12-02). One entry per errCode:
+the unified numeric status it travels with, the local :class:`ErrorKind` the
+classifier and the frontends see, and whether sending the same request again
+can succeed. An errCode the spec adds later that is missing here degrades to
+the numeric status's coarse kind instead of vanishing into ``unknown``.
 """
 
 from __future__ import annotations

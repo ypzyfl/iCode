@@ -34,3 +34,17 @@
   - N2 | queue_frames.py 网关分支 QUEUE_TIMEOUT 同时触发前端通知与通用日志 | 确认为有意设计：
     非 QUEUE_FULL 的网关失败一律在 detail 留档（评审 AI 亦判定"疑似有意，确认即可"）。
 - N1（requestId 截断）已在第 2 轮后追加修复（超 128 整体不发），81 passed 复验。
+
+## 2026-12-03 追加评审：v1.9（9dbc47e0）+ v1.8 整改增量（快速评审）
+
+- 评审 AI：GLM-5.3-Flash（ZCode，责任人 2026-12-03 切换模型后担任独立评审）
+- 范围：v1.9 提交 `9dbc47e0` 全量 diff（queue_frames / queue_cancel / queue_notify / event_handlers / 测试 3 文件 / 清单生成物 / 文档）+ 本次整改增量（F1/F2/S2/S3/F5 两层测试）
+- 方式：快速评审（技术评审 T1-T4 走查 + 缺陷模式扫描）——**范围注记**：责任人指令"日志无需完整测试、尽快出测试包"，本轮为加速评审，未走完整的评审→修复→复审循环；完整复审待测试包联调后按需补
+- 结论：**通过（无 blocker）**。逐项走查：
+  - QUEUE_FULL 收到即推：与 QUEUE_TIMEOUT 同构，raise 前经 bus 内联 await 保证时序先于 retry_attempt；raw=None 时 ACP 兜底分支可达；TUI 防闪烁守卫对未知拒绝码经 verdict_for 降级为 retryable=True（保守保留重试卡，方向正确）
+  - 时间戳：本地墙钟 ISO-8601，与 asctime 同源；转发锚点 confirm 在 send 成功后（上游次序，测试锁定）；去重帧不发不记（与责任人"有就记没有就不记"口径一致）
+  - 生成物：清单重开 1 wait，规则与既有 _notify 条目一致，逐条复核
+  - 整改增量：F1 经真实 classify_error 双锁；F2 锁同键以网关为准（v1.8 裁决）；S2/S3 表述与代码一致
+- 未修项（次要，不阻塞测试包）：
+  - M1 | F5 全链路层（真实 ChrysApp+MainScreen）按指令收缩未落 | 挂 plan.md 后补；两层已锚定核心行为
+  - M2 | 转发行 status 取自事件字段而非实际 payload——若上游 server.py 不再调用 confirm 则无时间戳 | 设计即"有就记"，与责任人口径一致，不修
