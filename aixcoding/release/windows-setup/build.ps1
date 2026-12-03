@@ -32,8 +32,20 @@ try {
     $systemArch = if ($Arch -eq 'x86_64') { 'x64os' } else { 'arm64' }
     & "$compilerDir\ISCC.exe" "/DSystemArch=$systemArch" "/DArch=$Arch" "/DVersion=$Version" "/DPayload=$Payload" "/O$OutputDir" "$PSScriptRoot\setup.iss"
     if ($LASTEXITCODE -ne 0) { throw 'Setup compilation failed.' }
+    $setup = Get-Item -LiteralPath (Join-Path $OutputDir "aixcoding-cli-windows-$Arch-v$Version-setup.exe")
+    if ($setup.PSIsContainer -or $setup.Length -eq 0) { throw "Expected a non-empty Setup executable: $setup" }
 } finally {
     if ([IO.Path]::GetDirectoryName($work) -eq [IO.Path]::GetTempPath().TrimEnd('\')) {
-        Remove-Item -LiteralPath $work -Recurse -Force
+        foreach ($delay in 0, 250, 500, 1000) {
+            if ($delay) { Start-Sleep -Milliseconds $delay }
+            try {
+                Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop
+                break
+            } catch {
+                if ($delay -eq 1000) {
+                    Write-Warning "Could not clean up temporary compiler directory '$work': $($_.Exception.Message)"
+                }
+            }
+        }
     }
 }
