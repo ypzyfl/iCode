@@ -9,7 +9,6 @@ import json
 import os
 import threading
 from contextlib import asynccontextmanager
-from itertools import pairwise
 from unittest.mock import create_autospec
 
 import pytest
@@ -494,24 +493,31 @@ async def test_editing_the_current_workspace_probes_its_folders_once_off_the_loo
     probe = registry_module._probe_folders
 
     def held_probe(*args, **kwargs):
-        probes.append(threading.get_ident())
+        thread_id = threading.get_ident()
+        probes.append(thread_id)
+        assert thread_id != loop_thread, "folder probe ran on the event-loop thread"
         held.set()
-        release.wait(ENGINE_TURN_TIMEOUT)
+        assert release.wait(ENGINE_TURN_TIMEOUT), "test did not release the folder probe"
         return probe(*args, **kwargs)
 
     monkeypatch.setattr(registry_module, "_probe_folders", held_probe)
-    async with capture_event_sequence(engine.event_bus, WorkspaceChangeFinished) as events:
-        change = asyncio.create_task(engine.event_bus.publish(_rename_workspace(workspace), raise_handler_errors=True))
-        await wait_for(held.is_set, timeout=ENGINE_TURN_TIMEOUT)
-        # The loop keeps running while a slow mount holds the folder check.
-        ticks = []
-        for _ in range(5):
-            ticks.append(loop.time())
-            await asyncio.sleep(0.005)
-        assert max(after - before for before, after in pairwise(ticks)) < 0.05
-        assert not change.done()
-        release.set()
-        await change
+    request = engine.event_bus.publish(_rename_workspace(workspace), raise_handler_errors=True)
+    async with (
+        capture_event_sequence(engine.event_bus, WorkspaceChangeFinished) as events,
+        running_task(request) as change,
+    ):
+        try:
+            await wait_for(lambda: held.is_set() or change.done(), timeout=ENGINE_TURN_TIMEOUT)
+            if change.done():
+                await change
+                pytest.fail("workspace change ended before the folder probe was released")
+            progressed = asyncio.Event()
+            loop.call_soon(progressed.set)
+            await wait_for_started(progressed, change, description="loop callback during the held folder probe")
+            assert not change.done()
+        finally:
+            release.set()
+        await wait_for_completion(change)
     (terminal,) = events
     assert terminal.error is None
     assert probes and loop_thread not in probes
