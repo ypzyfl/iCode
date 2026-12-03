@@ -548,6 +548,27 @@ jobs:
           name: ${{ steps.name.outputs.artifact }}
           path: ${{ steps.name.outputs.binary }}
 
+      # AIxCoding Windows Setup build: package and exercise the native offline payload.
+      - name: Build and test Windows Setup
+        if: github.repository == 'ypzyfl/iCode' && matrix.platform == 'windows' && matrix.installer == 'offline'
+        id: setup
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $arch = $env:TARGET.Split('-')[0]
+          ./repo/aixcoding/release/windows-setup/build.ps1 -Arch $arch -Version $env:PROJECT_VERSION -Payload ./aixcoding-cli.exe -OutputDir ./setup
+          $name = "aixcoding-cli-windows-$arch-v$env:PROJECT_VERSION-setup.exe"
+          ./repo/aixcoding/tests/windows_setup/smoke.ps1 -Setup "./setup/$name" -Payload ./aixcoding-cli.exe
+          "file=setup/$name" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.setup.outcome == 'success'
+        with:
+          name: windows-setup-${{ matrix.target }}
+          path: ${{ steps.setup.outputs.file }}
+          if-no-files-found: error
+
   # ── Publish the wheel to PyPI (release tags, main repository only) ──
   # Trusted Publishing: PyPI accepts this job's OIDC token because the
   # iCode-TUI publisher names this repository, cd.yml and the `pypi`
@@ -614,6 +635,12 @@ jobs:
           done
           cp artifacts/wheel/*.whl release/
           if [[ "$RELEASE_MODE" != upstream-tag ]]; then
+            # AIxCoding Windows Setup collection: require both exact filenames before checksumming.
+            for arch in x86_64 aarch64; do
+              name="aixcoding-cli-windows-${arch}-${TAG}-setup.exe"
+              setup="artifacts/windows-setup-${arch}-pc-windows-msvc/$name"
+              test -s "$setup" && cp "$setup" "release/$name" || exit 1
+            done
             for os in linux macos windows; do
               extension=tar.gz
               [[ "$os" != windows ]] || extension=zip

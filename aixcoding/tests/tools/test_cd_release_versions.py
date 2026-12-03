@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -16,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 def _run(script: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
-        ["bash", "-eo", "pipefail", "-c", script],
+        [shutil.which("bash") or "bash", "-eo", "pipefail", "-c", script],
         cwd=cwd,
         env={**os.environ, **env},
         stdin=subprocess.DEVNULL,
@@ -85,6 +86,12 @@ def test_binary_versions_match_collected_release_assets(tmp_path, mode, version,
             (artifact / names["binary"]).write_bytes(b"fixture binary")
             extension = "zip" if system == "windows" else "tar.gz"
             expected_assets.add(f"aixcoding-cli-{system}-{arch}-v{expected_version}-offline.{extension}")
+            if system == "windows" and mode in {"create-release", "update-release"}:
+                setup = f"aixcoding-cli-windows-{arch}-{release_tag}-setup.exe"
+                setup_dir = artifacts / f"windows-setup-{arch}-pc-windows-msvc"
+                setup_dir.mkdir()
+                (setup_dir / setup).write_bytes(b"fixture installer")
+                expected_assets.add(setup)
 
     if mode == "test":
         assert not release_tag

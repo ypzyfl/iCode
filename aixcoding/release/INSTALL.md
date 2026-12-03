@@ -51,7 +51,7 @@ aixcoding-cli
 | 系统 | 需要的文件 |
 |---|---|
 | Linux / macOS | `install.sh` 和离线安装包 |
-| Windows | Windows ZIP 离线安装包，不需要安装脚本 |
+| Windows | 与 CPU 架构匹配的 Setup 安装程序，或 Windows ZIP 离线安装包 |
 
 如果技术支持提供的是下载链接，在能联网的电脑上打开链接下载即可。随后通过组织允许的
 移动介质或文件传输方式，将文件复制到目标电脑。Linux/macOS 的 `install.sh` 和安装包
@@ -72,6 +72,10 @@ bash install.sh --from ./<安装包文件名>
 五个平台均使用 ZIP 包。安装完成后，按 §1 的“验证安装”操作。
 
 #### Windows
+
+从提供 Setup 的 GitHub Release 下载与电脑架构对应的安装程序。Intel / AMD 64 位电脑选择 `aixcoding-cli-windows-x86_64-<tag>-setup.exe`，ARM64 电脑选择 `aixcoding-cli-windows-aarch64-<tag>-setup.exe`。双击完成安装后，在开始菜单点击 `aixcoding-cli`，或重新打开终端，在项目目录输入 `aixcoding-cli`。安装完成后可删除下载的 Setup。
+
+使用 ZIP 安装包时，按以下步骤操作。
 
 1. 解压 ZIP 安装包。
 2. 在解压目录打开 PowerShell。
