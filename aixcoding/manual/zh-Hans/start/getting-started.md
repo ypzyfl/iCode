@@ -32,7 +32,7 @@ chmod +x ./aixcoding-cli
 
 Linux x86-64 安装包要求 glibc 2.17 或更高版本，ARM64 安装包要求 glibc 2.18 或更高版本。Alpine Linux 等只提供 musl 的发行版不在预构建包的支持范围内。
 
-下载根地址：`http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding`。Linux 与 macOS 用户可执行同一条命令：
+也可以在线安装。Linux 与 macOS 用户可执行同一条命令：
 
 ```bash
 curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash

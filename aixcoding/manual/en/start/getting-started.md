@@ -32,7 +32,7 @@ chmod +x ./aixcoding-cli
 
 The Linux x86-64 package requires glibc 2.17 or later, and the ARM64 package requires glibc 2.18 or later. Distributions that provide only musl, such as Alpine Linux, are not supported by the prebuilt packages.
 
-The download root address is `http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding`. macOS and Linux users can run the same command:
+You can also install online. macOS and Linux users can run the same command:
 
 ```bash
 curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash
