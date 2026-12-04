@@ -52,6 +52,14 @@ literal body (e.g. a truncated answer) and ``drop_fields`` omits manifest
 fields (dotted paths such as ``artifact.url`` allowed) — covering the
 client's parse-failure and structure-mismatch silent paths respectively.
 
+Since design revision 21 the manifest's ``artifact.url`` is the update's
+single install path, so this mock also SERVES a package: any
+``GET /mock-attachments/<name>`` answers a deterministic fake archive
+(``aixcoding-cli`` + ``aixcoding-cli.exe`` stub entries; tar.gz or zip by
+name).  No digest is advertised — the frozen contract's ``artifact`` has
+none (design revision 24) — and ``download_url`` may point anywhere (404
+drills for the download-failure path).
+
 Run it from the repository root::
 
     uv run python aixcoding/mock/update/server.py    # loopback :7778, update mode
@@ -68,13 +76,16 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import logging
 import re
 import socket
 import sys
+import tarfile
 import threading
 import time
+import zipfile
 from collections import deque
 from dataclasses import dataclass, field
 from dataclasses import fields as dataclass_fields
@@ -89,6 +100,7 @@ RELEASE_ROUTE = f"{API_PREFIX}/releases/check"
 DEBUG_CONFIG_ROUTE = "/debug/config"
 DEBUG_REQUESTS_ROUTE = "/debug/requests"
 DEBUG_RESET_ROUTE = "/debug/reset"
+ATTACHMENTS_ROUTE = "/mock-attachments/"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7778
@@ -139,11 +151,20 @@ class MockUpdateConfig:
     drop_fields: list[str] = field(default_factory=list)
     base_url: str = ""  # filled in by create_server after binding
 
-    def artifact_url(self) -> str:
-        """The download URL handed out in the manifest."""
+    def artifact_url_for(self, platform: str) -> str:
+        """The download URL handed out in the manifest for this platform.
+
+        POSIX candidates get a tar.gz (the POSIX wrapper extracts both, but
+        ``unzip`` is not always present), Windows a zip (Expand-Archive).
+        """
         if self.download_url:
             return self.download_url
-        return f"{self.base_url}/mock-attachments/AIxCoding-{self.version}-arm64.zip"
+        extension = "zip" if platform == "win32" else "tar.gz"
+        return f"{self.base_url}{ATTACHMENTS_ROUTE}AIxCoding-{self.version}.{extension}"
+
+    def artifact_url(self) -> str:
+        """The download URL handed out in the manifest (platform-neutral snapshot view)."""
+        return self.artifact_url_for("darwin")
 
 
 class MockUpdateState:
@@ -197,7 +218,16 @@ class MockUpdateState:
         """Update config knobs at runtime (``POST /debug/config``) and return the new snapshot."""
         unknown = sorted(
             set(changes)
-            - {"mode", "version", "download_url", "slow_ms", "force_update", "force_upgrade", "raw_body", "drop_fields"}
+            - {
+                "mode",
+                "version",
+                "download_url",
+                "slow_ms",
+                "force_update",
+                "force_upgrade",
+                "raw_body",
+                "drop_fields",
+            }
         )
         if unknown:
             raise ValueError(f"unknown config key(s): {', '.join(unknown)}")
@@ -343,7 +373,7 @@ def _build_manifest(config: MockUpdateConfig, query: dict[str, str]) -> dict[str
             "artifact": {
                 "platform": artifact_platform,
                 "architecture": query["architecture"],
-                "url": config.artifact_url(),
+                "url": config.artifact_url_for(query["platform"]),
             },
         },
         config.drop_fields,
@@ -353,6 +383,71 @@ def _build_manifest(config: MockUpdateConfig, query: dict[str, str]) -> dict[str
 def _etag_of(body: bytes) -> str:
     """Return the contract's ETag: the SHA-256 of the manifest body, hex."""
     return hashlib.sha256(body).hexdigest()
+
+
+# --- Fake package (design revision 21: the flow downloads artifact.url and
+# --- the wrapper installs from the local file, so the mock must serve one).
+#
+# The generated archive contains a fake ``aixcoding-cli`` entry (plus a
+# ``aixcoding-cli.exe`` twin so the Windows zip path finds its binary): a
+# shell script that answers ``--version`` and ignores everything else.  With
+# ``AIXCODING_UPDATE_FAKE_INSTALL=1`` the wrapper skips extract/install
+# entirely; without it the fake ``install`` subcommand is a harmless no-op,
+# so even a real (non-faked) wrapper run stays safe on a developer machine.
+# Bytes are deterministic (fixed timestamps), so repeated downloads of the
+# same package are byte-identical across requests and restarts.
+
+_FAKE_CLI_SCRIPT = (
+    "#!/bin/sh\n"
+    "# AIxCoding update mock: fake package entry (aixcoding/mock/update).\n"
+    'case "$1" in\n'
+    '  --version) echo "AIxCoding mock";; \n'
+    '  *) echo "aixcoding-cli (mock): $*";;\n'
+    "esac\n"
+)
+
+
+def _fake_package_bytes(name: str, version: str) -> bytes:
+    """Build the fake package archive for ``name`` — deterministic bytes."""
+    buffer = io.BytesIO()
+    entries = (
+        ("aixcoding-cli", 0o755),
+        ("aixcoding-cli.exe", 0o755),
+    )
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for entry, _mode in entries:
+                info = zipfile.ZipInfo(entry, date_time=(2026, 1, 1, 0, 0, 0))
+                info.external_attr = 0o755 << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(info, _FAKE_CLI_SCRIPT)
+        return buffer.getvalue()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        payload = _FAKE_CLI_SCRIPT.encode("utf-8")
+        for entry, mode in entries:
+            info = tarfile.TarInfo(name=entry)
+            info.size = len(payload)
+            info.mtime = 0
+            info.mode = mode
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            archive.addfile(info, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
+_FAKE_PACKAGE_CACHE: dict[str, bytes] = {}
+_FAKE_PACKAGE_LOCK = threading.Lock()
+
+
+def _fake_package(name: str, version: str) -> bytes:
+    """The archive bytes for ``name``, built once per (name, version)."""
+    key = f"{version}/{name}"
+    with _FAKE_PACKAGE_LOCK:
+        cached = _FAKE_PACKAGE_CACHE.get(key)
+        if cached is None:
+            cached = _fake_package_bytes(name, version)
+            _FAKE_PACKAGE_CACHE[key] = cached
+        return cached
 
 
 def _etag_matches(header_value: str, etag: str) -> bool:
@@ -414,14 +509,24 @@ def build_handler_class(state: MockUpdateState) -> type[BaseHTTPRequestHandler]:
             return parsed if isinstance(parsed, dict) else {}
 
         def do_GET(self) -> None:
-            """Dispatch the release check and the read-only helpers."""
+            """Dispatch the release check, the fake package, and the read-only helpers."""
             split = urlsplit(self.path)
             if split.path == RELEASE_ROUTE:
                 self._handle_release(split.query)
+            elif split.path.startswith(ATTACHMENTS_ROUTE):
+                self._handle_attachment(split.path[len(ATTACHMENTS_ROUTE) :])
             elif split.path == DEBUG_REQUESTS_ROUTE:
                 self._send_json(200, {"requests": state.requests()})
             else:
                 self._send_json(404, {"error": "not_found"})
+
+        def _handle_attachment(self, name: str) -> None:
+            """Serve one fake update package from ``/mock-attachments/<name>``."""
+            if not name or "/" in name or "\\" in name or ".." in name:
+                self._send_json(404, {"error": "not_found"})
+                return
+            raw = _fake_package(name, state.config.version)
+            self._send(200, raw, "application/octet-stream")
 
         def do_POST(self) -> None:
             """Dispatch the runtime-control debug endpoints."""
@@ -577,6 +682,7 @@ def main(argv: list[str] | None = None) -> int:
     base = server.mock_config.base_url  # type: ignore[attr-defined]
     _LOGGER.info("mock update-detection server on %s (update mode, candidate 999.0.0)", base)
     _LOGGER.info("  GET  %s%s", base, RELEASE_ROUTE)
+    _LOGGER.info("  GET  %s<name>  # fake update package (tar.gz/zip by name)", base + ATTACHMENTS_ROUTE)
     _LOGGER.info("  GET  %s%s", base, DEBUG_REQUESTS_ROUTE)
     _LOGGER.info("  POST %s%s  # steer every knob at runtime", base, DEBUG_CONFIG_ROUTE)
     try:

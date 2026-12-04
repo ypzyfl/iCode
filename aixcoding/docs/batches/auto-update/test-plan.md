@@ -48,6 +48,89 @@
 > （端到端）」的 Windows 列口径不变；用例数量、断言内容与
 > R13 豁免条目数均未变（仅改 reason 文本）。
 
+> 2026-12-03 补记（design 修订二十一，更新流程整体改造）：
+> 覆盖矩阵按新流程补列——
+> - **检查频率**：「24h 节流」行退役，`test_flow.py::
+>   test_fresh_check_happens_on_every_start` 钉每次启动真实检查
+>   （`CHECK_INTERVAL_SECONDS` 常量删除，`test_state.py` 同步）；
+> - **下载/复用/校验**（修订二十一③④）：`test_flow.py` 新增
+>   `test_confirm_downloads_then_ready_dialog_then_starts`（下载 →
+>   就绪弹窗 → wrapper 传 `package_path/sha256/version`）、
+>   `test_same_version_package_is_reused_without_a_download`（同版本
+>   已校验包免下载）、`test_download_failure_notifies_and_never_tallies`
+>   （下载失败通知 + 不计 D2）、`test_sha256_mismatch_drops_the_package_and_stops`
+>   （校验失败删包不盖章）、`test_ready_dialog_answer_is_the_only_install_trigger`；
+> - **就绪弹窗**（修订二十一①「这里只有确认」）：`test_dialog.py` 新增
+>   `test_ready_dialog_is_confirm_only`（单按钮/Esc 不关/backdrop 不关）
+>   与 `test_ready_dialog_keeps_the_strict_modal_and_labels`；
+> - **client**：`test_client.py` 新增 manifest `artifact.sha256` 三分支
+>   （真摘要/旋钮覆盖/drop 后为空），`artifact.url` 断言改按平台
+>   `artifact_url_for(sys.platform)`；
+> - **wrapper 本地包安装**（修订二十一⑤⑥）：`test_runner.py` 重写——
+>   命令构造断言改为 `Expand-Archive/tar+unzip/aixcoding-cli install/
+>   Get-FileHash|shasum` 与 FAKE_INSTALL 分支；e2e 改用**真 tar.gz 假包**
+>   （`install` 写标记）覆盖 成功/安装失败/sha 不匹配/包缺失 四路径 +
+>   `test_wrapper_fake_install_skips_the_install_and_marks`；
+>   `commands.py` 镜像根两条测试随模块删除。
+> - mock 侧：`aixcoding/mock/update/server.py` 新增假包路由与
+>   `artifact_sha256` 旋钮（假包字节确定性，摘要跨请求稳定）。
+> R13 豁免仍 2 类，零新增；门禁实测 2026-12-03：ruff check/format 过、
+> `pytest aixcoding/tests/auto_update/` 86 passed、ty 三平台过、
+> `--strict` 130/205/22/24/0、`check_docs --closure` OK、
+> `check_r2_diff --base HEAD` OK（R2 清单未变）。
+
+> 2026-12-04 补记（design 修订二十二，Windows「驱动器不存在」处置）：
+> `test_runner.py` 按修复面更新——
+> - **重启目标校验**（修订二十二④）：新增
+>   `test_windows_relaunch_snippet_validates_a_bare_command`（裸命令名走
+>   `Get-Command` 探测 + Start-Process + hint 兜底）、
+>   `test_windows_relaunch_snippet_validates_an_absolute_path_with_dotnet`
+>   （绝对路径走 `[IO.File]::Exists`，注释钉住「Test-Path 对失效盘抛
+>   DriveNotFound」）；原 `uses_start_process` 用例被两者取代；
+> - **fallback 目录**（修订二十二③）：新增
+>   `test_windows_fallback_dirs_use_the_install_layout`
+>   （`%LOCALAPPDATA%\chrys\bin` + 候选名 `aixcoding-cli.exe`/`chrys.exe`）
+>   与 `test_posix_fallback_dirs_keep_the_installer_locations`（POSIX 不变）；
+> - **Windows 安装目录优先**（修订二十二⑤）：新增
+>   `test_relaunch_argv_on_windows_prefers_the_install_dir_over_path`
+>   （PATH 命中映射盘残留条目也不胜出）；POSIX `which`→裸命令名用例不变；
+> - **记账健壮化**（修订二十二①②）：`test_windows_wrapper_shape` 改断言
+>   `try { Add-Content -LiteralPath`（tally 不掩盖安装失败）与
+>   `Add-Content -Path` 全脚本零出现（通配符面收口）、
+>   `Expand-Archive/Get-FileHash -LiteralPath`；POSIX shape 补
+>   `2>/dev/null || true` 断言。
+> 门禁实测 2026-12-04：auto_update **90 passed**（+4）、ruff/format 过、
+> ty 三平台过、`--strict` 计数不变、check_docs/check_r2_diff OK。
+
+> 2026-12-04 补记（design 修订二十三，评审意见处置 P1-P6）：
+> - **mock 契约测试补入门禁**（P1）：`aixcoding/tests/mock` 自此随批跑，
+>   `test_update_server.py` 两处集合断言纳入 `sha256` + 新增两条专项
+>   （外域 URL 无摘要 / 旋钮覆盖）；
+> - **client 脏应答**（P2）：`test_silent_branches_return_none` 新增
+>   `absolute-path-version` / `traversal-version` / `non-http-artifact-url`
+>   三条静默用例；
+> - **runner 形态**（P4/P5）：POSIX shape 补 `mkdir -p "$(dirname …)"`
+>   引号断言；两平台补「校验先于解包」顺序断言
+>   （`index(shasum|Get-FileHash) < index(tar -xzf|Expand-Archive)`）。
+> 门禁实测 2026-12-04：auto_update + mock **182 passed, 2 skipped**、
+> ruff/format/ty 三平台/`--strict`/check_docs/check_r2_diff 全过。
+
+> 2026-12-04 补记（design 修订二十四，`artifact.sha256` 退役）：
+> 摘要相关用例删除或改写——client 三条（真实摘要/旋钮覆盖/drop 后为空）、
+> flow 一条（校验不匹配删包）、runner 两条（reparse 形态/真包 e2e 不匹配）
+> 与 mock 两条（外域无摘要/旋钮覆盖）全部移除；runner 摘要形态断言改为
+> 「两平台脚本不含 shasum/Get-FileHash」的新用例与 Windows shape 断言。
+> P2 的脏应答三条、P4、修订二十二全部用例保留。门禁实测：auto_update +
+> mock **174 passed, 2 skipped**（−8 摘要用例）、其余门禁全过；本地全链路
+> 演示去摘要步骤后实跑通过。
+
+> 2026-12-04 补记（design 修订二十五，第二轮评审 N1/N2）：
+> `test_flow.py` +2——`test_cached_fallback_confirm_without_a_package_notifies`
+> （缓存回退：展示 → 确认 → 通知 → 不下载 → 不进就绪框 → 不启动安装）
+> 与 `test_safe_url_basename_reserves_the_metadata_file`
+> （`package.json`/`.`/`..`/无文件名 → 固定名）。门禁实测：auto_update +
+> mock **176 passed, 2 skipped**。
+
 ## 关键夹具
 
 - **mock server 桩**：`from aixcoding.mock.update.server import MockUpdateConfig,

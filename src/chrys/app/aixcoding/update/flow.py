@@ -1,14 +1,19 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Startup orchestration for the internal update flow (design §3.5).
+"""Startup orchestration for the internal update flow (design §3.5, revision 21).
 
 One asyncio task started next to the upstream update check once the main
 screen is pushed.  Order: the gate (settings/CI/serve/pytest/source — the
 same exemptions the upstream check grants), the D2 failure gates (the
-skip-today marker, then the wrapper's tally), the cached verdict's dialog,
-and a fresh check when the daily budget is due.  Everything is fail-safe:
-any problem ends the task silently and the TUI starts exactly as it would
-without it.
+skip-today marker, then the wrapper's tally), a FRESH check on every start
+(the 24h interval gate is retired — owner decision, revision 21), the
+confirm dialog, and on "update now" the single install path: download the
+manifest's ``artifact.url`` package to ``<config_dir>/updates/<version>/``
+(reused when the same version is already on disk and verifies), then the
+confirm-only ready dialog, then the detached wrapper.  Everything is
+fail-safe: any problem ends the task silently and the TUI starts exactly as
+it would without it.  Download/verify failures notify and stop — they are
+not install failures and never touch the D2 tally.
 
 Design: aixcoding/docs/batches/auto-update/design.md
 """
@@ -17,12 +22,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import threading
 import time
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+import httpx
 
 from chrys import __version__
 from chrys.app.install_flavor import InstallFlavor, detect_install_flavor
@@ -36,7 +46,6 @@ from chrys.service.aixcoding.update import (
     write_state,
 )
 from chrys.service.aixcoding.update.state import (
-    CHECK_INTERVAL_SECONDS,
     FAILURES_THRESHOLD,
     create_skip_today,
     drop_failure_tally,
@@ -47,10 +56,12 @@ from chrys.service.aixcoding.update.state import (
     skip_today_path,
 )
 
-from .dialog import CONFIRM, SKIP, UpdateConfirmDialog
+from .dialog import CONFIRM, SKIP, UpdateConfirmDialog, UpdateReadyDialog
 from .runner import start_update_and_exit
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from chrys.app.tui.app import ChrysApp
     from chrys.app.tui.screens.main.screen import MainScreen
 
@@ -68,8 +79,21 @@ STARTUP_MODAL_GRACE_SECONDS = 5.0
 STARTUP_MODAL_TIMEOUT_SECONDS = 600.0
 _POLL_SECONDS = 0.25
 
+#: Download client budgets: connect fast, but give each body chunk room —
+#: the package is tens of MB over an intranet link.  There is no total
+#: ceiling: a stalled download leaves the flow waiting (no dialog, the TUI
+#: keeps working) on a daemon thread that is simply abandoned at exit.
+_DOWNLOAD_CONNECT_TIMEOUT = 15.0
+_DOWNLOAD_READ_TIMEOUT = 60.0
+
 _SKIP_NOTICE = "更新今日已连续失败 {threshold} 次，今日跳过、明日自动重试；如需立即重试，删除 {path} 后重启软件。"
 _LAUNCH_FAILED_NOTICE = "自动更新未能启动，请稍后重试或手动更新。"
+_DOWNLOAD_START_NOTICE = "正在下载新版本 v{version}…"
+_DOWNLOAD_FAILED_NOTICE = "新版本下载失败，本次不更新，将在下次启动时重试。"
+_NO_PACKAGE_NOTICE = "暂时无法获取更新包，本次不更新，将在下次启动时重试。"
+
+UPDATES_DIR_NAME = "updates"
+_PACKAGE_META_NAME = "package.json"
 
 
 def start_internal_update_flow(app: ChrysApp, screen: MainScreen) -> asyncio.Task[None]:
@@ -178,20 +202,37 @@ async def _wait_for_startup_window(app: ChrysApp) -> None:
         await asyncio.sleep(_POLL_SECONDS)
 
 
-async def _ask(app: ChrysApp, state, *, now: float) -> str | None:
-    """Show the dialog when the verdict warrants it; None when it does not."""
-    if not _should_ask(state):
-        return None
-    await _wait_for_startup_window(app)
-    loop = asyncio.get_running_loop()
+def _deliver_factory(loop: asyncio.AbstractEventLoop) -> tuple[Callable[[str], None], asyncio.Future[str]]:
+    """A one-shot dialog answer deliverer bound to ``loop`` (flow's dialog plumbing)."""
     answered: asyncio.Future[str] = loop.create_future()
 
     def deliver(answer: str) -> None:
         if not answered.done():
             answered.set_result(answer)
 
-    update = AppUpdate(version=state.latest, download_url="", force_upgrade=state.force_upgrade)
+    return deliver, answered
+
+
+async def _ask_confirm(app: ChrysApp, update: AppUpdate) -> str | None:
+    """The 3-button confirm dialog, shown when the update warrants it.
+
+    ``None`` when the version is not a real candidate (current or empty);
+    the startup-modal wait runs inside so tests stubbing this helper skip
+    the TUI entirely.
+    """
+    if not update.version or update.version == __version__:
+        return None
+    await _wait_for_startup_window(app)
+    deliver, answered = _deliver_factory(asyncio.get_running_loop())
     app.push_screen(UpdateConfirmDialog(update, deliver))
+    return await answered
+
+
+async def _ask_ready(app: ChrysApp, update: AppUpdate) -> str | None:
+    """The package-is-ready dialog: confirm only (design revision 21)."""
+    await _wait_for_startup_window(app)
+    deliver, answered = _deliver_factory(asyncio.get_running_loop())
+    app.push_screen(UpdateReadyDialog(update, deliver))
     return await answered
 
 
@@ -226,41 +267,203 @@ async def _flow(app: ChrysApp, screen: MainScreen) -> None:
         _notify_skipped(app, config_dir)
         return
 
-    # The cached verdict shows at once (after the startup-modal wait inside
-    # _ask); a fresh check follows when due.
+    # A fresh check on EVERY start (revision 21: the 24h interval gate is
+    # retired); a failed check falls back to the cached verdict, whose
+    # dialog still shows on every start until the version is skipped.
     state = read_state(config_dir)
-    while True:
-        answer = await _ask(app, state, now=time.time())
-        if answer == CONFIRM:
-            suffix = f"（新版本 {state.latest}）" if state.latest else ""
-            _log.info("已确认自动更新%s，程序即将退出并安装新版本。", suffix)
-            _detail_log.log(_DETAIL_LEVEL, "已确认自动更新%s，程序即将退出并安装新版本。", suffix)
-            _start_update(app, screen, config_dir)
+    found = await _fetch_in_background()
+    if found is not None:
+        state = replace(state, checked_at=time.time(), latest=found.version, force_upgrade=found.force_upgrade)
+        write_state(config_dir, state)
+        update = found
+    else:
+        if not _should_ask(state):
             return
+        update = AppUpdate(version=state.latest, download_url="", force_upgrade=state.force_upgrade)
+
+    answer = await _ask_confirm(app, update)
+    if answer != CONFIRM:
         # LATER needs no record: the dialog shows again on the next start
         # (revision 9).  SKIP persists the version.
         if answer == SKIP:
-            state = mark_skipped(config_dir, state, state.latest, now=time.time())
-            _log.info("已跳过版本 %s，不再提醒。", state.latest)
-            _detail_log.log(_DETAIL_LEVEL, "已跳过版本 %s，不再提醒。", state.latest)
-        now = time.time()
-        if state.checked_at > 0 and 0 <= now - state.checked_at < CHECK_INTERVAL_SECONDS:
-            return
-        # Stamp the attempt first: a check that fails or is cut short by
-        # quitting waits a day too (the upstream cache's own rule).
-        state = replace(state, checked_at=now)
-        if not write_state(config_dir, state):
-            return
-        found = await _fetch_in_background()
-        if found is None:
-            return
-        state = replace(state, checked_at=now, latest=found.version, force_upgrade=found.force_upgrade)
-        write_state(config_dir, state)
+            state = mark_skipped(config_dir, state, update.version, now=time.time())
+            _log.info("已跳过版本 %s，不再提醒。", update.version)
+            _detail_log.log(_DETAIL_LEVEL, "已跳过版本 %s，不再提醒。", update.version)
+        return
+
+    package_path = await _confirm_update(app, config_dir, update)
+    if package_path is None:
+        return
+
+    suffix = f"（新版本 {update.version}）"
+    _log.info("已确认自动更新%s，程序即将退出并安装新版本。", suffix)
+    _detail_log.log(_DETAIL_LEVEL, "已确认自动更新%s，程序即将退出并安装新版本。", suffix)
+    _start_update(app, screen, config_dir, package_path, update.version)
 
 
-def _start_update(app: ChrysApp, screen: MainScreen, config_dir) -> None:
+async def _confirm_update(app: ChrysApp, config_dir, update: AppUpdate) -> Path | None:
+    """Get the package on disk, then show the ready dialog; None stops the flow.
+
+    The single install path (design revision 21): a same-version package
+    already downloaded is reused; otherwise the manifest URL is downloaded
+    now.  Download failures notify and stop — no dialog, no D2 tally, a
+    retry on the next start.  There is no content-verification step: the
+    frozen contract's ``artifact`` carries no digest (design revision 24).
+    """
+    package_path = _find_ready_package(config_dir, update)
+    if package_path is None:
+        if not update.download_url:
+            # The cached-verdict fallback carries no URL (the fresh check had
+            # failed, usually offline): say so instead of ending silently
+            # (peer review N1) — the user just clicked 立即更新.
+            _notify(app, _NO_PACKAGE_NOTICE)
+            _detail_log.log(_DETAIL_LEVEL, "无下载地址且无可用本地包，跳过更新。")
+            return None
+        _notify(app, _DOWNLOAD_START_NOTICE.format(version=update.version))
+        package_path = await _download_in_background(config_dir, update)
+        if package_path is None:
+            _notify(app, _DOWNLOAD_FAILED_NOTICE)
+            return None
+        _write_package_meta(config_dir, update, package_path)
+    answer = await _ask_ready(app, update)
+    return package_path if answer == CONFIRM else None
+
+
+def _updates_root(config_dir) -> Path:
+    return Path(config_dir) / UPDATES_DIR_NAME
+
+
+def _package_dir(config_dir, version: str) -> Path:
+    return _updates_root(config_dir) / version
+
+
+def _safe_url_basename(url: str) -> str:
+    """The URL's file name, sanitized; a nameless URL degrades to a fixed name.
+
+    ``package.json`` is reserved out of the way too (peer review N2): it is
+    this directory's metadata file, and a package written under that name
+    would be overwritten by ``_write_package_meta`` and then handed to the
+    wrapper's extractor as JSON.
+    """
+    name = Path(urlsplit(url).path).name.strip()
+    if not name or name in {".", "..", _PACKAGE_META_NAME} or "/" in name or "\\" in name:
+        return "aixcoding-update-package"
+    return name
+
+
+def _find_ready_package(config_dir, update: AppUpdate) -> Path | None:
+    """A downloaded package for THIS version that is still on disk; None otherwise.
+
+    Reuse requires the metadata written after the last successful download
+    (same version) and the package file itself (``is_file()`` — a vanished or
+    truncated-to-nothing file is simply re-downloaded).  There is no digest to
+    re-check: the contract's ``artifact`` carries none (design revision 24).
+    """
+    directory = _package_dir(config_dir, update.version)
+    try:
+        meta = json.loads((directory / _PACKAGE_META_NAME).read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or meta.get("version") != update.version:
+            return None
+        name = meta.get("package")
+        if not isinstance(name, str) or not name or "/" in name or "\\" in name:
+            return None
+        package_path = directory / name
+        if not package_path.is_file():
+            return None
+        return package_path
+    except OSError, ValueError:
+        return None
+
+
+def _write_package_meta(config_dir, update: AppUpdate, package_path: Path) -> None:
+    """Stamp the download as complete (the reuse marker for the next start)."""
+    payload = json.dumps(
+        {
+            "version": update.version,
+            "package": package_path.name,
+            "url": update.download_url,
+            "downloaded_at": time.time(),
+        },
+        ensure_ascii=False,
+    )
+    try:
+        _package_dir(config_dir, update.version).mkdir(parents=True, exist_ok=True)
+        (_package_dir(config_dir, update.version) / _PACKAGE_META_NAME).write_text(payload + "\n", encoding="utf-8")
+    except OSError:
+        _detail_log.log(_DETAIL_LEVEL, "无法写入更新包元数据。", exc_info=True)
+
+
+def _download_package(url: str, directory: Path) -> Path | None:
+    """Stream the package to ``<directory>/<url basename>``; None on any failure.
+
+    Runs on a daemon thread (upstream's ``_fetch_in_background`` pattern —
+    a hanging connection cannot be cancelled, so the thread is simply left
+    behind at exit).  The body lands in a ``.part`` sibling and is renamed
+    only on completion, so a killed download never leaves a usable package.
+    ``trust_env=False`` like every aixcoding client: the intranet endpoint
+    is reached directly, untouched by local proxy variables.
+    """
+    name = _safe_url_basename(url)
+    target = directory / name
+    partial = directory / f"{name}.part"
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        timeout = httpx.Timeout(
+            _DOWNLOAD_CONNECT_TIMEOUT,
+            read=_DOWNLOAD_READ_TIMEOUT,
+            write=_DOWNLOAD_READ_TIMEOUT,
+            pool=_DOWNLOAD_CONNECT_TIMEOUT,
+        )
+        with (
+            httpx.Client(timeout=timeout, trust_env=False, follow_redirects=True) as client,
+            client.stream("GET", url) as response,
+        ):
+            response.raise_for_status()
+            with partial.open("wb") as sink:
+                for chunk in response.iter_bytes():
+                    sink.write(chunk)
+        partial.replace(target)
+        return target
+    except Exception:
+        _detail_log.log(_DETAIL_LEVEL, "新版本下载失败：%s", url, exc_info=True)
+        with contextlib.suppress(OSError):
+            partial.unlink(missing_ok=True)
+        return None
+
+
+async def _download_in_background(config_dir, update: AppUpdate) -> Path | None:
+    """``_download_package`` on a daemon thread of its own; the flow awaits the result."""
+    loop = asyncio.get_running_loop()
+    answer: asyncio.Future[Path | None] = loop.create_future()
+
+    def deliver(result: Path | None) -> None:
+        if not answer.done():
+            answer.set_result(result)
+
+    def work() -> None:
+        result = _download_package(update.download_url, _package_dir(config_dir, update.version))
+        with contextlib.suppress(RuntimeError):  # the loop closed while the download ran
+            loop.call_soon_threadsafe(deliver, result)
+
+    threading.Thread(target=work, name="aixcoding-update-download", daemon=True).start()
+    return await answer
+
+
+def _start_update(
+    app: ChrysApp,
+    screen: MainScreen,
+    config_dir,
+    package_path: Path,
+    version: str,
+) -> None:
     session_id = (screen.chat_session_id or "").strip() or None
-    if not start_update_and_exit(session_id, config_dir, app.exit):
+    if not start_update_and_exit(
+        session_id,
+        config_dir,
+        app.exit,
+        package_path=package_path,
+        version=version,
+    ):
         _notify(app, _LAUNCH_FAILED_NOTICE)
 
 

@@ -1,6 +1,9 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""State-file tests: the daily cache, the skipped version, and the D2 bookkeeping.
+"""State-file tests: the check cache, the skipped version, and the D2 bookkeeping.
+
+``checked_at`` is observability only since design revision 21 (the check
+runs on every start) — no interval constant is pinned any more.
 
 Design: aixcoding/docs/batches/auto-update/design.md §3.2
 """
@@ -13,7 +16,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from chrys.service.aixcoding.update.state import (
-    CHECK_INTERVAL_SECONDS,
     FAILURES_THRESHOLD,
     UpdateState,
     create_skip_today,
@@ -83,10 +85,6 @@ def test_is_today_uses_the_local_calendar_day() -> None:
     assert is_today(now - 3600, now=now) is True  # same day, an hour ago
     assert is_today(now - DAY, now=now) is False  # exactly one day old at least
     assert is_today(0, now=now) is False
-
-
-def test_check_interval_is_one_day() -> None:
-    assert CHECK_INTERVAL_SECONDS == DAY
 
 
 def test_mark_skipped_persists(tmp_path: Path) -> None:

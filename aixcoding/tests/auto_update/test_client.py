@@ -13,6 +13,7 @@ Design: aixcoding/docs/batches/auto-update/design.md §3.1, §10
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -70,7 +71,7 @@ async def test_update_mode_returns_manifest(monkeypatch: pytest.MonkeyPatch, moc
 
     assert found is not None
     assert found.version == "0.36.0"
-    assert found.download_url == server.mock_config.artifact_url()
+    assert found.download_url == server.mock_config.artifact_url_for(sys.platform)
     assert found.force_upgrade is False
 
 
@@ -95,6 +96,32 @@ async def test_force_upgrade_flag_is_consumed(
         pytest.param({"version": "0.36.0", "drop_fields": ["version"]}, id="missing-version"),
         pytest.param({"version": "0.36.0", "drop_fields": ["artifact.url"]}, id="missing-artifact-url"),
         pytest.param({"version": "0.36.0", "raw_body": '{"version": "0.36.0", "arti'}, id="truncated-body"),
+        # Peer review P2 (revision 23): the answer side is as strict as the
+        # request side — a version becomes a path component, so anything but
+        # strict SemVer (e.g. an absolute path, whose leading "/" makes
+        # pathlib discard the updates/ prefix) is rejected, and the artifact
+        # URL must be http(s) because its download gets executed.
+        pytest.param(
+            {
+                "version": "0.36.0",
+                "raw_body": '{"version": "/Users/victim/Documents", "artifact": {"url": "http://m/x.tar.gz"}}',
+            },
+            id="absolute-path-version",
+        ),
+        pytest.param(
+            {
+                "version": "0.36.0",
+                "raw_body": '{"version": "../../etc", "artifact": {"url": "http://m/x.tar.gz"}}',
+            },
+            id="traversal-version",
+        ),
+        pytest.param(
+            {
+                "version": "0.36.0",
+                "raw_body": '{"version": "0.36.0", "artifact": {"url": "file:///etc/passwd"}}',
+            },
+            id="non-http-artifact-url",
+        ),
     ],
 )
 async def test_silent_branches_return_none(

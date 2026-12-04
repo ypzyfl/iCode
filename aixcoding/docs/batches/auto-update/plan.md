@@ -110,6 +110,49 @@ finding-B 在 Windows wrapper 锚定安装脚本 `throw` 约定、finding-D
       与四件活文档补记；门禁证据见 verification.md
       「Peer Review 推荐方案 A 修复」。零上游、零登记号、
       零新增豁免、不重签。
+- [x] **更新流程整体改造（design 修订二十一，2026-12-03 责任人三条
+      消息定稿，AI 实施）**：单一安装路径（manifest `artifact.url`
+      下载 → 本地包安装）、就绪弹窗（仅确认）、每次启动检查
+      （24h 闸退役）、同版本包复用、`AIXCODING_UPDATE_FAKE_INSTALL`
+      逃生门、mock 假包路由 + `artifact_sha256` 旋钮、
+      `commands.py` 退役删除（修订二十①的 pin 随之消失）；
+      五件活文档补记、`manual-testing.md` 加修订二十一导览。
+      门禁：auto_update 86 passed / ruff / ty 三平台 / `--strict`
+      130/205/22/24/0 / check_docs / check_r2_diff；本地全链路演示
+      （mock → 检查 → 下载 → sha 校验 → wrapper 本地包安装 → 重启
+      标记 + FAKE_INSTALL 分支）2026-12-03 实跑通过。零上游文件、
+      R2 清单未变、零登记号、零新增豁免、不重签。
+- [x] **Windows「驱动器不存在」处置（design 修订二十二，2026-12-04
+      责任人提交问题记录并裁决「可以」）**：AI 先核查确认 D1-D4 仍存在、
+      D5 已随修订二十一并消除；随后实施问题记录 §7 建议——记账健壮化
+      （tally/marker `-LiteralPath` + SilentlyContinue + try/catch，POSIX
+      fail 行静默化）、`Expand-Archive`/`Get-FileHash` 改 `-LiteralPath`、
+      Windows fallback 改 `%LOCALAPPDATA%\chrys\bin`（候选
+      `aixcoding-cli.exe`/`chrys.exe`）、relaunch 目标
+      `[IO.File]::Exists`/`Get-Command` 校验 + 人话提示回退、Windows
+      安装目录优先于 PATH。auto_update 90 passed、门禁全绿；§6 现场
+      信息改按 §8 用新 wrapper 复现验收。零上游、零登记号、零新增豁免、
+      不重签。证据见 verification.md「2026-12-04 修订二十二处置」。
+- [x] **评审意见处置 P1-P6（design 修订二十三，2026-12-04）**：P1 修
+      mock 契约测试两处红断言（并补两条专项）+ 门禁清单纳入
+      `aixcoding/tests/mock`；P2 应答 version 复用 `_is_strict_semver`、
+      url 限 http(s)、补三条脏应答用例；P4 fake 分支 mkdir 加引号；
+      P5 摘要复验前移（两平台，随修订二十四退役）；P6 结论修正——本项目
+      ruff format（py314）会把括号写法反向归一化为 PEP 758 风格，现行形态
+      即规范格式，留痕不动（改 formatter 配置需单独裁决）。
+      门禁：auto_update + mock 182 passed 2 skipped、ruff/format、ty 三平台、
+      `--strict`、check_docs、check_r2_diff 全过。零上游、零登记号、
+      零新增豁免、不重签。
+- [x] **第二轮评审 N1/N2（design 修订二十五，2026-12-04 顺手关闭）**：
+      N1 缓存回退确认后静默 → 新增「暂时无法获取更新包」通知 + flow 用例；
+      N2 `_safe_url_basename` 保留名排除 `package.json` + 单元用例。
+      门禁：auto_update + mock 176 passed 2 skipped，其余全过。
+- [x] **P3 责任人裁决（2026-12-04）**：「这个接口没看到返回，去掉吧」——
+      真实后端不下发 `artifact.sha256`，sha256 支持整体退役（design 修订
+      二十四）：client/flow/runner/mock/测试五处删除摘要逻辑，P2 的
+      version/url 严格校验保留；残余风险（明文下载、零内容校验）已登记为
+      责任人明示接受。auto_update + mock 174 passed 2 skipped、门禁全绿、
+      本地全链路演示实跑通过。
 
 ## 挂起与备忘
 
@@ -125,6 +168,9 @@ finding-B 在 Windows wrapper 锚定安装脚本 `throw` 约定、finding-D
 - 后端就绪状态不可从开发环境验证（本机非生产环境，责任人 2026-11-11 澄清）；
   上线后真实链路验证随后端就绪补充 verification.md；
 - `artifact.url` 解析保留不消费（design §3.1）——直装通道留后续批次；
+  > 2026-12-03 补记（修订二十一）：该行已被取代——`artifact.url` 现在是
+  > 更新的**唯一安装路径**（下载 → 本地包安装），镜像脚本通道整体退役；
+- 会话 id 公共访问通道实施时核对（design §9 假设 2），不可得则 relaunch 降级不带 `-s`。
 - 会话 id 公共访问通道实施时核对（design §9 假设 2），不可得则 relaunch 降级不带 `-s`。
 - 2026-11-19 内网实测修复轮：联调手册 `manual-testing.md` 已入库（触发方法、
   接口清单、状态文件、排障速查），实机冒烟与内网复验以该文档为入口；

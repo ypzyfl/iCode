@@ -278,3 +278,88 @@ AI 的自查结论不是签认；签认前 block 条目必须全数闭环。
 > verification.md「2026-11-19 内网实测修复轮」。已知未闭环：Windows 实机
 > 冒烟、真实内网新窗口联调待发版复验；上游 scroll flaky 与 cd 重写线红项
 > 非本批范围。
+>
+> 2026-12-03 更新流程整体改造补记（记录档追加，R10 不触发重签；修订二十
+> 之前的历史快照均保留）：按责任人 2026-12-03 三条消息定稿实施 design
+> 修订（二十一）。自查要点——
+> - **改动面**：`app/aixcoding/update/{flow,dialog,runner,__init__}.py`、
+>   `service/aixcoding/update/{client,state}.py`、删除
+>   `app/aixcoding/update/commands.py`、`aixcoding/mock/update/server.py`、
+>   `aixcoding/tests/auto_update/` 五件、批次六文档。全部 aixcoding 树内；
+>   R2 上游 3 文件零改动（check_r2_diff --base HEAD：upstream_changed=0）；
+> - **自查发现并已修**：① wrapper sha 校验块原无条件生成（空摘要也输出
+>   shasum 行）→ 改按需生成，POSIX/Windows 同构；② `_flow` 草稿期曾将
+>   弹窗推送内联 → 恢复 `_ask_confirm/_ask_ready` 测试接缝（对齐既有
+>   board 夹具形态）；③ Windows 重启保持在 try/catch 之外（F6 结论，
+>   形态断言 `script.rstrip().endswith(relaunch)` 钉住）；
+> - **D2 语义核验**：下载/校验失败不计 tally（test_flow 两用例钉住），
+>   wrapper 失败仍唯一追加一行、零删除 flow 状态文件（形态断言保留）；
+> - **风险留档**：就绪弹窗确认后 TUI 立即退出，无未保存工作保护（责任人
+>   「这里只有确认」明示接受，同强更口径）；下载无总超时上界（挂起时
+>   TUI 可用、daemon 线程随退出丢弃）；`unzip` 缺失的 Linux 上 zip 包
+>   会走失败分支（mock/真实分发对 POSIX 默认发 tar.gz）；
+> - 门禁 2026-12-03：ruff check/format 过、auto_update 86 passed、
+>   ty 三平台过、`--strict` 130/205/22/24/0、check_docs OK、
+>   check_r2_diff OK；本地全链路演示实跑通过（见 verification.md
+>   「2026-12-03 修订二十一实施」）。
+>
+> 2026-12-04 Windows「驱动器不存在」处置补记（记录档追加，R10 不触发
+> 重签；修订二十一快照保留）：责任人提交问题记录（未入库，原文见其
+> 2026-12-04 消息）并裁决按 §7 建议修复。AI 先核查：D1-D4 在修订二十
+> 一现行代码中仍成立（D1 实际危害因 `is_file()` 探测前置而弱化为死
+> 条目）、D5 已随 install_url 退役消除。实施自查要点——
+> - **探测逻辑两处成对**：`shutil.which` 对失效盘条目返回 None（os.access
+>   不抛），故 Python 侧 build 时已滤掉死 PATH；wrapper 侧校验兜的是
+>   「build 后盘才失效」的窗口期（可移动盘拔出），两层语义互补、非冗余；
+> - **`_ps_quote` 单引号字面量 + 显式命名参数**使截图 `,D` 类畸形插值
+>   来源在现行脚本中不存在（该报错属旧版，无需再修）；
+> - 修复仅触碰 `runner.py` 与 `test_runner.py`；测试 +4（snippet 校验、
+>   fallback 目录、安装目录优先、记账形态），sh -n 语法回归继续覆盖
+>   修改后的 POSIX fail 行。
+> 门禁 2026-12-04：auto_update 90 passed、ruff/format 过、ty 三平台过、
+> `--strict` 130/205/22/24/0、check_docs OK、check_r2_diff OK
+> （upstream_changed=0）。遗留：Windows 实机按问题记录 §8 复现验收。
+>
+> 2026-12-04 评审意见处置补记（P1-P6，记录档追加，R10 不触发重签）：
+> 自查确认的关键点——
+> - **P1 根因是门禁清单缺口**：`aixcoding/tests/mock` 从未进过本批门禁
+>   命令，mock 契约测试红项因此两轮漏网。本次起该目录随批全量跑，
+>   verification.md 清单同步，后续评审以此为验收基线；
+> - **P2 是真实可利用面**：手动复核 `Path("/a")/"updates"/"/abs"` →
+>   `/abs`（pathlib 丢弃前缀），叠加 `mkdir(parents=True)` 与
+>   `_drop_package` 的 unlink+rmdir 构成界外写/删；修复后应答侧与请求侧
+>   同严格度，脏应答静默跳过（fail-safe 不破）；
+> - **P5 顺序调整**：POSIX 由 `case` 前置改 `ok` 门控，`sh -n` 语法回归
+>   与 e2e 五路径继续覆盖；
+> - **P3 非代码缺陷**：摘要字段在后端契约中可选，属风险裁决——
+>   已在 design 修订二十三③与 plan.md 待办登记，**待责任人裁决**，
+>   未在本轮擅自加硬性校验（拒绝无摘要应答会阻断真实更新链路）。
+> 门禁 2026-12-04：auto_update + mock 182 passed 2 skipped、ruff/format、
+> ty 三平台、`--strict`、check_docs、check_r2_diff 全过。
+>
+> 2026-12-04 修订二十四补记（`artifact.sha256` 退役，记录档追加）：
+> 责任人裁决「真实接口没看到返回，去掉吧」。自查要点——
+> - **删除面**：`AppUpdate.sha256` 与其解析、flow 校验分支/`_sha256_matches`/
+>   `_drop_package`/校验失败文案、runner `expected_sha256` 参数与两平台
+>   复验块、mock 的 manifest 摘要/`artifact_sha256` 旋钮/`fake_package_digest`；
+>   `_drop_package` 的唯一调用方就是校验失败分支，随之一并删除（不留死代码）；
+> - **保留面（防误删）**：P2 的 `_is_strict_semver`/`_is_http_url` 应答校验、
+>   修订二十二的记账健壮化与重启校验/回退、假包路由（下载演练仍需）；
+>   复核确认路径注入防线不依赖摘要、未被连带删除；
+> - **文档链**：修订二十一/二十三中关于摘要的历史描述保留（R10 追加语义），
+>   修订二十四说明退役与残余风险接受，manual-testing 导览同步指向修订二十四；
+> - **残余风险**：明文下载 + 零内容校验，责任人明示接受，登记 design 修订
+>   二十四与 verification.md。
+> 门禁 2026-12-04：auto_update + mock 174 passed 2 skipped（−8 摘要用例）、
+> ruff/format、ty 三平台、`--strict`、check_docs、check_r2_diff 全过；
+> 本地全链路演示去摘要后实跑通过。
+>
+> 2026-12-04 第二轮评审 N1/N2 补记（记录档追加，R10 不触发重签；评审
+> 结论为可直接提交，两项低优先级顺手关闭）：自查要点——
+> - **N1**：静默分支只存在于缓存回退（`download_url` 恒空）——`_notify` 用
+>   新文案而非复用下载失败文案，区分「没有地址」与「下载出错」两种成因；
+>   用例同时钉住「不下载、不进就绪框、不启动安装」三条不变量，防止将来
+>   有人把回退路径接上假下载；
+> - **N2**：保留名与 `_PACKAGE_META_NAME` 常量绑定（不是字面量 `package.json`），
+>   元数据文件名若变更不会重新引入碰撞；用例同时覆盖 `.`/`..`/空名回归。
+> 门禁 2026-12-04：auto_update + mock 176 passed 2 skipped、其余全过。

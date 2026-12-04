@@ -108,7 +108,8 @@ def test_valid_query_returns_manifest(mock_factory: Callable[..., Any]) -> None:
     assert manifest["artifact"]["platform"] == "macos"  # friendly spelling derived from the darwin query value
     assert manifest["artifact"]["architecture"] == "arm64"
     assert manifest["artifact"]["url"].startswith("http://127.0.0.1")
-    assert set(manifest["artifact"]) == {"platform", "architecture", "url"}  # v2 dropped distribution/hashes
+    # No digest: the frozen contract's artifact carries none (design revision 24).
+    assert set(manifest["artifact"]) == {"platform", "architecture", "url"}
     # The contract's ETag is the SHA-256 of the manifest body.
     assert headers["ETag"] == hashlib.sha256(body).hexdigest()
 

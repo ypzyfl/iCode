@@ -4,8 +4,10 @@
 
 Three files under the config dir:
 
-* ``aixcoding-update.json`` — the daily check cache (``checked_at`` /
+* ``aixcoding-update.json`` — the check cache (``checked_at`` /
   ``latest`` / ``force_upgrade`` / ``skipped_version``), written atomically.
+  ``checked_at`` is observability only since design revision 21: the check
+  runs on every start, so no interval gate reads it any more.
 * ``update-failures`` — the failure tally the detached update wrapper
   appends one line to whenever the update command fails (design D2: the
   wrapper never deletes anything).  Consumed here: an mtime from before
@@ -35,7 +37,6 @@ from chrys.foundation.platform.files import atomic_write_text
 _detail_log = logging.getLogger("aixcoding.detail.update")
 _DETAIL_LEVEL = 5  # mirrors diagnostics.logging_support (session.py precedent)
 
-CHECK_INTERVAL_SECONDS = 24 * 60 * 60
 STATE_FILE_NAME = "aixcoding-update.json"
 FAILURES_FILE_NAME = "update-failures"
 SKIP_TODAY_FILE_NAME = "update-skip-today"

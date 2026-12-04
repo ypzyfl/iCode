@@ -3,6 +3,39 @@
 > 2026-11-19 整理自实际联调记录。设计文档见同目录 `design.md`；本文面向**动手测试**，
 > 覆盖触发方法、接口清单、状态文件、手动复现命令与已知问题。
 
+> ## ⚠ 2026-12-03 修订二十一导览（先读，下文多处已被取代）
+>
+> 更新流程已按 design 修订二十一整体改造：**单一安装路径**——manifest 的
+> `artifact.url` 现在是安装包**直链**，客户端自己下载到
+> `~/.chrys/updates/<版本>/`，下载完成后弹**就绪弹窗**（仅"退出并安装"一个
+> 按钮），确认后 wrapper 从**本地包**安装（解压 → 包内 `aixcoding-cli install`）
+> → 新终端窗口重启。旧「wrapper 下载镜像 install.sh/ps1」通道**已退役**
+> （§3.2/§3.3 与 §4 中相关步骤作废；镜像根/`_PINNED_MIRROR_ORIGIN`/修订二十
+> 的 pin 问题一并消失——`artifact.url` 来自应答检查的同一服务端，天然 per-
+> environment）。其余取代点：
+>
+> - **每次启动都真实检查**（24h 间隔闸删除）；`checked_at` 仅观测；
+>   §2 状态门第一条作废，skip-today 与失败计数门不变；
+> - ~~manifest 可带 `artifact.sha256`~~（修订二十四已退役：真实后端不下发
+>   摘要，客户端不校验、mock 也不再伪造该字段）；下载失败仍通知 + **不计
+>   失败 tally**，下次启动重试；
+> - 同版本已下载且校验通过的包直接复用（秒进就绪弹窗）；
+> - 本地调试逃生门：`AIXCODING_UPDATE_FAKE_INSTALL=1` 时 wrapper 跳过解包/
+>   安装，写 `~/.chrys/update-fake-install-ok` 后照常重启——开发机 `~/.local/bin`
+>   不会被假包覆盖，其余链路全真；
+> - mock 新增：`GET /mock-attachments/<name>` 返回确定性假包（tar.gz/zip，
+>   含 `aixcoding-cli` 桩），manifest 自动携带该假包真实 sha256；
+>   `/debug/config` 新增 `artifact_sha256` 旋钮（故意下发错摘要可演练校验
+>   失败路径），`download_url` 可指到 404 演练下载失败。
+>
+> 本地全链路（修订二十一实施轮实跑通过）：mock 起服 → 启动 TUI
+> （`AIXCODING_UPDATE_FORCE=1` + `AIXCODING_ENVIRONMENT=local`）→ 弹更新框 →
+> 立即更新 → 下载通知 → 就绪弹窗 → 退出并安装 →（逃生门开着则只写标记）
+> 新窗口重启。后端联调确认点：`artifact.url` 是否直链安装包。摘要字段已
+> 按责任人裁决退役（真实接口不下发；见 design 修订二十四——更新包无内容
+> 完整性校验、链路为明文 HTTP，残余风险责任人明示接受，后续后端补摘要
+> 需另起修订恢复）。
+
 ## 1. 版本号的两个来源（先分清，测降版本才不会困惑）
 
 | 来源 | 用途 | 位置 |

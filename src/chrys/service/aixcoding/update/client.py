@@ -17,9 +17,11 @@ The base URL resolves the way the model catalog's does
 ``aixcoding.toml`` wins, otherwise the deployment tier table below — keyed
 by the same shared environment auth and the catalog use, with dev/prod on
 auth's own hosts (one deployment, one pair of tiers; see the drift test).
-The update command's mirror root derives from the same resolved base
-(``app/aixcoding/update/commands.py``), so one ``[update].base_url``
-override moves both endpoints.
+The update install path is the manifest's own ``artifact.url`` (design
+revision 21): the flow downloads the package to a local dir and the wrapper
+installs from it -- the old mirror-script command channel is retired, and
+since ``artifact.url`` comes from the same server that answered the check,
+it follows the base automatically -- no separately derived mirror root.
 
 Design: aixcoding/docs/batches/auto-update/design.md
 """
@@ -31,7 +33,7 @@ import logging
 import re
 import sys
 from dataclasses import dataclass
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -88,7 +90,13 @@ DEFAULT_ENVIRONMENT = "prod"
 
 @dataclass(frozen=True, slots=True)
 class AppUpdate:
-    """One successful check: the candidate version, its download page, and the force flag."""
+    """One successful check: the candidate version, its package URL, and the force flag.
+
+    ``artifact.sha256`` is NOT part of the frozen contract: the real backend's
+    200 answer carries no digest (owner ruling, 2026-12-04 — design revision
+    24), so the client reads version + URL only and the download has no
+    content verification step.
+    """
 
     version: str
     download_url: str
@@ -110,6 +118,18 @@ def check_url() -> str:
 
 def _is_strict_semver(version: str) -> bool:
     return _VERSION_MIN_LENGTH <= len(version) <= _VERSION_MAX_LENGTH and _SEMVER_RE.fullmatch(version) is not None
+
+
+def _is_http_url(value: str) -> bool:
+    """True for an absolute http(s) URL with a host.
+
+    The downloaded artifact is executed, so any other scheme (``file:``,
+    ``data:``, ...) is rejected outright.  Peer review P2 (design revision
+    23): the response side is as strict as the request side — an answer that
+    fails these checks is skipped exactly like a parse failure.
+    """
+    split = urlsplit(value)
+    return split.scheme.lower() in {"http", "https"} and bool(split.netloc)
 
 
 def build_query_params(current_version: str = __version__) -> dict[str, str] | None:
@@ -143,7 +163,16 @@ def _body_preview(response: httpx.Response) -> str:
 
 
 def _parse_response(response: httpx.Response) -> AppUpdate | None:
-    """200 takes version + artifact.url (+forceUpgrade); 204/304 mean no update; the rest fail silently."""
+    """200 takes version + artifact.url (+forceUpgrade); 204/304 mean no update;
+    the rest fail silently.
+
+    The answer side is validated as strictly as the request side (peer review
+    P2, design revision 23): ``version`` must be strict SemVer and the URL an
+    absolute http(s) one.  ``version`` becomes a path component
+    (``<config_dir>/updates/<version>/``), so an unchecked value — e.g. one
+    starting with ``/``, which makes pathlib discard the prefix — would turn a
+    compromised plaintext answer into an out-of-tree write/delete primitive.
+    """
     if response.status_code == 200:
         try:
             payload = response.json()
@@ -160,7 +189,12 @@ def _parse_response(response: httpx.Response) -> AppUpdate | None:
                 _body_preview(response),
             )
             return None
-        if isinstance(version, str) and version and isinstance(download_url, str) and download_url:
+        if (
+            isinstance(version, str)
+            and _is_strict_semver(version)
+            and isinstance(download_url, str)
+            and _is_http_url(download_url)
+        ):
             return AppUpdate(
                 version=version,
                 download_url=download_url,
@@ -168,7 +202,13 @@ def _parse_response(response: httpx.Response) -> AppUpdate | None:
             )
         _log.warning("自动更新检查失败，本次跳过。")
         _detail_log.log(_DETAIL_LEVEL, "自动更新检查失败，本次跳过。")
-        _detail_log.log(_DETAIL_LEVEL, "更新检查响应缺少 version/artifact.url（body=%s）", _body_preview(response))
+        _detail_log.log(
+            _DETAIL_LEVEL,
+            "更新检查应答的 version/artifact.url 不合法（version=%r，url=%r，body=%s）",
+            version,
+            download_url,
+            _body_preview(response),
+        )
         return None
     if response.status_code in (204, 304):
         return None  # current / platform mismatch / gray-release miss / ETag fallback

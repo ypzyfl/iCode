@@ -784,3 +784,199 @@ shlex.quote 传递）、8-9（branding 插值、测试缺口与过时注释）�
 - `test_cd_release_versions.py` × 4 红属 cd 重写工作线，非本批。
 - 未做：Windows 实机冒烟（§10 第 8 项）、真实内网新窗口联调（待发版到
   测试机复验）；CI 结论以网页 checks 为准。
+
+### 2026-12-03 修订二十一实施（更新流程整体改造）
+
+范围：工作树（未 commit）——修订二十一全量实施。代码：
+`service/aixcoding/update/client.py`（+`AppUpdate.sha256`，解析
+`artifact.sha256`）、`service/aixcoding/update/state.py`
+（`CHECK_INTERVAL_SECONDS` 退役、docstring 同步）、
+`app/aixcoding/update/flow.py`（重写：每次启动检查 + 下载编排
+`<config_dir>/updates/<version>/` + sha256 校验 + 同版本包复用 +
+`_ask_confirm/_ask_ready` 接缝）、`app/aixcoding/update/dialog.py`
+（`UpdateReadyDialog`，确认即装单按钮，复用强更严格模态/Esc 吞掉/
+内联焦点高亮）、`app/aixcoding/update/runner.py`（重写：本地包
+安装 wrapper——tar.gz/zip 解压 → 包内 `aixcoding-cli install`，
+manifest 带摘要时 wrapper 复验；`AIXCODING_UPDATE_FAKE_INSTALL=1`
+逃生门写 `update-fake-install-ok`）、`app/aixcoding/update/__init__.py`
+（docstring）、**删除 `app/aixcoding/update/commands.py`**；
+`aixcoding/mock/update/server.py`（假包路由 `/mock-attachments/<name>`
+确定性 tar.gz/zip + `artifact_sha256` 运行时旋钮 + manifest 按 platform
+派生 URL 并携带真摘要）；测试五件重写/扩充（见 test-plan.md 补记）；
+批次六文档补记。
+
+命令与结果（R8）：
+
+- `uv run ruff check src/chrys/app/aixcoding/update/
+  src/chrys/service/aixcoding/update/ aixcoding/tests/auto_update/
+  aixcoding/mock/update/server.py` → All checks passed!；
+  `ruff format --check` 同集合 → 13 files already formatted
+- `uv run pytest aixcoding/tests/auto_update/ -q` → **86 passed**
+  （client +4：sha256 三分支与按平台 URL；flow 重写：每次启动检查/
+  下载/复用/失败不计 D2/校验失败/就绪弹窗接线；dialog +2：就绪弹窗；
+  runner 重写：本地包构造形态 + e2e 五路径含 FAKE_INSTALL）
+- `uv run python aixcoding/tools/gen_customizations.py --strict` → check OK
+  — 130 registration row(s) / 205 marker(s) across 22 design(s),
+  24 retired id(s), 0 warning(s)
+- `uv run python aixcoding/tools/check_docs.py --closure` → OK
+- `uv run python aixcoding/tools/check_r2_diff.py --base HEAD` → OK
+  （upstream_changed=0：app.py/pyproject.toml/等待清单零改动）
+- `uv run pytest tests/architecture -k trajectory_wait -q` → 60 passed
+  （等待清单零漂移，无需刷新）
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32}
+  src/chrys` → All checks passed! ×3
+- 残留引用 grep：`update.commands`/`CHECK_INTERVAL_SECONDS` 仅剩上游
+  `app/update_check.py` 自身常量（D1 并存，不动）与过期 pycache
+
+本地全链路模拟（责任人要求「看看整个过程是否可以本地调试环境下模拟出来」，
+实跑通过）：`/tmp/aixcoding_update_demo.py`（PYTHONPATH=repo root）——
+mock 起服 → `check_for_update`（manifest 含 `artifact.url` 与假包真
+sha256）→ httpx 下载假包（245 bytes tar.gz，含 `aixcoding-cli` 桩）→
+sha256 校验通过 → `build_posix_wrapper` 真实路径（无逃生门）：等父进程
+退出 → 解包 → `./aixcoding-cli install`（桩回显）→ 重启标记生成、
+tally 零追加 → `FAKE_INSTALL=1`：安装跳过、标记文件含版本号、重启照常。
+全链路「检查 → 下载 → 校验 → 本地包安装 → 重启」在本地可完整复演。
+
+遗留与未做（继承上节）：
+
+- Windows 实机冒烟（§10 第 8 项；wrapper Windows 分支本轮仅命令串断言）；
+- 真实内网联调待后端发布 `artifact.url` 直链形态后复验（后端契约确认点：
+  manifest `artifact.sha256` 是否下发、URL 是否直链安装包）；
+- Smart Test 全量未重跑（本轮改动集中于 update 域 + 测试五件，归属套件
+  已全量跑过；定稿全量证据见上文「最终态 Smart Test」）；
+- git 写操作未执行（按规逐条授权）。
+
+### 2026-12-04 修订二十二处置（Windows「驱动器不存在」）
+
+范围：责任人提交现场问题记录（2026-12-03 整理，未入库）并裁决「可以」按
+§7 建议修复。AI 先行核查（对照修订二十一现行 `runner.py`）：D1-D4 仍
+成立、D5 已消除、§2 判定链整体消失（详见 plan.md 待办与 self-review
+补记）；随后实施：
+
+- `runner.py`：① catch 内 tally 行与 fake-install marker 行改
+  `Add-Content -LiteralPath … -ErrorAction SilentlyContinue` 并包
+  `try { } catch { }`，POSIX fail 行追加 `2>/dev/null || true`（记账绝不
+  掩盖安装失败）；② `Expand-Archive`/`Get-FileHash`/包内 `Test-Path`
+  改 `-LiteralPath`；③ Windows fallback 目录改 `%LOCALAPPDATA%\chrys\bin`
+  （候选 `aixcoding-cli.exe`/`chrys.exe`；`\usr\local\bin` 死条目消失）；
+  ④ `_windows_relaunch_snippet` 先探测再启动——绝对路径走
+  `[IO.File]::Exists()`（失效盘返回 False 而非抛 DriveNotFound）、裸命令
+  名走 `Get-Command -ErrorAction SilentlyContinue`，失败打
+  `_MANUAL_RELAUNCH_HINT`；⑤ `relaunch_argv()` Windows 上安装目录优先于
+  PATH（残留映射盘条目不再胜出），POSIX 顺序不变。
+- `test_runner.py`：+4 新用例（bare-name 校验、dotnet 校验、fallback
+  目录两形态、Windows 安装目录优先），shape 断言按 ①② 更新。
+
+命令与结果（R8）：
+
+- `uv run ruff check` / `ruff format`（runner.py、test_runner.py）→
+  All checks passed! / formatted
+- `uv run pytest aixcoding/tests/auto_update/ -q` → **90 passed**（+4）
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32}
+  src/chrys` → All checks passed! ×3
+- `gen_customizations.py --strict` → 130/205/22 design(s)/24 retired/0
+  （计数与修订二十一后一致）；`check_docs.py --closure` → OK；
+  `check_r2_diff.py --base HEAD` → OK（upstream_changed=0）
+
+遗留与未做：
+
+- Windows 实机按问题记录 §8 复现验收（把 `%LOCALAPPDATA%`/PATH 临时指向
+  失效盘符触发更新，确认只报安装原因/人话提示，不再出现
+  `DriveNotFoundException`）——并入既有「Windows 实机冒烟」待办；
+- 原始根因（§6 现场信息）因旧版被替换无法按原样采集，以 §8 验收为准。
+
+### 2026-12-04 评审意见处置（P1-P6）
+
+范围：责任人提交评审报告（2026-12-04，`feat/auto-update-v2` 未提交改动），
+按建议逐条处置（design 修订二十三）：
+
+- **P1**：`aixcoding/tests/mock/test_update_server.py` 两处集合断言纳入
+  `sha256` 并断言等于 `fake_package_digest()`；补 `test_external_download_url_carries_no_sha256`
+  （空摘要分支）与 `test_artifact_sha256_knob_overrides_the_manifest_digest`。
+- **P2**：`client.py::_parse_response` 对 `version` 复用 `_is_strict_semver`、
+  新增 `_is_http_url` 限定 `artifact.url` scheme；`test_client.py` 的
+  `test_silent_branches_return_none` 参数化新增 `absolute-path-version`、
+  `traversal-version`、`non-http-artifact-url` 三条。
+- **P4**：POSIX fake 分支 `mkdir -p "$(dirname …)"`，shape 断言补引号形态。
+- **P5**：两平台摘要复验挪到解包前；shape 断言补 `index(校验) < index(解包)`。
+- **P6**：~~改括号写法~~——实测本项目钉住的 ruff format（target
+  `py314`）会把 `except (A, B):` 反向归一化为 PEP 758 风格
+  `except A, B:`，括注改动无法保持（`ruff format --check` 全绿证明现形态
+  即项目规范格式）。结论：该风格是工具链既有选择，不属本批缺陷，维持
+  现状并在此留痕；如需强制括号风格，需单独裁决是否调整 formatter 配置
+  （超出本批范围）。
+- **P3**：风险留痕（后端 `artifact.sha256` 是否下发），**待责任人裁决**，
+  客户端维持现状。
+
+命令与结果（R8）——**门禁清单自此包含 `aixcoding/tests/mock`**（P1 漏网
+的直接原因即旧清单未覆盖该目录）：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock -q` →
+  **182 passed, 2 skipped**（auto_update 93 / mock 89）
+- `uv run pytest tests/app/aixcoding -q` → 目录不存在（评审命令中的该路径
+  为惯用写法，本批无此目录）
+- `uv run ruff check` / `ruff format --check`（update 两目录 + tests 两目录 +
+  mock server）→ All checks passed! / 18 files already formatted
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32}
+  src/chrys` → All checks passed! ×3
+- `gen_customizations.py --strict` → 130/205/22 design(s)/24 retired/0
+- `check_docs.py --closure` → OK；`check_r2_diff.py --base HEAD` → OK
+  （upstream_changed=0）
+
+遗留：
+
+- **P3 已裁决**（2026-12-04，见下节）：后端不下发摘要 → 支持整体退役；
+- Windows 实机复现验收（修订二十二遗留）不变。
+
+### 2026-12-04 修订二十四：`artifact.sha256` 支持退役
+
+范围：责任人裁决「真实接口没看到返回，去掉」。改动——
+`client.py`（`AppUpdate.sha256` 与解析删除；P2 的 version/url 严格校验
+保留）、`flow.py`（校验分支、`_sha256_matches`、`_drop_package`、
+校验失败文案删除；复用判定退化为版本匹配 + 文件存在；meta 不记摘要）、
+`runner.py`（`expected_sha256` 参数与两平台复验块删除；其余保持）、
+`mock/update/server.py`（manifest 不再带 `artifact.sha256`、
+`artifact_sha256` 旋钮与 `fake_package_digest()` 删除；假包路由保留）、
+四处测试同步（删摘要用例、改「无摘要步骤」断言）。
+
+命令与结果（R8）：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock -q` →
+  **174 passed, 2 skipped**
+- `uv run ruff check` / `ruff format --check`（update 两目录 + tests 两目录 +
+  mock server）→ All checks passed! / 18 files left unchanged
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32}
+  src/chrys` → All checks passed! ×3
+- `gen_customizations.py --strict` → 130/205/22/24/0；`check_docs.py
+  --closure` → OK；`check_r2_diff.py --base HEAD` → OK（upstream_changed=0）
+- 残留 grep：代码内 `sha256` 仅剩 client 注释一句（说明字段不在契约内）与
+  无关的 `catalog.py` 指纹
+- 本地全链路演示（`/tmp/aixcoding_update_demo.py`，PYTHONPATH=repo root）
+  实跑通过：检查（manifest 无摘要）→ 下载假包 → wrapper 本地包安装
+  （`install` 桩执行、重启标记生成、零 tally）→ FAKE_INSTALL 分支跳过安装
+  并写标记
+
+**残余风险（责任人明示接受，登记于 design 修订二十四）**：更新包无内容
+完整性校验、检查与下载均为明文 HTTP。
+
+### 2026-12-04 第二轮评审 N1/N2 处置
+
+范围：第二轮评审（2026-12-04 13:32）确认 P1-P6 全部闭环、可直接提交；
+新发现 N1（缓存回退确认后零反馈）、N2（`package.json` 文件名碰撞），本次
+顺手关闭（design 修订二十五）：
+
+- `flow.py`：`_confirm_update` 的「无 URL 且无已下载包」分支新增
+  `_NO_PACKAGE_NOTICE` 通知（不再静默）；`_safe_url_basename` 保留名单
+  加入 `_PACKAGE_META_NAME`。
+- `test_flow.py`：+2 用例（缓存回退确认后的通知链路；保留名单单元断言）。
+
+命令与结果（R8）：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock -q` →
+  **176 passed, 2 skipped**（+2）
+- `uv run ruff check` / `ruff format`（flow.py、test_flow.py）→
+  All checks passed! / unchanged
+- `generate/check_docs/check_r2_diff` 按既有清单复跑 → 全过（见下条终验）
+
+评审提及的 `ty` 单条诊断（`demo-workflow.py` 的 `chrys.workflows` 导入）
+经复核为评审沙箱环境解析问题，不在本批文件内；本机三平台 `ty` 仍全绿。
