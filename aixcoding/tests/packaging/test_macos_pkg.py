@@ -10,6 +10,7 @@ import json
 import os
 import plistlib
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -21,6 +22,59 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 TOOL = ROOT / "aixcoding/tools/build_macos_pkg.py"
+
+
+@pytest.fixture(autouse=True)
+def posix_permissions(monkeypatch):
+    """Model requested POSIX modes on Windows, including copy2 metadata propagation."""
+    if os.name != "nt":
+        return
+    original_stat, original_chmod = os.stat, os.chmod
+    original_copytree, original_copy2 = shutil.copytree, shutil.copy2
+    modes = {}
+
+    def chmod(path, mode, *args, **kwargs):
+        original_chmod(path, mode, *args, **kwargs)
+        modes[os.path.normcase(os.path.abspath(path))] = stat.S_IMODE(mode)
+
+    def file_stat(path, *args, **kwargs):
+        result = original_stat(path, *args, **kwargs)
+        if isinstance(path, int) or not stat.S_ISREG(result.st_mode):
+            return result
+        mode = modes.get(os.path.normcase(os.path.abspath(path)))
+        if mode is None:
+            return result
+        return os.stat_result(
+            ((result.st_mode & ~0o7777) | mode, *result[1:]),
+            {name: getattr(result, name) for name in ("st_atime_ns", "st_mtime_ns", "st_ctime_ns")},
+        )
+
+    def copy_file(source, target):
+        copied = original_copy2(source, target)
+        # Windows CopyFile2 does not call chmod/copystat; propagate modeled modes.
+        chmod(copied, stat.S_IMODE(file_stat(source).st_mode))
+        return copied
+
+    def copytree(
+        source,
+        target,
+        symlinks=False,
+        ignore=None,
+        copy_function=copy_file,
+        ignore_dangling_symlinks=False,
+        dirs_exist_ok=False,
+    ):
+        return original_copytree(
+            source, target, symlinks, ignore, copy_function, ignore_dangling_symlinks, dirs_exist_ok
+        )
+
+    replacements = {original_stat: file_stat, original_chmod: chmod}
+    monkeypatch.setattr(
+        os, "supports_follow_symlinks", {replacements.get(fn, fn) for fn in os.supports_follow_symlinks}
+    )
+    monkeypatch.setattr(shutil, "copytree", copytree)
+    monkeypatch.setattr(os, "chmod", chmod)
+    monkeypatch.setattr(os, "stat", file_stat)
 
 
 def _tool():
@@ -62,6 +116,18 @@ def test_staged_payload_preserves_binary_and_launches_terminal(tmp_path, arch, v
     assert "osascript" not in launcher
     assert 'exec /usr/local/lib/aixcoding-cli/aixcoding-cli "$@"' in command
     assert "sudo" not in command and "curl" not in command
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    tool.verify_payload(root, digest, "0.35.4")
+    for relative in (
+        tool.PROGRAM,
+        tool.APP / "Contents/MacOS/launcher",
+        tool.APP / "Contents/Resources/AIxCoding-CLI.command",
+    ):
+        executable = root / relative
+        executable.chmod(0o644)
+        with pytest.raises(tool.PackageError, match=r"permissions|not executable"):
+            tool.verify_payload(root, digest, "0.35.4")
+        executable.chmod(0o755)
 
 
 @pytest.mark.parametrize(

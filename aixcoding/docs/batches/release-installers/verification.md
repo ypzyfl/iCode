@@ -34,3 +34,9 @@
 - 打包目录共 130 项通过，12 项 macOS 打包测试在当前 Windows 主机因创建符号链接权限不足失败（WinError 1314）。
 - 两个 Python 文件通过 Ruff 检查及格式核验，三个 PowerShell 脚本通过语法解析。定制登记严格检查通过（131 条登记、206 个标记、零警告）。
 - 实际双架构 Setup 编译、试装及重装待 GitHub Actions 原生 runner 验证。
+
+## 2026-12-04 同步后 CI 修复
+
+已快进到远端 f6a2d2d1，保留责任人本人填写的签认。远端已修正路径比较；本地只补 Windows 测试中的 POSIX 权限模拟，覆盖 chmod、复制与符号链接能力，生产权限检查不变。增加 0644 反例；模拟 Windows 权限丢失和无元数据复制先失败后通过。独立增量复核无 blocker。
+
+最新验证：packaging 142 passed；完整定制 1267 passed/47 skipped；文档闭环、Ruff 检查和格式检查通过。实际 Windows CI 需提交推送后确认；尚未运行真实安装包流水线。
