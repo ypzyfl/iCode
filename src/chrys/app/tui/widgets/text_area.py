@@ -42,9 +42,12 @@ from textual.actions import SkipAction
 from textual.strip import Strip
 from textual.widgets import TextArea
 
-from chrys.app.tui.behaviors.right_click_copy import handle_text_area_right_click_copy
+from chrys.app.tui.behaviors.right_click_copy import (
+    copy_text_area_or_screen_selection,
+    handle_text_area_right_click_copy,
+)
 from chrys.app.tui.binding_display import COPY_BINDING, PASTE_BINDING, localized_binding
-from chrys.app.tui.clipboard import copy_text_to_clipboards, paste_text_from_clipboards
+from chrys.app.tui.clipboard import copy_text_to_clipboards, paste_text_from_clipboards, uses_native_windows_clipboard
 from chrys.app.tui.i18n import render_str, widget_localizer
 from chrys.foundation.i18n import MessageDef, msg
 from chrys.foundation.text.tokenizer import MixedLanguageTokenizer
@@ -159,6 +162,30 @@ class EnhancedTextArea(TextArea):
             return False
         return super().check_action(action, parameters)
 
+    def _runs_own_bindings_on_arrival(self) -> bool:
+        """Whether ``handle_key`` runs this area's own binding for a key at once (subclasses may defer)."""
+        return True
+
+    async def handle_key(self, event: events.Key) -> bool:
+        """Run this area's own binding for a key no handler took, at once and in the order keys arrive.
+
+        Textual runs a non-priority binding only once the key has bubbled up to
+        the App (Textual 8.2.7 ``App._on_key``), but takes what this area handles
+        itself (a character, Enter, Tab) as soon as it is read. Keys a busy loop
+        hands over at once all reach this area first, so a character or an Enter
+        would otherwise land before the Backspace, Delete or undo typed ahead of
+        it took effect. ``Widget._on_key`` calls this only for a key no handler
+        above prevented, so keymaps that consume a key keep it. The App would pick
+        this same binding first, as the focused widget leads its binding chain.
+        """
+        if self._runs_own_bindings_on_arrival():
+            for binding in self._bindings.key_to_bindings.get(event.key, ()):
+                if not binding.priority and await self.app.run_action(binding.action, self):
+                    event.stop()
+                    event.prevent_default()
+                    return True
+        return await super().handle_key(event)
+
     async def _on_key(self, event: events.Key) -> None:
         if event.key == "shift+enter":
             event.stop()
@@ -175,6 +202,8 @@ class EnhancedTextArea(TextArea):
         await super()._on_key(event)
 
     def action_undo(self) -> None:
+        if self.read_only:
+            return
         try:
             super().action_undo()
         except ValueError, IndexError:
@@ -202,6 +231,8 @@ class EnhancedTextArea(TextArea):
         history.checkpoint()
 
     def action_redo(self) -> None:
+        if self.read_only:
+            return
         try:
             super().action_redo()
         except ValueError, IndexError:
@@ -254,18 +285,18 @@ class EnhancedTextArea(TextArea):
         Falls through to the screen-level selection (e.g. text rendered
         in chat output) when nothing is selected inside this widget.
         """
-        selected = self.selected_text
-        if not selected:
-            selected = self.screen.get_selected_text()
-        if not selected:
+        if not copy_text_area_or_screen_selection(self):
             # Match stock TextArea semantics: with nothing to copy anywhere,
             # defer the key to the next namespace (ultimately the app-level
             # ctrl+c quit hint).
             raise SkipAction
-        copy_text_to_clipboards(self.app, selected)
+
+    def handle_right_click_copy(self, event: events.MouseDown) -> bool:
+        """Offer editor-first copy to the screen before selection bookkeeping."""
+        return handle_text_area_right_click_copy(self, event)
 
     async def _on_mouse_down(self, event: events.MouseDown) -> None:
-        if handle_text_area_right_click_copy(self, event):
+        if self.handle_right_click_copy(event):
             # The helper calls prevent_default(), so Textual's MRO dispatch
             # will not continue into TextArea._on_mouse_down for right-click.
             return
@@ -279,8 +310,9 @@ class EnhancedTextArea(TextArea):
         if not selected:
             return
         start, end = self.selection
+        if not copy_text_to_clipboards(self.app, selected) and uses_native_windows_clipboard():
+            return
         self._delete_via_keyboard(start, end)
-        copy_text_to_clipboards(self.app, selected)
 
     def action_paste(self) -> None:
         """Paste from the freshest clipboard available to this frontend."""

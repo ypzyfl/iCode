@@ -13,12 +13,14 @@ from chrys.app.tui.screens.main.workspace_actions import _CHANGE_DIRECTORY, Work
 from chrys.foundation.events.bus import EventBus
 from chrys.foundation.i18n import Localizer, MessageRef
 from chrys.foundation.i18n.formatting import format_message
+from chrys.foundation.models.workspace import Workspace
 from chrys.service.state.store import JsonFileStateStore
 from tests.support.tui_helpers import discard_worker
 
 
 class _RecordingView:
     def __init__(self) -> None:
+        self.is_attached = True
         self.pushed: list[object] = []
 
     def push_screen(self, screen: object, _callback: object | None = None) -> None:
@@ -28,14 +30,24 @@ class _RecordingView:
         raise AssertionError("unexpected notify")
 
 
-def _make_controller(view: _RecordingView, services: MainScreenServices, cwd: str) -> WorkspaceController:
+def _make_controller(
+    view: _RecordingView,
+    services: MainScreenServices,
+    cwd: str,
+    *,
+    workspace_id: str | None = None,
+    callbacks: WorkspaceCallbacks | None = None,
+) -> WorkspaceController:
     state = MainScreenState()
     state.workspace.current_cwd = cwd
+    state.workspace_marker.current_cwd = cwd
+    if workspace_id is not None:
+        state.workspace.membership = Workspace(primary_cwd=cwd, id=workspace_id)
     return WorkspaceController(
         state=state,
         services=services,
         view=view,  # type: ignore[arg-type]
-        callbacks=WorkspaceCallbacks(start_worker=discard_worker, debug=lambda *_args: None),
+        callbacks=callbacks or WorkspaceCallbacks(start_worker=discard_worker, debug=lambda *_args: None),
     )
 
 

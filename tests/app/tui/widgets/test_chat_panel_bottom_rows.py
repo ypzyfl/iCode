@@ -19,6 +19,7 @@ from textual.widgets import Static
 
 from chrys.app.tui.widgets.chat.compaction_card import CompactionCard, CompactionCardTitle
 from chrys.app.tui.widgets.chat.fold_gap import FOLD_GAP_ROWS
+from chrys.app.tui.widgets.chat.live_process_row import LiveProcessRow
 from chrys.app.tui.widgets.chat.messages import (
     AgentMessage,
     MessageHeaderRow,
@@ -42,6 +43,10 @@ from tests.support.waiting import ENGINE_TURN_TIMEOUT, wait_for
 def _shows(body: VirtualizedMarkdown, text: str) -> bool:
     """The markdown body was handed *text* and no parse is left to install it: its rows are the text's."""
     return body.source == text and body._pending_parse is None and not body.lock.is_locked
+
+
+def _shows_preview(answer: AgentMessage, text: str) -> bool:
+    return answer.text == text and answer.query_one(_FoldRowHeader).render().plain.startswith("▸ Replying...")
 
 
 def _text_rows(answer: AgentMessage) -> int:
@@ -99,6 +104,8 @@ async def _following_a_tool_group(cp: ChatPanel, pilot: object, tools: int) -> T
             f"c-{index}", "read_file", KIND_FILESYSTEM_READ, f"f{index}.py", {"path": f"f{index}.py"}
         )
         await cp.add_tool_result(f"c-{index}", "read_file", "line\n" * 3, 10)
+    cp._toggle_live_process_row(cp.query_one(LiveProcessRow))
+    cp.query(ToolGroup).last().collapsed = False
     await wait_for(
         lambda: cp.scroll_y == cp.max_scroll_y and screen_is_settled(app, cp.screen),
         pilot=pilot,
@@ -129,6 +136,8 @@ async def _ended_by(cp: ChatPanel, pilot: object, end: str) -> Widget:
         return cp.query_one(CompactionCard)
     cp.agent_running = True
     await cp.add_thinking_delta("r1", "reasoning", "Think one.\n\nThink two.")
+    cp._toggle_live_process_row(cp.query_one(LiveProcessRow))
+    cp.query_one(ThinkingMessage).collapsed = False
     if end == "thinking":
         # Still streaming: the turn moves.
         return cp.query_one(ThinkingMessage)
@@ -211,8 +220,8 @@ async def test_a_streamed_answer_gives_back_at_once_the_row_its_closing_markup_f
         cp = app.query_one(ChatPanel)
         await scrolled_to_bottom(cp, pilot)
         cp.agent_running = True
-        await cp.add_answer_delta("segment-1", "start")
-        answer = cp.mounted_agent_messages()[-1]
+        answer = AgentMessage("start", is_final=False)
+        await cp.mount_transcript_widget(answer)
         body = answer.query_one(VirtualizedMarkdown)
         await wait_for(
             lambda: _shows(body, "start") and screen_is_settled(app, cp.screen),
@@ -332,9 +341,10 @@ async def test_an_answer_shows_its_tool_group_folded_above_it_in_the_frame_that_
         ) as heights:
             await cp.add_answer_delta("segment-1", "The answer starts")
         answer = cp.mounted_agent_messages()[-1]
-        body = answer.query_one(VirtualizedMarkdown)
         await wait_for(
-            lambda: group.collapsed and _shows(body, "The answer starts") and screen_is_settled(app, cp.screen),
+            lambda: (
+                group.collapsed and _shows_preview(answer, "The answer starts") and screen_is_settled(app, cp.screen)
+            ),
             pilot=pilot,
             description="the answer started below the folded group",
         )
@@ -358,12 +368,14 @@ async def _foldable_entry(
     if entry == "thinking":
         await cp.add_thinking_delta("r1", "reasoning", "Think one.\n\nThink two.\n\nThink three.")
         cp.finish_thinking_segment("r1")
+        cp._toggle_live_process_row(cp.query_one(LiveProcessRow))
         message: StreamedMarkdownMessage = cp.query_one(ThinkingMessage)
         return message, message.query_one(_FoldRowHeader)
     if entry == "text between tool calls":
         await cp.add_answer_delta("a1", "Let me look.\n\nAt both files.")
         cp.finish_answer_segment("a1", completed=True)
         await cp.add_tool_start("c1", "read_file", KIND_FILESYSTEM_READ, "a.py", {"path": "a.py"})
+        cp._toggle_live_process_row(cp.query_one(LiveProcessRow))
         message = cp.mounted_agent_messages()[-1]
         return message, message.query_one(_FoldRowHeader)
     await cp.add_compaction_start("k1")
@@ -392,6 +404,9 @@ async def test_an_entry_the_user_folds_gives_its_rows_up_at_the_bottom_in_the_la
         app = pilot.app
         cp = app.query_one(ChatPanel)
         folded, title = await _foldable_entry(cp, pilot, entry)
+        if how == "fold all":
+            folded = cp.query_one(LiveProcessRow)
+            title = folded
         if how == "click once the turn ended":
             cp.agent_running = False
         # Thinking and a compaction that ended wait for what comes next: the waiting row shows after a moment.
@@ -450,11 +465,7 @@ async def test_text_and_the_tool_call_after_it_fold_as_what_follows_them_starts_
         await cp.add_answer_delta("segment-1", "A short note")
         note = cp.mounted_agent_messages()[-1]
         await wait_for(
-            lambda: (
-                group.collapsed
-                and _shows(note.query_one(VirtualizedMarkdown), "A short note")
-                and screen_is_settled(app, cp.screen)
-            ),
+            lambda: group.collapsed and _shows_preview(note, "A short note") and screen_is_settled(app, cp.screen),
             pilot=pilot,
             description="the note started below the folded group",
         )
@@ -482,11 +493,7 @@ async def test_text_and_the_tool_call_after_it_fold_as_what_follows_them_starts_
         await cp.add_answer_delta("segment-2", "The answer")
         answer = cp.mounted_agent_messages()[-1]
         await wait_for(
-            lambda: (
-                following.collapsed
-                and _shows(answer.query_one(VirtualizedMarkdown), "The answer")
-                and screen_is_settled(app, cp.screen)
-            ),
+            lambda: following.collapsed and _shows_preview(answer, "The answer") and screen_is_settled(app, cp.screen),
             pilot=pilot,
             description="the answer started below the folded group",
         )
@@ -502,9 +509,7 @@ async def test_a_turn_with_its_tool_groups_folded_shows_its_end_on_the_bottom_bo
     """Long text, a tool call that folds it, its result, then thinking that ends the call's group: as the display
     settings have it by default, no frame shows a blank row under the transcript's last line."""
     text = "\n\n".join(f"Paragraph {index} of the text between calls." for index in range(8))
-    async with ChatPanelApp(thinking_expanded=lambda: thinking_expanded, tool_groups_expanded=lambda: False).run_test(
-        size=(100, 40)
-    ) as pilot:
+    async with ChatPanelApp(thinking_expanded=lambda: thinking_expanded).run_test(size=(100, 40)) as pilot:
         app = pilot.app
         cp = app.query_one(ChatPanel)
         await scrolled_to_bottom(cp, pilot)
@@ -515,7 +520,7 @@ async def test_a_turn_with_its_tool_groups_folded_shows_its_end_on_the_bottom_bo
         note = cp.mounted_agent_messages()[-1]
         await wait_for(
             lambda: (
-                _shows(note.query_one(VirtualizedMarkdown), text)
+                note.query_one(_FoldRowHeader).render().plain.startswith("▸ Replying...")
                 and cp.scroll_y == cp.max_scroll_y
                 and screen_is_settled(app, cp.screen)
             ),
@@ -525,6 +530,7 @@ async def test_a_turn_with_its_tool_groups_folded_shows_its_end_on_the_bottom_bo
         blank_rows = _record_blank_rows(monkeypatch, cp)
 
         await cp.add_tool_start("c1", "read_file", KIND_FILESYSTEM_READ, "a.py", {"path": "a.py"})
+        cp._toggle_live_process_row(cp.query_one(LiveProcessRow))
         await cp.add_tool_result("c1", "read_file", "ok", 5)
         await cp.add_thinking_delta("r1", "reasoning", "Think one.\n\nThink two.")
         cp.finish_thinking_segment("r1")
@@ -550,6 +556,8 @@ async def test_text_that_starts_while_the_turn_waits_shows_the_thinking_folded_a
         await scrolled_to_bottom(cp, pilot)
         cp.agent_running = True
         await cp.add_thinking_delta("r1", "reasoning", "Line one.\n\nLine two.")
+        cp._toggle_live_process_row(cp.query_one(LiveProcessRow))
+        cp.query_one(ThinkingMessage).collapsed = False
         cp.finish_thinking_segment("r1")
         thinking = cp.query_one(ThinkingMessage)
         row = cp.query_one(WaitingRow)
@@ -576,7 +584,7 @@ async def test_text_that_starts_while_the_turn_waits_shows_the_thinking_folded_a
             lambda: (
                 thinking.collapsed
                 and not row.display
-                and _shows(answer.query_one(VirtualizedMarkdown), "The answer")
+                and _shows_preview(answer, "The answer")
                 and screen_is_settled(app, cp.screen)
             ),
             pilot=pilot,
@@ -600,6 +608,8 @@ async def test_a_tool_call_that_starts_while_the_turn_waits_shows_the_thinking_f
         await scrolled_to_bottom(cp, pilot)
         cp.agent_running = True
         await cp.add_thinking_delta("r1", "reasoning", text)
+        cp._toggle_live_process_row(cp.query_one(LiveProcessRow))
+        cp.query_one(ThinkingMessage).collapsed = False
         cp.finish_thinking_segment("r1")
         thinking = cp.query_one(ThinkingMessage)
         row = cp.query_one(WaitingRow)
@@ -637,8 +647,8 @@ async def _start(cp: ChatPanel, follows: str) -> Callable[[], bool]:
     """Start more text, or a tool call, as *follows* says; whether it shows."""
     if follows == "text":
         await cp.add_answer_delta("segment-2", "The answer")
-        body = cp.mounted_agent_messages()[-1].query_one(VirtualizedMarkdown)
-        return lambda: _shows(body, "The answer")
+        answer = cp.mounted_agent_messages()[-1]
+        return lambda: _shows_preview(answer, "The answer")
     await cp.add_tool_start("c-next", "read_file", KIND_FILESYSTEM_READ, "next.py", {"path": "next.py"})
     group = cp.query_one(ToolGroup)
     return lambda: group.display
@@ -646,14 +656,11 @@ async def _start(cp: ChatPanel, follows: str) -> Callable[[], bool]:
 
 @pytest.mark.parametrize("thinking_expanded", [False, True], ids=["folded-thinking", "open-thinking"])
 @pytest.mark.parametrize("follows", ["tool-call", "text"])
-async def test_text_folding_above_thinking_that_takes_a_gap_below_it_shows_the_end_on_the_bottom_border(
+async def test_text_stays_above_later_thinking_and_keeps_the_end_on_the_bottom_border(
     monkeypatch: pytest.MonkeyPatch, thinking_expanded: bool, follows: str
 ) -> None:
-    """Text, then thinking, then a tool call or more text: the text folds above the thinking, which takes a gap below
-    it, and no frame shows a blank row under the transcript's last line."""
-    async with ChatPanelApp(thinking_expanded=lambda: thinking_expanded, tool_groups_expanded=lambda: False).run_test(
-        size=(80, 40)
-    ) as pilot:
+    """When the preview above later thinking joins the process, its row stays in place and fits the viewport."""
+    async with ChatPanelApp(thinking_expanded=lambda: thinking_expanded).run_test(size=(80, 40)) as pilot:
         app = pilot.app
         cp = app.query_one(ChatPanel)
         await scrolled_to_bottom(cp, pilot)
@@ -664,20 +671,25 @@ async def test_text_folding_above_thinking_that_takes_a_gap_below_it_shows_the_e
         await cp.add_thinking_delta("r1", "reasoning", "Think one.\n\nThink two.")
         cp.finish_thinking_segment("r1")
         thinking = cp.query_one(ThinkingMessage)
+        cp._toggle_live_process_row(cp.query_one(LiveProcessRow))
+        thinking.collapsed = not thinking_expanded
         await wait_for(
             lambda: cp.scroll_y == cp.max_scroll_y and screen_is_settled(app, cp.screen),
             pilot=pilot,
             description="the thinking laid out below the note",
         )
-        assert not thinking.gap_above
+        title = cp.query_one(LiveProcessRow)
+        assert title.region.y < note.region.y < thinking.region.y
+        assert thinking.gap_above_from is note
         blank_rows = _record_blank_rows(monkeypatch, cp)
 
         started = await _start(cp, follows)
         await wait_for(
             lambda: note.collapsed and thinking.collapsed and started() and screen_is_settled(app, cp.screen),
             pilot=pilot,
-            description="what follows started below the folded note and thinking",
+            description="what follows started below the folded thinking and note",
         )
+        assert title.region.y < note.region.y < thinking.region.y
         assert thinking.gap_above
         assert _ends_on_the_border(cp)
         assert blank_rows
@@ -704,12 +716,33 @@ def _held_parses(monkeypatch: pytest.MonkeyPatch, *sources: str) -> Iterator[dic
             gate.set()
 
 
+async def test_the_final_reply_replaces_the_preview_while_its_markdown_parses(monkeypatch: pytest.MonkeyPatch) -> None:
+    final = "A complete reply.\n\nWith a second paragraph."
+    async with ChatPanelApp().run_test() as pilot:
+        panel = pilot.app.query_one(ChatPanel)
+        await panel.add_user_message("Prompt")
+        await panel.add_answer_delta("answer", final)
+        preview = panel.query_one(AgentMessage)
+        panel.finish_answer_segment("answer", completed=True)
+        with _held_parses(monkeypatch, final):
+            completed = asyncio.create_task(panel.add_agent_message(final))
+            await wait_for(completed.done, description="the turn completes while the Markdown parse is held")
+            await completed
+            assert not preview.is_attached
+            answer = panel.query_one(AgentMessage)
+            assert answer.text == final
+            body = answer.query_one(VirtualizedMarkdown)
+            assert body.shown_source == ""
+        await wait_for(lambda: body.shown_source == final, pilot=pilot, description="the full reply appears")
+
+
 async def _an_answer_below_a_folded_group(cp: ChatPanel, pilot: object) -> tuple[AgentMessage, VirtualizedMarkdown]:
     """Start an answer below the tool group it folds, in a view that follows the bottom."""
     app = cp.app
     group = await _following_a_tool_group(cp, pilot, tools=1)
-    await cp.add_answer_delta("segment-1", "The answer starts")
-    answer = cp.mounted_agent_messages()[-1]
+    group.collapsed = True
+    answer = AgentMessage("The answer starts", is_final=False, segment_ids=("segment-1",))
+    await cp.mount_transcript_widget(answer)
     body = answer.query_one(VirtualizedMarkdown)
     await wait_for(
         lambda: group.collapsed and _shows(body, "The answer starts") and screen_is_settled(app, cp.screen),

@@ -9,6 +9,12 @@ import sys
 from typing import Final
 
 from chrys import __version__
+from chrys.app.parsing import (
+    WORKDIR_OPTIONS,
+    SanitizingArgumentParser,
+    WorkspaceHelpFormatter,
+    add_startup_session_option,
+)
 from chrys.foundation.branding import APP_COMMAND, APP_DISPLAY_NAME
 
 _TUI_SUBPROCESS_COMMAND = "__tui_subprocess__"
@@ -19,6 +25,7 @@ _PLURAL_ALIASES: Final = {
     "approvals": "approval",
     "hooks": "hook",
     "workflows": "workflow",
+    "workspaces": "workspace",
     "trajectories": "trajectory",
 }
 """Noun commands are shown in the singular and also accepted in the plural; neither form is deprecated."""
@@ -116,7 +123,7 @@ def _run_acp(argv: list[str]) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """Help-only parser; real dispatch lives in ``main()``."""
-    parser = argparse.ArgumentParser(
+    parser = SanitizingArgumentParser(
         prog=APP_COMMAND,
         description=f"{APP_DISPLAY_NAME} is a general-purpose extensible agent platform.",
         epilog=(
@@ -127,16 +134,18 @@ def build_parser() -> argparse.ArgumentParser:
             "  approval    List, revoke or clear remembered approvals\n"
             "  hook        List hooks and check hook configuration files\n"
             "  workflow    List, validate and run workflows headlessly\n"
+            "  workspace   List, create, edit or delete workspaces\n"
             "  trajectory  Export recorded trajectory analytics (perfetto/json/csv)\n"
+            "  rsi         Experimental RSI eval and profile optimize\n"
             "  acp         Run an Agent Client Protocol stdio server\n"
             f"  serve       Host the {APP_DISPLAY_NAME} TUI in a browser\n"
             f"  install     Install {APP_DISPLAY_NAME} to PATH\n"
             f"  uninstall   Remove {APP_DISPLAY_NAME} (--purge also deletes your data)\n\n"
-            "agent, model, approval, hook, workflow and trajectory also work in the plural;\n"
-            "agent, model, approval, hook and workflow list when given no subcommand.\n\n"
+            "agent, model, approval, hook, workflow, workspace and trajectory also work in the plural;\n"
+            "agent, model, approval, hook, workflow and workspace list when given no subcommand.\n\n"
             f"Default: '{APP_COMMAND}' launches the TUI. Run '{APP_COMMAND} <command> --help' for command options."
         ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=WorkspaceHelpFormatter,
         add_help=False,
     )
     parser.add_argument(
@@ -145,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--version", action="store_true", help=f"Print the {APP_DISPLAY_NAME} version and exit")
 
     tui_options = parser.add_argument_group("TUI options")
-    tui_options.add_argument("-s", "--session", metavar="SESSION", help="Restore the given session id after startup")
+    add_startup_session_option(tui_options)
     tui_options.add_argument(
         "-a",
         "--agent",
@@ -158,7 +167,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="MODEL",
         help="Start the TUI with the given active model profile id or name",
     )
-    tui_options.add_argument("-C", "--workdir", metavar="DIR", help="Start the TUI in the given working directory")
+    workspace_flags = tui_options.add_mutually_exclusive_group()
+    workspace_flags.add_argument("--workspace", metavar="WORKSPACE", help="Open a workspace by name or ID prefix")
+    workspace_flags.add_argument(*WORKDIR_OPTIONS, metavar="DIR", help="Start the TUI in the given working directory")
 
     commands = parser.add_argument_group("commands")
     commands.add_argument(
@@ -222,6 +233,14 @@ def main() -> int:
         from chrys.app.cli.workflow import main as workflow_main
 
         return workflow_main(argv[1:])
+    if argv and argv[0] == "workspace":
+        from chrys.app.cli.workspaces import main as workspaces_main
+
+        return workspaces_main(argv[1:])
+    if argv and argv[0] == "rsi":
+        from chrys.app.cli.rsi import main as rsi_main
+
+        return rsi_main(argv[1:])
     return _run_tui(argv)
 
 

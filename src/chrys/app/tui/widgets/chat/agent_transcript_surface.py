@@ -21,6 +21,7 @@ from chrys.app.tui.i18n import render_str, widget_localizer
 from chrys.app.tui.util.bottom_follow import BottomFollow
 from chrys.app.tui.util.removal import remove_shielded
 from chrys.app.tui.widgets.chat.fold_gap import show_fold_gaps
+from chrys.app.tui.widgets.chat.guide_fold import GuideFoldRequested
 from chrys.app.tui.widgets.chat.messages import (
     AgentMessage,
     ErrorMessage,
@@ -33,7 +34,7 @@ from chrys.app.tui.widgets.chat.messages import (
 from chrys.app.tui.widgets.chat.scroll_controller import ManualScrollGcGuard
 from chrys.app.tui.widgets.chat.toc_model import TurnTocModel
 from chrys.app.tui.widgets.chat.tool_call import ToolGroup
-from chrys.foundation.errors.display import DISPLAY_WITH_HINT
+from chrys.foundation.errors.display import with_display_hint
 from chrys.foundation.events.types import InvocationContentDelta
 from chrys.foundation.i18n import MessageRef
 from chrys.foundation.patches.textual_precompose import precompose_tree
@@ -556,7 +557,6 @@ class AgentTranscriptSurface(VerticalScroll, can_focus=True):
             self,
             self,
             finalize_agent_message=self._settle_answer_before_tools,
-            tool_groups_expanded=lambda: False,
         )
         localization = _TranscriptLocalization(self._render_message)
         self._live = LiveTranscriptRenderer(
@@ -835,9 +835,11 @@ class AgentTranscriptSurface(VerticalScroll, can_focus=True):
         elif isinstance(operation, TranscriptRetryOp):
             message = self._render_message(operation.message)
             if operation.hint is not None:
-                message = render_str(
-                    widget_localizer(self),
-                    DISPLAY_WITH_HINT.bind(message=message, hint=self._render_message(operation.hint)),
+                localizer = widget_localizer(self)
+                message = with_display_hint(
+                    message,
+                    self._render_message(operation.hint),
+                    render=lambda reference: render_str(localizer, reference),
                 )
             if operation.compaction:
                 self._live.show_compaction_retry(
@@ -911,7 +913,12 @@ class AgentTranscriptSurface(VerticalScroll, can_focus=True):
     def pre_layout(self, layout: Layout) -> None:
         show_fold_gaps(self.displayed_children)
 
-    async def remove_trailing_status(self) -> None:
+    def on_guide_fold_requested(self, event: GuideFoldRequested) -> None:
+        event.stop()
+        if not event.process:
+            event.member.fold_member_guide(self)
+
+    async def remove_trailing_status(self, *, replacing: bool = False) -> None:
         status = self.failed_turn_status()
         if isinstance(status, (ErrorMessage, InterruptedMessage, RetryMessage)):
             await remove_shielded(status)

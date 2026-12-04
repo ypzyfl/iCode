@@ -13,12 +13,15 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from html import escape as xml_escape
 from pathlib import Path
 from unittest.mock import create_autospec
 
 import pytest
 
+from chrys.foundation.models.session_env import SessionEnvironment
+from chrys.foundation.models.workspace import Workspace
 from chrys.foundation.text.tokenizer import MixedLanguageTokenizer
 from chrys.service.profiles.agents.loader import load_profile_from_yaml
 from chrys.service.profiles.agents.schema import SkillConfig, SkillResourceConfig, SkillsConfig, SkillScriptConfig
@@ -35,6 +38,7 @@ from chrys.service.skills.provider import (
     _create_static_instructions,
     _render_catalog_block,
 )
+from tests.support.symlinks import symlink_or_skip
 
 
 def test_build_inline_skill_basic() -> None:
@@ -326,8 +330,65 @@ def _isolate_auto_skill_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("chrys.service.skills.adapter.user_agents_dir", lambda: fake_agents_root)
 
 
+def _isolated_skills_config(**overrides: object) -> SkillsConfig:
+    # AIxCoding skills: the product-owned .aixcoding roots (HOME tree and <cwd>) are not covered by the
+    # isolation above, which only redirects config_dir / user_agents_dir; turn both off explicitly.
+    return SkillsConfig(auto_load_aixcoding_user_skills=False, auto_load_aixcoding_cwd_skills=False, **overrides)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("profile_enabled", [False, True])
+def test_workspace_skill_paths_follow_workspace_gates_and_keep_unspecified_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool, profile_enabled: bool
+) -> None:
+    from chrys.service.skills.adapter import _collect_skill_paths
+
+    cwd, primary, related = (tmp_path / name for name in ("cwd", "primary", "related"))
+    runtime = SessionEnvironment.capture(workspace=Workspace.from_cwd(str(cwd)))
+    _isolate_auto_skill_dirs(tmp_path, monkeypatch)
+    config = _isolated_skills_config(paths=["configured"], auto_load_cwd_agents_skills=profile_enabled)
+    expected = [
+        str(cwd / "configured"),
+        str(tmp_path / "chrys-config" / "skills"),
+        str(tmp_path / "agents-root" / "skills"),
+    ]
+    if enabled and profile_enabled:
+        expected.append(str(cwd / ".agents" / "skills"))
+    # The old directory list is unchanged, including optional missing roots.
+    assert _collect_skill_paths(config, runtime, workdir_skills_enabled=enabled) == expected
+    primary.mkdir()
+    related.mkdir()
+    workspace_runtime = replace(runtime, workspace_folders=(str(primary), str(related)))
+    workspace_expected = [*expected]
+    if enabled and profile_enabled:
+        workspace_expected.extend(str(root / ".agents" / "skills") for root in (primary, related))
+    assert _collect_skill_paths(config, workspace_runtime, workdir_skills_enabled=enabled) == workspace_expected
+
+
+def test_workspace_skill_paths_read_workspace_and_alias_roots_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from chrys.service.skills.adapter import _collect_skill_paths
+
+    cwd, related, alias = (tmp_path / name for name in ("cwd", "related", "alias"))
+    for root in (cwd, related):
+        (root / ".agents" / "skills").mkdir(parents=True)
+    symlink_or_skip(alias, related, target_is_directory=True)
+    runtime = replace(
+        SessionEnvironment.capture(workspace=Workspace.from_cwd(str(cwd))),
+        workspace_folders=(str(cwd), str(related), str(alias)),
+    )
+    _isolate_auto_skill_dirs(tmp_path, monkeypatch)
+    assert _collect_skill_paths(_isolated_skills_config(), runtime, workdir_skills_enabled=True) == [
+        str(tmp_path / "chrys-config" / "skills"),
+        str(tmp_path / "agents-root" / "skills"),
+        str(cwd / ".agents" / "skills"),
+        str(related / ".agents" / "skills"),
+    ]
+
+
 def test_collect_skill_paths_auto_loads_cwd_agents_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """With project skills enabled and the toggle on (default), non-empty <cwd>/.agents/skills is auto-included."""
+    """With workdir skills enabled and the toggle on (default), non-empty <cwd>/.agents/skills is auto-included."""
     from chrys.service.skills.adapter import _collect_skill_paths
 
     # Isolate the user-level dirs so only the cwd path can show up.
@@ -337,23 +398,23 @@ def test_collect_skill_paths_auto_loads_cwd_agents_dir(tmp_path: Path, monkeypat
     monkeypatch.setattr("chrys.foundation.platform.get_platform", lambda: fake_platform)
     monkeypatch.setattr("chrys.service.skills.adapter.user_agents_dir", lambda: fake_agents_root)
 
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd_skills = cwd / ".agents" / "skills"
     cwd_skills.mkdir(parents=True)
     (cwd_skills / "demo").mkdir()  # non-empty sentinel
 
-    paths = _collect_skill_paths(SkillsConfig(), runtime=_make_runtime(cwd), project_skills_enabled=True)
+    paths = _collect_skill_paths(SkillsConfig(), runtime=_make_runtime(cwd), workdir_skills_enabled=True)
     assert str(cwd_skills) in paths
 
 
-def test_collect_skill_paths_skips_cwd_dir_until_project_skills_are_enabled(
+def test_collect_skill_paths_skips_cwd_dir_until_workdir_skills_are_enabled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The user's ``project.skills_enabled`` setting gates ``<cwd>/.agents/skills`` before the profile toggle."""
+    """The user's ``workdir.skills_enabled`` setting gates ``<cwd>/.agents/skills`` before the profile toggle."""
     from chrys.service.skills.adapter import _collect_skill_paths
 
     monkeypatch.setattr("chrys.service.skills.adapter.user_agents_dir", lambda: tmp_path / "no_user")
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd_skills = cwd / ".agents" / "skills"
     (cwd_skills / "demo").mkdir(parents=True)
 
@@ -370,7 +431,7 @@ def test_collect_skill_paths_skips_cwd_dir_when_toggle_off(tmp_path: Path, monke
     monkeypatch.setattr("chrys.foundation.platform.get_platform", lambda: fake_platform)
     monkeypatch.setattr("chrys.service.skills.adapter.user_agents_dir", lambda: fake_agents_root)
 
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd_skills = cwd / ".agents" / "skills"
     cwd_skills.mkdir(parents=True)
     (cwd_skills / "demo").mkdir()
@@ -378,7 +439,7 @@ def test_collect_skill_paths_skips_cwd_dir_when_toggle_off(tmp_path: Path, monke
     paths = _collect_skill_paths(
         SkillsConfig(auto_load_cwd_agents_skills=False),
         runtime=_make_runtime(cwd),
-        project_skills_enabled=True,
+        workdir_skills_enabled=True,
     )
     assert str(cwd_skills) not in paths
 
@@ -393,10 +454,10 @@ def test_collect_skill_paths_includes_cwd_when_dir_missing(tmp_path: Path, monke
     monkeypatch.setattr("chrys.foundation.platform.get_platform", lambda: fake_platform)
     monkeypatch.setattr("chrys.service.skills.adapter.user_agents_dir", lambda: fake_agents_root)
 
-    cwd = tmp_path / "empty_project"
+    cwd = tmp_path / "empty_workdir"
     cwd.mkdir()
 
-    paths = _collect_skill_paths(SkillsConfig(), runtime=_make_runtime(cwd), project_skills_enabled=True)
+    paths = _collect_skill_paths(SkillsConfig(), runtime=_make_runtime(cwd), workdir_skills_enabled=True)
     assert str((cwd / ".agents" / "skills").resolve()) in paths
 
 
@@ -410,10 +471,10 @@ def test_collect_skill_paths_includes_cwd_when_dir_empty(tmp_path: Path, monkeyp
     monkeypatch.setattr("chrys.foundation.platform.get_platform", lambda: fake_platform)
     monkeypatch.setattr("chrys.service.skills.adapter.user_agents_dir", lambda: fake_agents_root)
 
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     (cwd / ".agents" / "skills").mkdir(parents=True)  # exists but empty
 
-    paths = _collect_skill_paths(SkillsConfig(), runtime=_make_runtime(cwd), project_skills_enabled=True)
+    paths = _collect_skill_paths(SkillsConfig(), runtime=_make_runtime(cwd), workdir_skills_enabled=True)
     assert str((cwd / ".agents" / "skills").resolve()) in paths
 
 
@@ -428,14 +489,14 @@ def test_collect_skill_paths_no_runtime_skips_cwd(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr("chrys.foundation.platform.get_platform", lambda: fake_platform)
     monkeypatch.setattr("chrys.service.skills.adapter.user_agents_dir", lambda: fake_agents_root)
 
-    # Populated cwd-skills + chdir into the project so os.getcwd() would yield it.
-    cwd = tmp_path / "project"
+    # Populated cwd-skills + chdir into the workdir so os.getcwd() would yield it.
+    cwd = tmp_path / "workdir"
     cwd_skills = cwd / ".agents" / "skills"
     cwd_skills.mkdir(parents=True)
     (cwd_skills / "demo").mkdir()
     monkeypatch.chdir(cwd)
 
-    paths = _collect_skill_paths(SkillsConfig(), runtime=None, project_skills_enabled=True)
+    paths = _collect_skill_paths(SkillsConfig(), runtime=None, workdir_skills_enabled=True)
     assert str(cwd_skills) not in paths
 
 
@@ -451,7 +512,7 @@ def test_collect_skill_paths_resolves_relative_profile_paths_against_runtime_cwd
     monkeypatch.setattr("chrys.foundation.platform.get_platform", lambda: fake_platform)
     monkeypatch.setattr("chrys.service.skills.adapter.user_agents_dir", lambda: fake_agents_root)
 
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd.mkdir()
 
     paths = _collect_skill_paths(
@@ -472,7 +533,7 @@ def test_collect_skill_paths_dedupes_equivalent_relative_config_paths(
     from chrys.service.skills.adapter import _collect_skill_paths
 
     _isolate_auto_skill_dirs(tmp_path, monkeypatch)
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd.mkdir()
 
     paths = _collect_skill_paths(
@@ -493,7 +554,7 @@ def test_collect_skill_paths_dedupes_relative_and_absolute_config_paths(
     from chrys.service.skills.adapter import _collect_skill_paths
 
     _isolate_auto_skill_dirs(tmp_path, monkeypatch)
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd.mkdir()
 
     paths = _collect_skill_paths(
@@ -515,7 +576,7 @@ def test_collect_skill_paths_windows_absolute_on_posix_is_not_joined_to_runtime_
     from chrys.service.skills.adapter import _collect_skill_paths
 
     _isolate_auto_skill_dirs(tmp_path, monkeypatch)
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd.mkdir()
 
     paths = _collect_skill_paths(
@@ -541,7 +602,7 @@ def test_collect_skill_paths_dedups_when_cwd_equals_user_dir(tmp_path: Path, mon
     monkeypatch.setattr("chrys.foundation.platform.get_platform", lambda: fake_platform)
     monkeypatch.setattr("chrys.service.skills.adapter.user_agents_dir", lambda: fake_agents_root)
 
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd_skills = cwd / ".agents" / "skills"
     cwd_skills.mkdir(parents=True)
     (cwd_skills / "demo").mkdir()
@@ -562,7 +623,7 @@ def test_collect_skill_paths_dedups_user_and_cwd_branches(tmp_path: Path, monkey
     fake_platform = type("P", (), {"config_dir": fake_chrys_dir})()
     monkeypatch.setattr("chrys.foundation.platform.get_platform", lambda: fake_platform)
 
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd_agents = cwd / ".agents"
     cwd_skills = cwd_agents / "skills"
     cwd_skills.mkdir(parents=True)
@@ -776,7 +837,7 @@ async def test_create_provider_does_not_warn_for_missing_relative_configured_pat
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _isolate_auto_skill_dirs(tmp_path, monkeypatch)
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd.mkdir()
 
     provider, warnings = await create_skills_provider(
@@ -1464,7 +1525,7 @@ async def test_parent_relative_profile_skill_path_loads_outside_workspace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _isolate_auto_skill_dirs(tmp_path, monkeypatch)
-    cwd = tmp_path / "project"
+    cwd = tmp_path / "workdir"
     cwd.mkdir()
     skill_dir = tmp_path / "shared-skills" / "demo"
     skill_dir.mkdir(parents=True)

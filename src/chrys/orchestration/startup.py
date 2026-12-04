@@ -8,6 +8,7 @@ import contextlib
 import logging
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -101,7 +102,7 @@ def _dangerous_setting_warnings(loaded: LoadedSettings) -> list[Warning]:
     ]
 
 
-def _migrate_legacy_settings() -> list[Warning]:
+def _migrate_legacy_settings(backup: Callable[[Path, bytes | None], None]) -> list[Warning]:
     """Import notification preferences and move retired theme names and keys at startup."""
     from chrys.foundation.config.migrations import (
         migrate_buddy_model_profile,
@@ -112,7 +113,7 @@ def _migrate_legacy_settings() -> list[Warning]:
 
     warnings: list[Warning] = []
     try:
-        migrate_notifications_v0()
+        migrate_notifications_v0(backup=backup)
     except Exception as error:
         display_message = _NOTIFICATIONS_MIGRATION_FAILED.bind(path=str(user_settings_path()), error=str(error))
         warnings.append(
@@ -126,11 +127,11 @@ def _migrate_legacy_settings() -> list[Warning]:
             )
         )
     try:
-        migrate_renamed_theme()
+        migrate_renamed_theme(backup=backup)
     except Exception:
         logger.info("Could not rename the saved theme in %s", user_settings_path(), exc_info=True)
     try:
-        migrate_buddy_model_profile(_buddy_model_profile)
+        migrate_buddy_model_profile(_buddy_model_profile, backup=backup)
     except Exception:
         logger.info("Could not move the saved buddy model in %s", user_settings_path(), exc_info=True)
     return warnings
@@ -196,23 +197,22 @@ def bootstrap_runtime(
     apply_patches: bool = True,
     setup_telemetry: bool = True,
     eval_context: EvalContext = DEFAULT_EVAL_CONTEXT,
-    project_root: Path | None = None,
+    workdir: Path | None = None,
 ) -> RuntimeBootstrap:
     """Freeze the startup environment, apply process patches, and build settings.
 
     Args:
         eval_context: The frontend's own policy, passed *into* the load rather
             than substituted afterwards. ``chrys run`` raises the transient
-            retry default, and that number is an input to the project layer's
+            retry default, and that number is an input to the working directory layer's
             tighten/loosen verdicts — replacing it after the fact would arrive
             after the decisions it informs.
-        project_root: The workspace root whose project trust domain the loaded
-            settings live under. The TUI and ``chrys run`` pass their working
+        workdir: The session directory from which to load trusted settings. The TUI and ``chrys run`` pass their working
             directory — except a ``chrys run --session`` restore, which passes
             nothing because the saved session's own root is the one the restore
             loads from; the ACP manager passes nothing — its base settings are
-            deliberately project-free because each session derives its own
-            root, and a manager-level project layer would leak one session's
+            loaded without a working-directory layer because each session derives its own
+            root, and a manager-level working directory layer would leak one session's
             trust decisions into every other.
     """
     set_process_title()
@@ -259,15 +259,22 @@ def bootstrap_runtime(
         )
         for var, value in sanitize_no_proxy_env().items()
     )
-    warnings.extend(_migrate_legacy_settings())
+    from chrys.foundation.platform import get_platform
+    from chrys.orchestration.workdir_migration import WorkdirMigration
+
+    migration = WorkdirMigration(get_platform().config_dir)
+    migration.migrate_global()
+    warnings.extend(_migrate_legacy_settings(migration.backup_config_original))
 
     if apply_patches:
         from chrys.foundation.patches import apply_all
 
         apply_all()
 
-    loaded = settle_session_root(load_settings(project_root=project_root, eval_context=eval_context))
+    loaded = settle_session_root(load_settings(workdir=workdir, eval_context=eval_context))
     install_process_settings(loaded)
+    migration.migrate_sessions()
+    warnings.extend(migration.finish())
     remember_file_model(loaded.file_model)
     # Seed the live model pointer with the layered verdict, origin intact —
     # never an unconditional overwrite: when the shell exported a value, that

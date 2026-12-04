@@ -17,6 +17,7 @@ from chrys.app.tui import i18n as tui_i18n
 from chrys.app.tui.i18n import LocaleController, LocaleSwitchStatus
 from chrys.app.tui.widgets.chat.compaction_card import CompactionCard
 from chrys.app.tui.widgets.chat.context_fold import ContextFoldWidget
+from chrys.app.tui.widgets.chat.live_process_row import LiveProcessRow
 from chrys.app.tui.widgets.chat.messages import (
     AgentMessage,
     ErrorMessage,
@@ -28,13 +29,15 @@ from chrys.app.tui.widgets.chat.messages import (
 )
 from chrys.app.tui.widgets.chat.panel import ChatPanel, _ScrollToBottomButton
 from chrys.app.tui.widgets.chat.renderers.ask_user import AskUserToolCall
+from chrys.app.tui.widgets.chat.replay import ReplayStructuredCompletion, _structured_completion_message
 from chrys.app.tui.widgets.chat.session_json import SessionJsonPanel
 from chrys.app.tui.widgets.chat.tool_call import (
     ToolCall,
     ToolGroup,
 )
 from chrys.foundation.config.settings import Settings
-from chrys.foundation.i18n import Localizer
+from chrys.foundation.i18n import Localizer, MessageRef
+from chrys.foundation.i18n.formatting import format_message
 from chrys.foundation.models.history_markers import ANSWER_SEGMENT_KEY, HistoryMarkerKind
 from chrys.foundation.tool_kinds import (
     KIND_ASK_USER,
@@ -46,6 +49,7 @@ from tests.support.tui_helpers import (
     ChatPanelApp,
     WidgetApp,
     chat_content_children,
+    click_when_settled,
 )
 from tests.support.waiting import wait_for
 
@@ -126,9 +130,29 @@ async def test_chat_panel_clear_preserves_runtime_metadata_for_replay_and_live_h
         assert panel.query_one(AgentMessage)._copy_label() == "Code Agent"
 
 
-async def test_chat_panel_replay_uses_created_at_metadata() -> None:
-    created_at = datetime.now(UTC).replace(second=0, microsecond=0)
-    expected = format_message_created_at(created_at)
+@pytest.mark.parametrize("age", ["today", "yesterday", "last_year"])
+@pytest.mark.parametrize("locale", ["en", "zh-Hans"])
+async def test_chat_panel_replay_uses_created_at_metadata(age: str, locale: str) -> None:
+    # Resolve the UTC offset only after choosing the target local date, which may use a different DST offset.
+    today = datetime.now(UTC).astimezone().replace(tzinfo=None, hour=12, minute=34, second=0, microsecond=0)
+    local = today
+    if age == "yesterday":
+        local = today - timedelta(days=1)
+    elif age == "last_year":
+        local = today.replace(year=today.year - 1, month=1, day=2)
+    created_at = local.astimezone(UTC)
+    if age == "today":
+        expected = "- 12:34"
+    else:
+        if locale == "zh-Hans":
+            date = f"{local.month}月{local.day}日"
+            if local.year != today.year:
+                date = f"{local.year:04d}年{date}"
+        else:
+            date = f"{local.month}/{local.day}"
+            if local.year != today.year:
+                date = f"{date}/{local.year:04d}"
+        expected = f"- {date} 12:34"
 
     raw_messages = [
         {
@@ -162,7 +186,7 @@ async def test_chat_panel_replay_uses_created_at_metadata() -> None:
         },
     ]
 
-    async with ChatPanelApp().run_test() as pilot:
+    async with ChatPanelApp(Localizer(locale)).run_test() as pilot:
         panel = pilot.app.query_one(ChatPanel)
         panel.set_profile("Code Agent")
         await panel.replay_history(raw_messages, initial_profile="Code Agent")
@@ -175,6 +199,78 @@ async def test_chat_panel_replay_uses_created_at_metadata() -> None:
         assert agent._ts == expected
         assert agent._duration_ms == 2345
         assert agent._header_text().plain == f"▾ Code Agent {expected} (2s)"
+
+
+class _SentinelTimestampLocalization:
+    """Localization port that renders the timestamp entry as a sentinel, so a missing resolver shows."""
+
+    def render(self, reference: MessageRef) -> str:
+        if reference.definition.key == "tui.chat.message_timestamp":
+            return "- STAMP"
+        return format_message(reference)
+
+
+async def test_chat_panel_resolves_timestamps_through_localization() -> None:
+    created_at = datetime.now(UTC).replace(second=0, microsecond=0)
+    raw_messages = [
+        {
+            "role": "user",
+            "contents": [{"type": "text", "text": "hello"}],
+            "additional_properties": {MESSAGE_CREATED_AT_KEY: created_at.isoformat()},
+        },
+        {
+            "role": "assistant",
+            "contents": [{"type": "text", "text": "hi"}],
+            "additional_properties": {MESSAGE_CREATED_AT_KEY: created_at.isoformat()},
+        },
+        {
+            "role": "assistant",
+            "contents": [
+                {
+                    "type": "function_call",
+                    "name": "read_file",
+                    "call_id": "call-1",
+                    "arguments": {"path": "/tmp/file"},
+                    "additional_properties": {
+                        TRAJECTORY_TIMING_KEY: {
+                            "started_at": created_at.isoformat(),
+                            "finished_at": created_at.isoformat(),
+                            "duration_ms": 5,
+                        }
+                    },
+                }
+            ],
+        },
+        {"role": "tool", "contents": [{"type": "function_result", "call_id": "call-1", "result": "ok"}]},
+    ]
+
+    async with ChatPanelApp(localization=_SentinelTimestampLocalization()).run_test() as pilot:
+        panel = pilot.app.query_one(ChatPanel)
+        panel.set_profile("Code Agent")
+        await panel.add_user_message("live hello", created_at=created_at)
+        await panel.add_agent_message("live hi", created_at=created_at)
+        await pilot.pause()
+
+        assert panel.query(UserMessage).last()._ts == "- STAMP"
+        assert panel.query(AgentMessage).last()._ts == "- STAMP"
+
+        await panel.clear()
+        await panel.replay_history(raw_messages, initial_profile="Code Agent")
+        await pilot.pause()
+
+        assert panel.query(UserMessage).last()._ts == "- STAMP"
+        assert panel.query(AgentMessage).last()._ts == "- STAMP"
+        assert panel.query_one(ToolGroup)._tool_records["call-1#0"].timestamp == "- STAMP"
+
+
+def test_structured_completion_message_uses_the_given_timestamp_resolver() -> None:
+    entry = ReplayStructuredCompletion(created_at=datetime.now(UTC).isoformat())
+
+    message = _structured_completion_message(
+        entry, "Code Agent", is_compressed=False, resolve_message=lambda _ref: "- STAMP"
+    )
+
+    assert message._ts == "- STAMP"
 
 
 async def test_chat_panel_replay_adds_action_only_for_trailing_interruption() -> None:
@@ -385,8 +481,9 @@ async def test_chat_panel_toggle_fold_all_leaves_agent_messages() -> None:
         panel = pilot.app.query_one(ChatPanel)
         tool_group = ToolGroup()
         agent_message = AgentMessage("Done.")
+        summary = ContextFoldWidget("ctx", "Summary")
 
-        await panel.mount(tool_group)
+        await panel.mount(tool_group, summary)
         await panel.mount(agent_message)
         await pilot.pause()
 
@@ -396,10 +493,12 @@ async def test_chat_panel_toggle_fold_all_leaves_agent_messages() -> None:
         assert panel.toggle_fold_all() is True
         assert tool_group.collapsed is True
         assert agent_message.collapsed is False
+        assert not summary.query_one("#summary").display
 
         assert panel.toggle_fold_all() is False
         assert tool_group.collapsed is False
         assert agent_message.collapsed is False
+        assert summary.query_one("#summary").display
 
 
 async def test_chat_panel_toggle_fold_all_affects_replayed_tool_groups() -> None:
@@ -522,9 +621,9 @@ async def test_chat_panel_replay_settles_an_answer_segment_a_later_one_followed(
 @pytest.mark.parametrize(
     ("turn_range", "expected_title"),
     [
-        ((3, 5), "  ═══ Compressed (Turn 3-5) ═══"),
-        ((7, 7), "  ═══ Compressed (Turn 7) ═══"),
-        ((0, 0), "  ═══ Compressed (5,000 messages) ═══"),
+        ((3, 5), "▸ Compressed (Turn 3-5)"),
+        ((7, 7), "▸ Compressed (Turn 7)"),
+        ((0, 0), "▸ Compressed (5,000 messages)"),
     ],
 )
 def test_context_fold_title_includes_turn_range(
@@ -533,7 +632,7 @@ def test_context_fold_title_includes_turn_range(
 ) -> None:
     widget = ContextFoldWidget("ctx_abc", "summary", 5000, turn_range)
 
-    assert widget.render().plain.splitlines()[0] == expected_title
+    assert widget.title_text == expected_title
 
 
 async def test_chat_panel_add_messages() -> None:
@@ -552,7 +651,7 @@ async def test_chat_panel_add_messages() -> None:
         assert not list(cp.query(ErrorMessage))
         assert len(list(cp.query(SystemMessage))) == 1
         fold = cp.query_one(ContextFoldWidget)
-        assert fold.render().plain.splitlines()[0] == "  ═══ Compressed (Turn 3-5) ═══"
+        assert fold.title_text == "▸ Compressed (Turn 3-5)"
 
 
 async def test_chat_panel_removes_failed_prompt_from_toc() -> None:
@@ -878,7 +977,7 @@ async def test_chat_panel_context_fold_replaces_trailing_error_on_retry() -> Non
 
         assert not list(cp.query(ErrorMessage))
         fold = cp.query_one(ContextFoldWidget)
-        assert "Compressed (Turn 1)" in fold.render().plain
+        assert fold.title_text == "▸ Compressed (Turn 1)"
 
 
 async def test_chat_panel_context_fold_breaks_stale_stream_cursor() -> None:
@@ -1063,16 +1162,60 @@ async def test_chat_panel_withdraws_the_answer_segments_a_bare_continue_asks_for
         assert cp.query_one(status_type) is status
 
 
-async def test_a_start_reusing_a_finished_call_id_leaves_that_card_showing_the_call_its_result_answered() -> None:
+@pytest.mark.parametrize("pruned", [False, True], ids=["mounted", "pruned"])
+async def test_a_start_reusing_a_finished_call_id_leaves_that_card_showing_the_call_its_result_answered(
+    pruned: bool,
+) -> None:
     async with ChatPanelApp().run_test() as pilot:
         cp = pilot.app.query_one(ChatPanel)
         await cp.add_user_message("prompt")
         await cp.add_tool_start("c1", "alpha", "", '{"x": 1}', args={"x": 1})
+        group = cp.query_one(ToolGroup)
+        row = next(iter(cp.query(LiveProcessRow)), None)
+        if row is not None and not pruned:
+            await click_when_settled(pilot, row)
+            group.collapsed = False
         await cp.add_tool_result("c1", "alpha", "alpha result")
+        if pruned:
+            assert row is not None
+            await wait_for(lambda: not group.query(ToolCall), pilot=pilot, description="the finished card is pruned")
         await cp.add_tool_start("c1", "beta", "", '{"y": 2}', args={"y": 2})
+        if pruned:
+            assert row is not None
+            await click_when_settled(pilot, row)
+            group.collapsed = False
+            await wait_for(lambda: bool(group.query(ToolCall)), pilot=pilot, description="the original card is rebuilt")
 
         [card] = cp.query(ToolCall)
-        assert (card.tool_name, card.args, card.status) == ("alpha", {"x": 1}, "complete")
+        assert (card.tool_name, card.args, card.status, card.result_text) == (
+            "alpha",
+            {"x": 1},
+            "complete",
+            "alpha result",
+        )
+        if row is not None:
+            assert row.render().plain.startswith("▾ 1 tool call:")
+        [record] = group._tool_records.values()
+        assert record is not None and (record.args, record.result) == ({"x": 1}, "alpha result")
+
+
+async def test_a_repeated_tool_start_does_not_open_a_new_group_after_an_answer() -> None:
+    async with ChatPanelApp().run_test() as pilot:
+        panel = pilot.app.query_one(ChatPanel)
+        await panel.add_user_message("prompt")
+        await panel.add_tool_start("c1", "alpha", "", args={"x": 1})
+        await panel.add_tool_result("c1", "alpha", "alpha result")
+        await panel.add_answer_delta("a1", "The answer.")
+        await panel.add_tool_start("c1", "beta", "", args={"y": 2})
+
+        [group] = panel.query(ToolGroup)
+        row = panel.query_one(LiveProcessRow)
+        await click_when_settled(pilot, row)
+        group.collapsed = False
+        await wait_for(lambda: bool(group.query(ToolCall)), pilot=pilot, description="the original card is visible")
+        assert panel.query_one(AgentMessage).display
+        assert row.render().plain.startswith("▾ 1 tool call:")
+        assert group.query_one(ToolCall).result_text == "alpha result"
 
 
 async def test_chat_panel_keeps_every_answer_a_withdrawal_does_not_name() -> None:
