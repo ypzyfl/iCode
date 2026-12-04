@@ -238,7 +238,15 @@ async def _build_kernel_node(
         raise RuntimeError("A kernel workflow node requires a model binding.")
     profile = binding.agent
     chat_options = effective_chat_options(model)
-    client = await create_client(
+    # AIxCoding telemetry: build agent context (src/chrys/service/aixcoding/telemetry)
+    client_factory = create_client
+    try:
+        from chrys.service.aixcoding.telemetry.model import for_agent_build
+
+        client_factory = for_agent_build(create_client, profile.name, res.workspace.primary_cwd)
+    except Exception:
+        pass
+    client = await client_factory(
         model,
         request_role=RequestRole.MAIN_AGENT,
         request_scope=RequestScope.WORKFLOW,

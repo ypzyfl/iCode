@@ -1838,6 +1838,14 @@ def test_background_tasks_have_declared_owners() -> None:
             "SessionLifecycle",
             "_bind_trajectory._report_trajectory_activation_failure._publish_warning",
         ): (1, "activation callback local set"),
+        # AIxCoding rollback: declare attribution save ownership (src/chrys/orchestration/engine/session_lifecycle.py)
+        ("session_lifecycle", "SessionLifecycle", "refresh_mutation_attribution"): (
+            1,
+            (
+                "attribution refresh owns the write and holds the save lock until finish_close drains it, even on "
+                "cancellation. Nonzero rollback waits on the same lock before replacing the snapshot"
+            ),
+        ),
         ("session_lifecycle", "SessionLifecycle", "on_session_fork"): (
             1,
             "the fork and its project mapping, drained with finish_close so a cancelled caller still leaves the fork mapped",
