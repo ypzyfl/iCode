@@ -1,0 +1,29 @@
+# 验证记录：正式 Release 安装包独立验证
+
+## 2026-12-04 范围切换
+
+责任人明确修改为 release-only，并先独立流水线验证、以后再接主 CD。此前 MAC/DEB 测试结果属于旧接线方案，不能充当本阶段独立工作流通过的证据。
+
+新设计未签认前，本轮只起草具体范围与记录，未新增独立 workflow、未撤出94行旧接线、未触发 GitHub 或生成真实安装包。旧接线是未提交代码，不是线上已生效的发布规则。
+
+可复用的工具验证：macOS/DEB 工具及旧接线121项定向通过；完整定制1253通过/55跳过，上游 Smart38/架构200通过。S603唯一豁免已获明确批准并添加注释，当前四个相关 Python 文件 ruff check 全通过。新流程需实施后重新验证，不外推为已完成。
+
+
+## 2026-12-04 新特性分支
+
+基于远端 main_aixcoding_cli 的 a0529a56，分支 feat/release-installers。只迁入独立流所需文件，未迁入旧两批方案、主CD、版本和遥测变更。
+
+实际通过uv复用现有Python3.14.8依赖环境，PYTHONPATH显式指向新工作区src：
+
+- `pytest aixcoding/tests/packaging -n0 -q`：131 passed，另补异常JSON四项后再次验证。
+- `aixcoding/tools/verify.py --smart --paths`（本次workflow、三工具、三测试、两指南、本批五文档与ADR）：完整定制1256 passed/47 skipped；Smart架构200 passed，Summary PASSED。不是上游完整套件通过。
+- `ruff check --no-fix`、`ruff format --check`（三工具与packaging测试）：通过。
+- 真实GitHub v0.35.4 Release JSON只读预检：四种归档均解析成功。未生成真实安装包。
+- 独立评审修复：版本检查先复现9 failed/5 passed，再精确比较裸版本，拒绝rc/dev/额外文本；无对象JSON统一错误；移除plan.json和过时指南。reviewer已确认无剩余blocker。
+
+人工self-review签认及真实Actions/目标机验证仍待完成；用户已授权提交推送，不自动合并或触发工作流。本机不执行实际pkgbuild/installer/dpkg或生产二进制。
+
+
+最终复验：packaging目录135 passed（4.49s）；修复后完整定制1260 passed/47 skipped（15.61s），Summary PASSED。新分支登记审计通过（131登记/206marker、0 warning）；lint/format通过；主CD/产品源码/版本/锁文件相对基线零差异。独立reviewer复核最终指南与来源链后确认可提交推送，无剩余blocker。
+
+普通文档检查通过；合并闭环仍需责任人本人签认self-review.md。本轮未执行真实打包或安装，不自动触发Actions。
