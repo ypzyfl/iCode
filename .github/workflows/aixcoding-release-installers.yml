@@ -119,6 +119,15 @@ jobs:
           uv run --no-project --python "$(cat .python-version)" python aixcoding/tools/build_macos_pkg.py \
             --binary staged/aixcoding-cli --version "${RELEASE_TAG#v}" --architecture "$SOURCE_ARCH" \
             --output-dir output --verify-install
+      - name: Build and verify Windows Setup
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $version = $env:RELEASE_TAG.Substring(1)
+          $payload = './staged/aixcoding-cli.exe'
+          ./aixcoding/release/windows-setup/build.ps1 -Arch $env:SOURCE_ARCH -Version $version -Payload $payload -OutputDir ./output
+          $setup = "./output/aixcoding-cli-windows-$env:SOURCE_ARCH-$env:RELEASE_TAG-setup.exe"
+          ./aixcoding/tests/windows_setup/smoke.ps1 -Setup $setup -Payload $payload
       - name: Include source provenance
         shell: bash
         run: cp staged/source.json output/source.json

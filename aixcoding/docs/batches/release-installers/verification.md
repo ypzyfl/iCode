@@ -27,3 +27,10 @@
 最终复验：packaging目录135 passed（4.49s）；修复后完整定制1260 passed/47 skipped（15.61s），Summary PASSED。新分支登记审计通过（131登记/206marker、0 warning）；lint/format通过；主CD/产品源码/版本/锁文件相对基线零差异。独立reviewer复核最终指南与来源链后确认可提交推送，无剩余blocker。
 
 普通文档检查通过；合并闭环仍需责任人本人签认self-review.md。本轮未执行真实打包或安装，不自动触发Actions。
+
+## Windows Setup 迁移验证（2026-12-04）
+
+- `uv run pytest aixcoding/tests/packaging/test_release_installers.py -n0 -q` 通过 65 项，含六平台矩阵、两个 Windows ZIP 的摘要与来源记录、EXE 提取及工作流步骤顺序。
+- 打包目录共 130 项通过，12 项 macOS 打包测试在当前 Windows 主机因创建符号链接权限不足失败（WinError 1314）。
+- 两个 Python 文件通过 Ruff 检查及格式核验，三个 PowerShell 脚本通过语法解析。定制登记严格检查通过（131 条登记、206 个标记、零警告）。
+- 实际双架构 Setup 编译、试装及重装待 GitHub Actions 原生 runner 验证。

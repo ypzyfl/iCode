@@ -9,6 +9,22 @@
 
 ## 做什么
 
+### Windows Setup 迁移补充
+
+本补充单独签认，页首确认记录对应原四平台方案。
+
+- 责任人签认：张治洲
+- 确认日期：2026-12-04
+- 确认意见：已确认
+
+从 `feat/main_aixcoding_cli_0.38.0_zzz` 的 `d939b49b` 迁入 Windows Setup 模板、打包与安装校验脚本及双次安装冒烟脚本，包含 `524c6bbc` 之后的修订。复用源设计已批准的 Inno Setup 7.1.1 编译器、固定摘要和签名检查。
+
+R2 申请：在 `.github/workflows/aixcoding-release-installers.yml` 的 package job 增加约 12–20 行 Windows 专用打包与试装步骤。Windows x64 与 ARM64 分别使用 `windows-latest` 与 `windows-11-arm`。沿用此独立工作流的正式 Release 准入、只读权限与 Artifact 上传。
+
+在定制工具 `aixcoding/tools/release_installers.py` 扩展矩阵，按版本和架构读取离线 ZIP，核对摘要并提取唯一根普通文件 `aixcoding-cli.exe`。将对应的 Setup 和来源记录上传到各架构的 Artifact。验收覆盖六平台矩阵、Windows ZIP 成员校验、架构匹配及两个原生 runner 上的离线安装、重装、PATH、快捷方式和命令启动。
+
+源分支通过 `cd.yml` 构建并发布 Release 附件。目标分支已经签认独立安装验证阶段，故本补充选择输出 Actions Artifacts；发布附件留待后续发布阶段决策。
+
 实施分支 `feat/release-installers` 基于最新 `origin/main_aixcoding_cli`。该基线没有旧安装包接线，主 CD 在新分支保持零差异；不迁入此前两批历史方案。
 
 只给正式 Release 生成安装包，普通 test 不生成。先做独立验证，通过后再单独接入主 CD。
@@ -16,8 +32,8 @@
 ## 怎么跑
 
 1. 手动输入正式版本，如 `v0.35.4`；拒绝草稿、预发布、dev/test 和未发布版本。
-2. 下载该 Release 的四份 Linux/macOS、ARM64/x86_64 离线包，核对 SHA256；支持 tar.gz/ZIP，优先 tar.gz。
-3. 四个 GitHub-hosted 原生 runner 复用现有工具生成 DEB/未签名 PKG，检查结构、安装/重装与普通用户离线启动。
+2. 下载 Linux、macOS、Windows 的 ARM64 和 x86_64 正式版离线包并核对 SHA256。Windows 使用 ZIP，其他平台优先 tar.gz。
+3. 六个 GitHub-hosted 原生 runner 分别生成 DEB、未签名 PKG 或 Windows Setup，验证安装、重装及普通用户离线启动。
 4. 只上传本次 Actions Artifacts，不改 Release、Tag 或 PyPI。不在本机打包、安装。
 
 ## 文件与取舍

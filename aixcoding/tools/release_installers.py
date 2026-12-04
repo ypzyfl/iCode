@@ -60,11 +60,14 @@ def plan_release(metadata: dict, tag: str) -> dict:
         ("linux", "aarch64", "ubuntu-24.04-arm"),
         ("macos", "x86_64", "macos-15-intel"),
         ("macos", "aarch64", "macos-latest"),
+        ("windows", "x86_64", "windows-latest"),
+        ("windows", "aarch64", "windows-11-arm"),
     ):
         base = f"aixcoding-cli-{platform}-{arch}-{tag}-offline"
-        name = next((base + ext for ext in (".tar.gz", ".zip") if base + ext in assets), None)
+        extensions = (".zip",) if platform == "windows" else (".tar.gz", ".zip")
+        name = next((base + ext for ext in extensions if base + ext in assets), None)
         if name is None:
-            raise PackageError(f"Missing Release archive: {base}.tar.gz or .zip")
+            raise PackageError(f"Missing Release archive: {' or '.join(base + ext for ext in extensions)}")
         rows.append(
             {
                 "platform": platform,
@@ -108,18 +111,21 @@ def extract_binary(archive: Path, output: Path) -> None:
         raise PackageError("Extracted binary output already exists.")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".extract-", dir=output.parent) as folder:
-        staged = Path(folder) / "aixcoding-cli"
+        staged = Path(folder) / output.name
         if zipfile.is_zipfile(archive):
             with zipfile.ZipFile(archive) as bundle:
-                candidates = [entry for entry in bundle.infolist() if _root_name(entry.filename) == "aixcoding-cli"]
+                candidates = [entry for entry in bundle.infolist() if _root_name(entry.filename) == output.name]
                 if (
                     len(candidates) != 1
                     or candidates[0].is_dir()
+                    or candidates[0].external_attr & 0x10
                     or stat.S_IFMT(candidates[0].external_attr >> 16) not in (0, stat.S_IFREG)
                 ):
-                    raise PackageError("ZIP must contain exactly one regular root aixcoding-cli file.")
+                    raise PackageError(f"ZIP must contain exactly one regular root {output.name} file.")
                 with bundle.open(candidates[0]) as source, staged.open("wb") as destination:
                     shutil.copyfileobj(source, destination)
+        elif output.name == "aixcoding-cli.exe":
+            raise PackageError("Expected a Windows offline ZIP archive.")
         else:
             with tarfile.open(archive, "r:*") as bundle:
                 candidates = [entry for entry in bundle.getmembers() if _root_name(entry.name) == "aixcoding-cli"]
@@ -144,6 +150,8 @@ def prepare(args: argparse.Namespace) -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if args.platform == "macos":
         extract_binary(args.archive, args.output_dir / "aixcoding-cli")
+    elif args.platform == "windows":
+        extract_binary(args.archive, args.output_dir / "aixcoding-cli.exe")
     provenance = {
         "release_tag": args.tag,
         "release_id": metadata["id"],
@@ -168,7 +176,7 @@ def main() -> int:
     stage = sub.add_parser("prepare")
     stage.add_argument("--release-json", type=Path, required=True)
     stage.add_argument("--tag", required=True)
-    stage.add_argument("--platform", choices=("linux", "macos"), required=True)
+    stage.add_argument("--platform", choices=("linux", "macos", "windows"), required=True)
     stage.add_argument("--arch", choices=("aarch64", "x86_64"), required=True)
     stage.add_argument("--archive", type=Path, required=True)
     stage.add_argument("--checksums", type=Path, required=True)

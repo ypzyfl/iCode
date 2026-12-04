@@ -35,11 +35,10 @@ def _tool():
 
 def _metadata(extension="tar.gz"):
     assets = [{"name": "SHA256SUMS.txt", "id": 100}]
-    for platform in ("linux", "macos"):
+    for platform in ("linux", "macos", "windows"):
+        ext = "zip" if platform == "windows" else extension
         for arch in ("aarch64", "x86_64"):
-            assets.append(
-                {"name": f"aixcoding-cli-{platform}-{arch}-v0.35.4-offline.{extension}", "id": len(assets) + 100}
-            )
+            assets.append({"name": f"aixcoding-cli-{platform}-{arch}-v0.35.4-offline.{ext}", "id": len(assets) + 100})
     return {
         "id": 50,
         "tag_name": "v0.35.4",
@@ -51,17 +50,20 @@ def _metadata(extension="tar.gz"):
 
 
 @pytest.mark.parametrize("extension", ["tar.gz", "zip"])
-def test_only_formal_release_produces_four_native_jobs(extension):
+def test_only_formal_release_produces_six_native_jobs(extension):
     plan = _tool().plan_release(_metadata(extension), "v0.35.4")
     rows = plan["include"]
-    assert len(rows) == 4
+    assert len(rows) == 6
     assert {(r["platform"], r["arch"], r["runner"]) for r in rows} == {
         ("linux", "x86_64", "ubuntu-latest"),
         ("linux", "aarch64", "ubuntu-24.04-arm"),
         ("macos", "x86_64", "macos-15-intel"),
         ("macos", "aarch64", "macos-latest"),
+        ("windows", "x86_64", "windows-latest"),
+        ("windows", "aarch64", "windows-11-arm"),
     }
-    assert all(r["asset"].endswith(extension) and r["checksums_id"] == 100 for r in rows)
+    assert all(r["asset"].endswith(".zip" if r["platform"] == "windows" else extension) for r in rows)
+    assert all(r["checksums_id"] == 100 for r in rows)
 
 
 @pytest.mark.parametrize(
@@ -94,9 +96,15 @@ def test_tar_preferred_without_falling_back_between_releases():
     tool = _tool()
     metadata = _metadata()
     metadata["assets"] += [
-        {"name": a["name"].replace("tar.gz", "zip"), "id": a["id"] + 100} for a in list(metadata["assets"])[1:]
+        {"name": a["name"].replace("tar.gz", "zip"), "id": a["id"] + 100}
+        for a in metadata["assets"]
+        if a["name"].endswith("tar.gz")
     ]
-    assert all(row["asset"].endswith("tar.gz") for row in tool.plan_release(metadata, "v0.35.4")["include"])
+    assert all(
+        row["asset"].endswith("tar.gz")
+        for row in tool.plan_release(metadata, "v0.35.4")["include"]
+        if row["platform"] != "windows"
+    )
     metadata["assets"].append(metadata["assets"][1].copy())
     with pytest.raises(tool.PackageError):
         tool.plan_release(metadata, "v0.35.4")
@@ -200,7 +208,7 @@ def test_plan_cli_exposes_only_validated_matrix(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     values = dict(line.split("=", 1) for line in github.read_text(encoding="utf-8").splitlines())
-    assert len(json.loads(values["matrix"])["include"]) == 4 and values["tag"] == "v0.35.4"
+    assert len(json.loads(values["matrix"])["include"]) == 6 and values["tag"] == "v0.35.4"
 
 
 def test_main_cd_stays_unchanged_and_separate_flow_is_read_only():
@@ -218,6 +226,12 @@ def test_main_cd_stays_unchanged_and_separate_flow_is_read_only():
     jobs = workflow["jobs"]
     assert jobs["package"]["needs"] == "resolve"
     assert jobs["package"]["runs-on"] == "${{ matrix.runner }}"
+    steps = jobs["package"]["steps"]
+    windows = _step("package", "Build and verify Windows Setup")
+    assert windows["if"] == "matrix.platform == 'windows'" and windows["shell"] == "pwsh"
+    assert "./staged/aixcoding-cli.exe" in windows["run"]
+    assert windows["run"].index("windows-setup/build.ps1") < windows["run"].index("windows_setup/smoke.ps1")
+    assert steps.index(windows) < steps.index(_step("package", "Upload validated installers"))
     script = "\n".join(s.get("run", "") for s in jobs["package"]["steps"])
     assert "releases/assets/" in script
     assert "prepare" in script and "--verify-install" in script
@@ -278,11 +292,11 @@ def test_actual_resolve_script_checks_tag_before_fetching_metadata(tmp_path, tag
     else:
         assert result.returncode == 0, result.stderr
         values = dict(line.split("=", 1) for line in (tmp_path / "outputs").read_text(encoding="utf-8").splitlines())
-        assert len(json.loads(values["matrix"])["include"]) == 4
+        assert len(json.loads(values["matrix"])["include"]) == 6
 
 
 @pytest.mark.parametrize(
-    "platform,arch", [("linux", "aarch64"), ("linux", "x86_64"), ("macos", "aarch64"), ("macos", "x86_64")]
+    "platform,arch", [(platform, arch) for platform in ("linux", "macos", "windows") for arch in ("aarch64", "x86_64")]
 )
 @pytest.mark.parametrize("bad_checksum", [False, True])
 def test_actual_download_prepare_script_verifies_source_and_provenance(tmp_path, platform, arch, bad_checksum):
@@ -296,8 +310,9 @@ def test_actual_download_prepare_script_verifies_source_and_provenance(tmp_path,
     )
     (tmp_path / "release.json").write_text(json.dumps(metadata), encoding="utf-8")
     fixture = tmp_path / "fixture.zip"
+    binary = "aixcoding-cli.exe" if platform == "windows" else "aixcoding-cli"
     with zipfile.ZipFile(fixture, "w") as archive:
-        archive.writestr("aixcoding-cli", b"do not execute: staged bytes")
+        archive.writestr(binary, b"do not execute: staged bytes")
     checksum = "0" * 64 if bad_checksum else hashlib.sha256(fixture.read_bytes()).hexdigest()
     (tmp_path / "fixture-sums").write_text(f"{checksum}  {row['asset']}\n", encoding="utf-8")
     stub = """gh() {
@@ -333,8 +348,8 @@ def test_actual_download_prepare_script_verifies_source_and_provenance(tmp_path,
     assert source["asset_id"] == row["asset_id"] and source["release_id"] == 50
     assert source["source_sha256"] == checksum and source["tool_commit"] == "a" * 40
     assert source["release_tag"] == "v0.35.4"
-    if platform == "macos":
-        assert (tmp_path / "staged/aixcoding-cli").read_bytes() == b"do not execute: staged bytes"
+    if platform in ("macos", "windows"):
+        assert (tmp_path / "staged" / binary).read_bytes() == b"do not execute: staged bytes"
     else:
         assert not (tmp_path / "staged/aixcoding-cli").exists()
 
@@ -378,12 +393,21 @@ def test_actual_linux_probe_is_nonroot_for_both_commands_and_checks_exact_versio
         assert result.returncode != 0
     else:
         assert result.returncode == 0, result.stdout + result.stderr
-        assert (tmp_path / "probes").read_text(encoding="utf-8").splitlines() == [
-            str(tmp_path / "aixcoding-installer-runtime")
-        ] * 2
+        probes = (tmp_path / "probes").read_text(encoding="utf-8").splitlines()
+        assert [Path(probe) for probe in probes] == [tmp_path / "aixcoding-installer-runtime"] * 2
         assert (tmp_path / "installs").read_text(encoding="utf-8").splitlines() == [
             f"-n dpkg -i output/aixcoding-cli_0.35.4_{deb_arch}.deb"
         ] * 2
+
+
+@pytest.mark.parametrize("member", ["aixcoding-cli", "nested/aixcoding-cli.exe", "../aixcoding-cli.exe"])
+def test_windows_zip_requires_root_executable(tmp_path, member):
+    tool = _tool()
+    source = tmp_path / "source.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(member, b"payload")
+    with pytest.raises(tool.PackageError, match=r"regular root aixcoding-cli\.exe"):
+        tool.extract_binary(source, tmp_path / "staged/aixcoding-cli.exe")
 
 
 @pytest.mark.parametrize("metadata_value", [None, [], False, "invalid"])
