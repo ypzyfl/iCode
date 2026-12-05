@@ -1,0 +1,139 @@
+# AIxCoding release installers: repackage existing formal Releases without changing the main CD.
+name: AIxCoding Release installers
+run-name: "Release installers — ${{ inputs.release_tag }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing published formal Release tag (for example v0.35.4)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.7"
+      - name: Resolve formal Release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          uv run --no-project --python "$(cat .python-version)" python aixcoding/tools/release_installers.py check-tag "$RELEASE_TAG"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > release.json
+          uv run --no-project --python "$(cat .python-version)" python aixcoding/tools/release_installers.py plan \
+            --release-json release.json --tag "$RELEASE_TAG" --github-output "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-release-input
+          path: release.json
+          if-no-files-found: error
+
+  package:
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      SOURCE_PLATFORM: ${{ matrix.platform }}
+      SOURCE_ARCH: ${{ matrix.arch }}
+      SOURCE_ASSET: ${{ matrix.asset }}
+      ARCHIVE_ID: ${{ matrix.asset_id }}
+      CHECKSUMS_ID: ${{ matrix.checksums_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.7"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-release-input
+      - name: Download and verify source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir inputs
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$ARCHIVE_ID" > "inputs/$SOURCE_ASSET"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$CHECKSUMS_ID" > inputs/SHA256SUMS.txt
+          uv run --no-project --python "$(cat .python-version)" python aixcoding/tools/release_installers.py prepare \
+            --release-json release.json --tag "$RELEASE_TAG" --platform "$SOURCE_PLATFORM" --arch "$SOURCE_ARCH" \
+            --archive "inputs/$SOURCE_ASSET" --checksums inputs/SHA256SUMS.txt --output-dir staged \
+            --tool-sha "$GITHUB_SHA" --repository "$GITHUB_REPOSITORY"
+      - name: Build Linux DEB
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          uv run --no-project --python "$(cat .python-version)" python aixcoding/tools/build_deb.py \
+            "inputs/$SOURCE_ASSET" --version "${RELEASE_TAG#v}" --output-dir output \
+            --maintainer 'AIxCoding Team <AIxCoding@bocsoft.com>'
+      - name: Verify Linux installation offline
+        if: matrix.platform == 'linux'
+        env:
+          HTTP_PROXY: http://127.0.0.1:1
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ""
+        shell: bash
+        run: |
+          arch=amd64
+          [[ "$SOURCE_ARCH" != aarch64 ]] || arch=arm64
+          version="${RELEASE_TAG#v}"
+          package="output/aixcoding-cli_${version}_${arch}.deb"
+          test "$(dpkg-deb --field "$package" Architecture)" = "$arch"
+          test "$(dpkg-deb --field "$package" Version)" = "$version"
+          dpkg-deb --contents "$package"
+          sudo -n dpkg -i "$package"
+          sudo -n dpkg -i "$package"
+          export PYAPP_INSTALL_DIR_CHRYS="$RUNNER_TEMP/aixcoding-installer-runtime"
+          for command in /usr/bin/aixcoding-cli /usr/bin/aixcoding; do
+            observed=$("$command" --version)
+            printf '%s\n' "$observed"
+            [[ "$observed" == "$version" ]]
+          done
+      - name: Build and verify macOS PKG
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          uv run --no-project --python "$(cat .python-version)" python aixcoding/tools/build_macos_pkg.py \
+            --binary staged/aixcoding-cli --version "${RELEASE_TAG#v}" --architecture "$SOURCE_ARCH" \
+            --output-dir output --verify-install
+      - name: Build and verify Windows Setup
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $version = $env:RELEASE_TAG.Substring(1)
+          $payload = './staged/aixcoding-cli.exe'
+          ./aixcoding/release/windows-setup/build.ps1 -Arch $env:SOURCE_ARCH -Version $version -Payload $payload -OutputDir ./output
+          $setup = "./output/aixcoding-cli-windows-$env:SOURCE_ARCH-$env:RELEASE_TAG-setup.exe"
+          ./aixcoding/tests/windows_setup/smoke.ps1 -Setup $setup -Payload $payload
+      - name: Include source provenance
+        shell: bash
+        run: cp staged/source.json output/source.json
+      - name: Upload validated installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-installers-${{ matrix.platform }}-${{ matrix.arch }}-${{ needs.resolve.outputs.tag }}
+          path: output/*
+          if-no-files-found: error
