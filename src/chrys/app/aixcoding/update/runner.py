@@ -45,12 +45,17 @@ _DETAIL_LEVEL = 5  # mirrors diagnostics.logging_support (session.py precedent)
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-_FAILURE_MESSAGE = "Update failed - see the output above."
+_FAILURE_MESSAGE = "更新失败——输出见下方。"
 # The wrapper outlives the TUI detached, so whether this hint lands before or
 # after the shell's prompt is a race: phrase it conditionally (the prompt may
 # already be on screen) — owner decision, design revision 10.
 _PROMPT_HINT = "如未出现命令提示符，请按回车返回命令行。"
 _MANUAL_RELAUNCH_HINT = f"更新完成。当前环境无法打开新终端窗口，请手动运行 {APP_COMMAND} 启动。"
+# The install step's stdout/stderr is captured to a log instead of leaking
+# into the shell the user just got back: success stays silent, failure replays
+# the log to the terminal and points at the file for a fuller post-mortem.
+_INSTALL_LOG_NAME = "install.log"
+_LOG_HINT = "完整安装日志：{path}"
 
 
 def _launcher_fallback_dirs() -> tuple[Path, ...]:
@@ -153,20 +158,24 @@ def _posix_relaunch_snippet(argv: list[str] | None) -> str:
     if sys.platform == "darwin":
         apple = command.replace("\\", "\\\\").replace('"', '\\"')
         osascript = f'tell application "Terminal" to do script "{apple}"'
-        return f"( osascript -e {shlex.quote(osascript)} >/dev/null || {hint} ) &"
+        return f"( osascript -e {shlex.quote(osascript)} >/dev/null 2>&1 || {hint} ) &"
     quoted = shlex.quote(command)
     return (
         f"cmd={quoted}; "
         'if [ -z "$DISPLAY$WAYLAND_DISPLAY" ]; then '
         f"{hint}; "
+        # The emulator's own startup noise (GTK canberra / AT-SPI dconf
+        # warnings on GNOME) must not scroll the shell that just got its
+        # prompt back — silence the launcher's stderr, not the TUI in the
+        # new window (that TUI keeps its own terminal).
         "elif command -v x-terminal-emulator >/dev/null 2>&1; then "
-        'x-terminal-emulator -e sh -c "$cmd" & '
+        'x-terminal-emulator -e sh -c "$cmd" >/dev/null 2>&1 & '
         "elif command -v gnome-terminal >/dev/null 2>&1; then "
-        'gnome-terminal -- sh -c "$cmd" & '
+        'gnome-terminal -- sh -c "$cmd" >/dev/null 2>&1 & '
         "elif command -v konsole >/dev/null 2>&1; then "
-        'konsole -e sh -c "$cmd" & '
+        'konsole -e sh -c "$cmd" >/dev/null 2>&1 & '
         "elif command -v xterm >/dev/null 2>&1; then "
-        'xterm -e sh -c "$cmd" & '
+        'xterm -e sh -c "$cmd" >/dev/null 2>&1 & '
         f"else {hint}; fi"
     )
 
@@ -209,6 +218,7 @@ def build_posix_wrapper(
     parent_pid: int,
     failures: Path,
     fake_marker: Path,
+    log_path: Path,
 ) -> list[str]:
     """The sh wrapper: wait for the parent, install the LOCAL package, relaunch.
 
@@ -222,14 +232,37 @@ def build_posix_wrapper(
     to the marker file and relaunches, so the full chain (download → ready
     dialog → exit → wrapper → new window) can be rehearsed without touching
     a real install.
+
+    The install command's output is captured to ``log_path`` (design revision
+    25): success stays silent so the inherited terminal looks normally
+    finished, failure replays the log to stderr and prints the log path —
+    nothing about the install is lost, it just does not scroll the user's
+    shell after its prompt has returned.
     """
     tally = shlex.quote(str(failures))
     marker = shlex.quote(str(fake_marker))
     package = shlex.quote(package_path)
     version_literal = shlex.quote(version)
-    # The tally append is silenced (revision 22 ①): a failures file on a dead
-    # drive must not mask the real failure message that follows it.
-    fail = f"date +%s >> {tally} 2>/dev/null || true; echo {_FAILURE_MESSAGE!r} >&2; echo {_PROMPT_HINT!r} >&2; exit 1"
+    log = shlex.quote(str(log_path))
+    log_hint = shlex.quote(_LOG_HINT.format(path=log_path))
+    # One failure fragment, shared by every early exit.  Output order (peer
+    # review #5, revision 27): failure sentence → captured log → log path →
+    # conditional prompt hint.  The tally append is silenced (revision 22 ①)
+    # so a failures file on a dead drive cannot mask the real message.
+    fail = (
+        # Cleanup first (peer review #1 revision 30): `fail` ends in exit 1,
+        # so a trailing standalone `rm -rf "$work"` would never run and every
+        # failed install leaked its extracted tree into $TMPDIR.  Guard against
+        # an unset $work (mktemp itself may have failed) and never let cleanup
+        # mask the real failure message.
+        '[ -n "$work" ] && rm -rf "$work" 2>/dev/null || true; '
+        f"date +%s >> {tally} 2>/dev/null || true; "
+        f"echo {_FAILURE_MESSAGE!r} >&2; "
+        f"[ -f {log} ] && cat {log} >&2 || true; "
+        f"echo {log_hint} >&2; "
+        f"echo {_PROMPT_HINT!r} >&2; "
+        "exit 1"
+    )
     statements = [
         f"while kill -0 {parent_pid} 2>/dev/null; do sleep 0.2; done",
         (
@@ -238,18 +271,43 @@ def build_posix_wrapper(
             f"{relaunch}\nexit 0; fi"
         ),
         f'work=$(mktemp -d "${{TMPDIR:-/tmp}}/aixcoding-update.XXXXXX") || {{ {fail}; }}',
+        f'mkdir -p "$(dirname {log})" || {{ {fail}; }}',
+        # Truncate ONCE here (peer review #4): both extraction and install
+        # append to this log, so warnings survive and a retry starts fresh.
+        f": > {log} || {{ {fail}; }}",
         "ok=1",
         f"case {package} in",
-        "  *.zip) command -v unzip >/dev/null 2>&1 && unzip -q " + package + ' -d "$work" || ok=0 ;;',
-        f'  *) tar -xzf {package} -C "$work" || ok=0 ;;',
+        # An absent extractor is fatal; a non-zero exit with files extracted
+        # is only a warning — unzip/tar both use 1 for "warnings" (peer review
+        # #2, revision 27).  The file check below is the real verdict.  Both
+        # archive flavours stay supported (owner: packages may be zip OR tar).
+        (
+            "  *.zip) if command -v unzip >/dev/null 2>&1; then "
+            f"unzip -q {package} -d \"$work\" 2>>{log} || echo 'unzip 返回非 0，继续（由包内文件检查裁决）' >>{log}; "
+            f"else echo 'unzip 不可用' >>{log}; ok=0; fi ;;"
+        ),
+        (
+            "  *) if command -v tar >/dev/null 2>&1; then "
+            f"tar -xzf {package} -C \"$work\" 2>>{log} || echo 'tar 返回非 0，继续（由包内文件检查裁决）' >>{log}; "
+            f"else echo 'tar 不可用' >>{log}; ok=0; fi ;;"
+        ),
         "esac",
         (
-            f'if [ "$ok" = 1 ] && [ -f "$work/aixcoding-cli" ]; then '
-            f'chmod +x "$work/aixcoding-cli"; '
-            f'if (cd "$work" && ./aixcoding-cli install </dev/null); then '
-            f'rm -rf "$work"; {relaunch}\nexit 0; fi; fi'
+            # Root-first, then recursive (peer review #2 revision 30): a
+            # package may carry several same-named files; find's traversal
+            # order is filesystem-dependent, so the canonical root location
+            # wins.  `find` is POSIX mandatory; `head -n 1` avoids non-POSIX
+            # -quit.
+            f'exe="$work/aixcoding-cli"; '
+            f'if [ ! -f "$exe" ]; then '
+            f'exe=$(find "$work" -type f -name aixcoding-cli -print 2>>{log} | head -n 1); '
+            "fi; "
+            f'if [ "$ok" = 1 ] && [ -n "$exe" ] && [ -f "$exe" ]; then '
+            f'chmod +x "$exe"; '
+            f'if (cd "$(dirname "$exe")" && ./aixcoding-cli install >>{log} 2>&1 </dev/null); then '
+            f'rm -rf "$work"; {relaunch}\nexit 0; '
+            f"else {fail}; fi; fi"
         ),
-        'rm -rf "$work"',
         fail,
     ]
     script = "\n".join(statements)
@@ -263,6 +321,7 @@ def build_windows_wrapper(
     parent_pid: int,
     failures: Path,
     fake_marker: Path,
+    log_path: Path,
 ) -> list[str]:
     """The PowerShell wrapper: wait for the parent, install the LOCAL package, relaunch.
 
@@ -272,11 +331,30 @@ def build_windows_wrapper(
     OUTSIDE the try (peer review F6): a Start-Process failure must not tally
     "update failed" — the install itself has already succeeded by then.
     The fake-install knob mirrors the POSIX wrapper (design revision 21).
+
+    Like POSIX, the install output is captured to ``log_path`` (revision 25):
+    success is silent, failure replays the log and prints its path.
+
+    The Windows package format is frozen to ``.zip`` (design revision 28):
+    ``Expand-Archive`` ships with PowerShell 5.0+ and needs no host tool.
+    A non-zip manifest is a contract violation and fails loudly — no probing
+    for ``tar.exe``, whose presence varies across Windows installations.
     """
     tally = _ps_quote(str(failures))
     marker = _ps_quote(str(fake_marker))
     package = _ps_quote(package_path)
     version_literal = _ps_quote(version)
+    log = _ps_quote(str(log_path))
+    log_hint = _ps_quote(_LOG_HINT.format(path=log_path))
+    # Frozen contract (design revision 28): Windows = zip only.  Expand-Archive
+    # is built into PowerShell 5.0+ (guaranteed on Windows 10+), unlike tar.exe
+    # (optional since Win10 1803, absent on many Server images).  A non-zip URL
+    # is a backend contract violation: fail with an actionable message instead
+    # of adding an environment probe that drifts from machine to machine.
+    if package_path.lower().endswith(".zip"):
+        extract = f"Expand-Archive -LiteralPath {package} -DestinationPath $work -ErrorAction Stop"
+    else:
+        extract = f"throw ('包格式与平台不符：Windows 仅支持 .zip 离线包；收到 ' + {package} + '；请核对 artifact.url')"
     statements = [
         f"while (Get-Process -Id {parent_pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}",
         (
@@ -287,12 +365,40 @@ def build_windows_wrapper(
         ),
         "$work = Join-Path ([System.IO.Path]::GetTempPath()) ('aixcoding-update-' + [guid]::NewGuid().ToString('N'))",
         "try {",
-        f"Expand-Archive -LiteralPath {package} -DestinationPath $work -ErrorAction Stop",
-        "$exe = Join-Path $work 'aixcoding-cli.exe'",
-        "if (-not (Test-Path -LiteralPath $exe)) { throw '包内未找到 aixcoding-cli.exe' }",
-        "Push-Location $work",
+        # Create the log DIR before extraction; the file itself is created by
+        # the first >>* write.  Deliberately no Set-Content here: PowerShell
+        # 5.1's Set-Content writes UTF-16LE while 7 writes UTF-8, and >>* uses
+        # the console encoding — pre-writing the file would give a mixed-
+        # encoding log on one of them (design revision 28).  Remove a stale
+        # log so a retry starts fresh; the encoding stays whatever >>* emits.
         (
-            "try { & .\\aixcoding-cli.exe install; "
+            f"try {{ New-Item -ItemType Directory -Force -Path (Split-Path -Parent {log}) "
+            f"-ErrorAction SilentlyContinue | Out-Null }} catch {{ }}"
+        ),
+        f"Remove-Item -LiteralPath {log} -ErrorAction SilentlyContinue",
+        extract,
+        # Root-first, then recursive (peer review #2 revision 30): a package
+        # may carry several same-named files; the canonical root one wins.
+        # Get-ChildItem -Recurse is built into PowerShell 3.0+, no host tool.
+        "$exe = Join-Path $work 'aixcoding-cli.exe'",
+        (
+            "if (-not (Test-Path -LiteralPath $exe)) { "
+            "$exe = @(Get-ChildItem -LiteralPath $work -Recurse "
+            "-Filter 'aixcoding-cli.exe' -File -ErrorAction SilentlyContinue "
+            "| Select-Object -First 1)[0].FullName }"
+        ),
+        "if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { throw '包内未找到 aixcoding-cli.exe' }",
+        "Push-Location (Split-Path -Parent $exe)",
+        # A silently unwritable log would swallow install output while
+        # $LASTEXITCODE could still be 0 — a false success (peer review #6).
+        (
+            f"try {{ $probe = [IO.File]::Open({log}, [IO.FileMode]::Append, [IO.FileAccess]::Write); "
+            "$probe.Close() } catch { throw ('安装日志不可写：' + $_.Exception.Message) }"
+        ),
+        (
+            # >>* appends every stream of the native command to the same log
+            # (revision 27); success prints nothing, failure replays it below.
+            "try { & .\\aixcoding-cli.exe install >>* " + log + "; "
             "if ($LASTEXITCODE -ne 0) { throw ('安装命令失败（退出码 ' + $LASTEXITCODE + '）') } } "
             "finally { Pop-Location }"
         ),
@@ -306,7 +412,20 @@ def build_windows_wrapper(
             # (现场「驱动器不存在」记录 §5 D4, design revision 22 ①).
             f"try {{ Add-Content -LiteralPath {tally} -Value (Get-Date -Format o) "
             f"-ErrorAction SilentlyContinue }} catch {{ }}; "
-            f"Write-Error {_ps_quote(_FAILURE_MESSAGE)}; Write-Host {_ps_quote(_PROMPT_HINT)}; exit 1"
+            # Failure output order (peer review #5, revision 27): sentence →
+            # log → path → hint.  Console.Error.WriteLine instead of
+            # Write-Error (peer review #1): no per-line record wrapping, no
+            # dependence on $ErrorActionPreference.
+            f"[Console]::Error.WriteLine({_ps_quote(_FAILURE_MESSAGE)}); "
+            # Surface the exception itself (design revision 28): a contract
+            # violation thrown before install has an empty/absent log, so the
+            # reason would otherwise be swallowed and the user sees only the
+            # generic failure sentence.
+            "if ($_.Exception.Message) { [Console]::Error.WriteLine($_.Exception.Message) }; "
+            f"if (Test-Path -LiteralPath {log}) {{ Get-Content -LiteralPath {log} "
+            f"| ForEach-Object {{ [Console]::Error.WriteLine($_) }} }}; "
+            f"Write-Host {log_hint}; "
+            f"Write-Host {_ps_quote(_PROMPT_HINT)}; exit 1"
         ),
         "}",
         relaunch,
@@ -326,6 +445,7 @@ def build_wrapper(
     argv = relaunch_argv(session_id)
     from chrys.service.aixcoding.update.state import failures_path
 
+    log_path = install_log_path(config_dir, version)
     if sys.platform == "win32":
         return build_windows_wrapper(
             str(package_path),
@@ -334,6 +454,7 @@ def build_wrapper(
             parent_pid,
             failures_path(config_dir),
             fake_install_marker_path(config_dir),
+            log_path,
         )
     return build_posix_wrapper(
         str(package_path),
@@ -342,12 +463,29 @@ def build_wrapper(
         parent_pid,
         failures_path(config_dir),
         fake_install_marker_path(config_dir),
+        log_path,
     )
 
 
 def fake_install_marker_path(config_dir: Path) -> Path:
     """The marker the fake-install knob appends to (next to the D2 files)."""
     return config_dir / "update-fake-install-ok"
+
+
+def install_log_path(config_dir: Path, version: str) -> Path:
+    """Where the packaged install command's output is captured.
+
+    Beside the package in ``<config_dir>/updates/<version>/`` — a stable path
+    the user can open after a failed update even though the wrapper has long
+    since exited.  Success leaves the log on disk but prints nothing to the
+    terminal; failure replays it (see the build_*_wrapper functions).
+    """
+    # Resolve defensively: the production config_dir is already absolute
+    # (get_platform().config_dir is real_path(...)), but a relative caller
+    # would turn this into a path under the wrapper's extraction directory
+    # once install does `cd "$(dirname "$exe")"` — the log would be deleted
+    # before the user could ever replay it (final review #1).
+    return (config_dir / "updates" / version / _INSTALL_LOG_NAME).resolve()
 
 
 def spawn_wrapper(argv: list[str]) -> subprocess.Popen[bytes]:

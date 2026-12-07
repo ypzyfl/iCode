@@ -382,6 +382,176 @@
 >
 > 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由
 > AI 追加、git 留痕。
+> 2026-12-06（二十六）**安装输出不再污染旧终端**（责任人现场反馈：更新后
+> 新窗口开了新版，但旧控制台停在 install 输出 + GTK 警告后、看似未结束）。
+> 根因不是 install 脚本：wrapper 的 stdout/stderr 继承旧终端（修订廿一的有意
+> 设计），install 输出与新终端模拟器的 GTK/AT-SPI 启动警告都顺着这条继承链
+> 打进已回到提示符的 shell——shell 不会为 detached 子进程重打提示符。实施：
+>
+> ① **runner 日志**：新增 `install_log_path(config_dir, version)` ＝
+> `<config_dir>/updates/<version>/install.log`（与包同目录、稳定可查）。
+> `build_posix_wrapper` 把 install 的 stdout/stderr 收到该日志（`>{log} 2>&1`），
+> 成功静默、失败把日志 `cat` 回 stderr 并打印日志路径；`build_windows_wrapper`
+> 用 `*>` 收全部流，catch 里 `Get-Content` 回显 + 打印路径。日志写入失败不影响
+> install 判定与 D2 计数（best-effort，`|| true` / try-catch）。
+>
+> ② **GTK 警告**：`_posix_relaunch_snippet` 四个 Linux 终端模拟器启动命令与
+> macOS osascript 启动命令补 `>/dev/null 2>&1`——只静音启动器自身的噪音，
+> 新窗口里 TUI 的终端不受影响；无窗口路径的手工提示仍走 stderr。
+>
+> ③ **不动的部分**：`spawn_wrapper` 的 fd 继承保持（失败回显要靠它抵达旧
+> 终端）；install 命令本身、D2 计数、重放与回退逻辑、修订廿二全部处置不变。
+>
+> ④ **测试**：`test_runner.py` 的 `_build` / windows shape 传入新参数；新增
+> 成功时日志落盘断言、失败回显专项用例（捕获 stderr 验证日志内容与路径
+> 提示）、shape 断言重定向与四分支静音；`sh -n` 语法回归保持。
+>
+> **残留说明**：旧终端仍不会由程序主动关闭（那是用户自己的 shell，设计上
+> 不接管）；按回车即可回到干净提示符。零上游文件、R2 清单未变、零登记号、
+> 零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（二十七）**第三轮评审（wrapper 输出治理）后续处置**（评审清单 1-9）：
+>
+> ① **Windows 回显二次包装修订 1**：catch 里 `Get-Content | Write-Error` 改为
+> `Get-Content | ForEach-Object { [Console]::Error.WriteLine($_) }`——逐行原样写出，
+> 不带 `Write-Error:` 记录包装与调用位置，且不受 `$ErrorActionPreference` 影响。
+> 失败摘要也由 `Write-Error` 改为 `[Console]::Error.WriteLine`。
+>
+> ② **解压警告不再误判 2**：POSIX 的 `unzip` / `tar` 返回 1 表示"有警告但已解出"，
+> 原 `|| ok=0` 会把包已解开的情况判为失败并计入 D2。现改为只在解压器缺失
+> （`command -v` 失败）时 `ok=0`，返回非 0 只往日志记一行，最终以
+> `[ -f "$work/aixcoding-cli" ]` 为判据。Windows 侧 `Expand-Archive` 仍 `-ErrorAction
+> Stop`（无 warning 退出码语义）。
+>
+> ③ **Windows 支持 tar 包**：owner 确认线上包 zip / tar 均可能。Windows 10+ 自带
+> `tar.exe`，`build_windows_wrapper` 按包路径后缀分派：`.zip` 走 `Expand-Archive`，
+> 其余走 `tar -xzf`；tar 的非 0 退出同样只记日志，以 `Test-Path` 的 exe 为判据。
+>
+> ④ **日志策略统一 4**：wrapper 启动时 `: > log`（POSIX）/ `Set-Content`（Windows）
+> 截断一次，之后解压 stderr 与 install 输出统一 `>>` / `>>*` 追加——解压告警不再
+> 被安装阶段冲掉，重试也从干净日志开始。
+>
+> ⑤ **失败输出顺序 5**：统一为 失败句 → 日志内容 → 日志路径 → 提示符提示。
+> `_FAILURE_MESSAGE` 相应从 "see the output above" 改为 "see the output below"。
+>
+> ⑥ **第 3 项（version 校验）不重复修**：复核发现 `client.py:_parse_response` 已做
+> `_is_strict_semver(version)` + `_is_http_url(download_url)` 双重校验（修订二十三），
+> 缓存回退的 `state.latest` 亦源自同一出口（`flow.py:276-282`），链路闭合；评审清单
+> 里"只校验非空字符串"是修订前基线。
+>
+> ⑦ **测试**：新增解压返回 1 容错 e2e（纯 shell tar 桩，避开真 tar 的沙箱警告）、
+> Windows tar 分派 shape、失败回显顺序断言；POSIX shape 的 `script.count("cat ")`
+> 子串计数改为断言具体片段。
+>
+> **后续未处理（低优先级，评审 6-9）**：启动器静默失败的联调判据与日志路径已补入
+> `manual-testing.md` §6；`updates/` 按版本累积不清理（8）暂缓——需先定义保留策略与
+> 与 D2 计数目录的隔离，避免误删正在用的包。
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（二十八）**Windows 包格式契约冻结（方案 A）**。owner 提出
+> "不能保证每台 Windows 环境一致"——根因是 wrapper 依赖宿主工具，探测分支只会越堆越脆。
+> 发布侧本就有平台↔格式契约（`install-internal-mirror.ps1:55` 硬编码 Windows zip、
+> `INSTALL.md:52` "Windows ZIP 离线安装包"），故把不确定性从 wrapper 拿掉：
+>
+> ① **撤销修订二十七③**：Windows 不再按后缀尝试 `tar -xzf` / `tar.exe`，只走
+> `Expand-Archive`（PowerShell 5.0+ 内置，Windows 10+ 随系统保证）。`artifact.url`
+> 非 `.zip` 时直接 `throw` "包格式与平台不符：Windows 仅支持 .zip 离线包；
+> 收到 …；请核对 artifact.url"，不再做环境探测。
+>
+> ② **日志编码单一来源**：去掉 `Set-Content -LiteralPath log -Value ''` 预写
+> （PS 5.1 写 UTF-16LE、PS 7 写 UTF-8，与 `>>*` 的控制台编码可能不一致），改为
+> `Remove-Item -LiteralPath log` 删旧日志；文件由首次 `>>*` 写入时按当前 PowerShell
+> 自身编码创建，全程一致，重试从空日志开始。
+>
+> ③ **异常原因不再被吞**：catch 在失败句后增加
+> `[Console]::Error.WriteLine($_.Exception.Message)`。契约违规发生在 install 之前，
+> 日志为空/不存在，否则用户只看到通用失败句看不到原因。
+>
+> ④ **POSIX 不改**：`tar` 是 POSIX 强制项、`unzip` 分支是超集，保留 zip/tar 双支持。
+>
+> ⑤ **测试**：删 Windows tar 分派用例，改为契约外格式明确报错断言；shape 断言
+> `Remove-Item` 且无 `Set-Content`、异常消息回显。
+>
+> ⑥ **待实机确认收窄为一项**：Windows 只需确认 `.zip` 包内根目录直接含
+> `aixcoding-cli.exe`；不再需要确认 `tar.exe` 是否存在、也不再有 PS 5.1/7 编码混用。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（二十九）**递归查找包内可执行文件**。owner 问"能支持递归找一下吗"——
+> 把修订二十八⑥的最后一项实机确认也消掉：包内 `aixcoding-cli(.exe)` 无论直接在
+> 根目录还是套一层 `dist/`，wrapper 都能找到。
+>
+> ① **POSIX**：`exe=$(find "$work" -type f -name aixcoding-cli -print 2>>log | head -n 1)`，
+> `find` 是 POSIX 强制工具（无新依赖），`head -n 1` 取首个匹配（避开非 POSIX 的
+> `-quit`）；`chmod` 与 `cd "$(dirname "$exe")"` 都基于实际找到的路径。
+>
+> ② **Windows**：`Get-ChildItem -LiteralPath $work -Recurse -Filter 'aixcoding-cli.exe'
+> -File -ErrorAction SilentlyContinue | Select-Object -First 1`，PowerShell 3.0+ 内置
+> （无新依赖）；`Push-Location (Split-Path -Parent $exe.FullName)` 在 exe 所在目录执行。
+>
+> ③ 找不到时仍走原有 `throw` / `fail` 路径（tally + 失败回显 + 日志路径），语义不变。
+>
+> ④ **测试**：`_make_fake_package(nested=True)` 造 `dist/aixcoding-cli` 包，新增 e2e
+> 验证嵌套包安装成功；两平台 shape 加递归查找与 exe 目录执行断言。实机确认项归零。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（三十）**第四轮复审处置（8 项，1 必修 + 2 建议 + 5 低）**：
+>
+> ① **必修：失败路径泄漏临时目录**。`fail` 现以
+> `[ -n "$work" ] && rm -rf "$work" 2>/dev/null || true;` 开头——所有失败分支
+> （含 install 失败）先清理再 `exit 1`；原尾部独立 `rm -rf "$work"` 不可达，已删除。
+> 新增 e2e 断言失败后 `$TMPDIR` 无 `aixcoding-update.*` 残留。
+>
+> ② **建议：根目录优先**。`exe="$work/aixcoding-cli"` / `$exe = Join-Path $work
+> 'aixcoding-cli.exe'` 先判根目录，未命中才递归——`find` / `Get-ChildItem` 的遍历
+> 顺序随文件系统而异，包内多同名文件时不能交给它裁决。
+>
+> ③ **建议：更正二十六①的日志语义**。原文"日志写入失败不影响 install 判定与
+> D2 计数（best-effort）"表述不准确。统一为：**install 日志写入失败即安装失败**
+> （POSIX `: > log || fail`；Windows install 前 `[IO.File]::Open` 可写探测，避免
+> `>>*` 静默吞输出而 `$LASTEXITCODE` 仍为 0 的假成功）；**只有 D2 tally 写入是
+> best-effort**（`|| true` / try-catch）。两平台语义一致。
+>
+> ④ **低：zip e2e**。线上包为 zip，新增 `test_wrapper_installs_zip_package`
+> （`zipfile` 构造 + 真跑 wrapper），补上此前只有 tar.gz e2e 的缺口。
+>
+> ⑤ **低：失败文案中文化**。`_FAILURE_MESSAGE` 改 `更新失败——输出见下方。`
+>
+> ⑥ **低：手册判据**。`ps aux | grep aixcoding-cli` → `pgrep -f aixcoding-cli`。
+>
+> ⑦ **低：fail 回放早期残留日志**（未修，登记为已知边界）。早期失败（mktemp /
+> mkdir / 截断本身失败）时本次日志尚未建立，`fail` 仍可能 `cat` 到上一版本残留；
+> 概率极低且修复需在日志生命周期引入阶段标记，收益不抵复杂度。install 阶段失败
+> 无此问题——日志已在启动截断。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（三十一）**终审建议随本次提交**（无必修项，4 建议 + 1 风险提示）：
+>
+> ① **日志路径 resolve**（终审 1）：`install_log_path` 返回
+> `(config_dir / "updates" / version / "install.log").resolve()`。核实生产链路
+> `config_dir = get_platform().config_dir = real_path(...)` 已是绝对路径——前提
+> 不成立，但零成本防御：避免未来相对路径调用方在 install 的 `cd` 之后把日志
+> 写进临时解压目录并被清理。
+>
+> ② **手册退役内容**（终审 2）：`manual-testing.md §4.3` 标注作废——原文是
+> mirror `install.sh` + `exec` 旧通道与旧失败文案（修订 21 / 修订 30 已替换），
+> 改为指向现行链路与 §6 排障；同源残留一并清理——§3.1 原称"`artifact.url` 是
+> 死字段"与本次改造核心直接矛盾，已改为下载地址说明；§3.2/§3.3 标注作废，
+> §2 mirror pin 的"已知症状"改为退役说明；§6 mirror 400 条目同步改写。
+>
+> ③ **Windows 冒烟项**（终审 3）：manual-testing §6 新增"安装日志不可写"判据
+> （把 updates\<version> 置只读），CI 只做字符串断言不覆盖该分支。
+>
+> ④ **异常原因保留**（终审 4）：`throw ('安装日志不可写：' + $_.Exception.Message)`，
+> 回显保留真实 IO 原因。
+>
+> ⑤ **zip-slip 风险登记**（终审风险提示）：§11 风险表加第 8 行——解压返回 1
+> 容错与无摘要校验叠加，恶意 zip-slip 条目可能被跳过后继续执行；对策依赖
+> 发布通道可信，完整性需先恢复 `artifact.sha256` 契约。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
 
 ## 0. 前置事实
 
@@ -752,6 +922,7 @@ wrapper 是外部 shell 进程，追加一行是其原生能力。
 | 5 | 服务端脏数据（`force_update` 推旧版本） | 客户端零本地比较（契约）；字符串不等重显的边界在 §3.2 注记 |
 | 6 | 弹框打扰 | 24h 检查 + 同日去重 + 跳过版本三层收敛 |
 | 7 | `--strict` 基线漂移 | 实跑前后对照（预期 +2/+2，§7） |
+| 8 | **解压返回码容错 + 包无摘要校验叠加**：`unzip` 对 zip-slip 等恶意条目返回 1 并跳过，修订 27 的容错策略会继续执行包内其余内容；无 sha256 校验（修订 24 契约冻结）意味着篡改包可被部分执行（终审风险提示） | 依赖发布通道可信 + TLS/内网边界；wrapper 仅解压后运行包内 install，不对包内容做安全判定。若发布通道不可信，需先恢复 `artifact.sha256` 契约再谈完整性——客户端侧无法仅凭退出码区分"警告"与"跳过恶意条目" |
 
 ## 12. 回滚方案
 

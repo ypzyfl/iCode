@@ -11,11 +11,14 @@ Design: aixcoding/docs/batches/auto-update/design.md §3.4
 from __future__ import annotations
 
 import io
+import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -25,6 +28,7 @@ from chrys.app.aixcoding.update.runner import (
     build_posix_wrapper,
     build_windows_wrapper,
     fake_install_marker_path,
+    install_log_path,
     relaunch_argv,
     spawn_wrapper,
 )
@@ -39,16 +43,23 @@ _NEEDS_SH = pytest.mark.skipif(
 )
 
 
-def _make_fake_package(tmp_path: Path, *, install_writes: Path | None = None) -> Path:
-    """A tar.gz whose ``aixcoding-cli install`` records success (e2e stand-in)."""
+def _make_fake_package(tmp_path: Path, *, install_writes: Path | None = None, nested: bool = False) -> Path:
+    """A tar.gz whose ``aixcoding-cli install`` records success (e2e stand-in).
+
+    ``nested=True`` puts the CLI one directory down, as Windows packagers do.
+    """
     if install_writes is not None:
-        body = f'#!/bin/sh\ncase "$1" in install) echo ok > {shlex.quote(str(install_writes))};; esac\n'
+        body = (
+            f'#!/bin/sh\ncase "$1" in install) '
+            f'echo "install spoke to stdout" > {shlex.quote(str(install_writes))}; '
+            f'echo "fake install line for the log";; esac\n'
+        )
     else:
-        body = '#!/bin/sh\ncase "$1" in install) exit 1;; esac\n'
+        body = '#!/bin/sh\ncase "$1" in install) echo "fake failure line for the log" >&2; exit 1;; esac\n'
     package = tmp_path / "AIxCoding-9.9.9.tar.gz"
     with tarfile.open(package, mode="w:gz") as archive:
         payload = body.encode("utf-8")
-        info = tarfile.TarInfo(name="aixcoding-cli")
+        info = tarfile.TarInfo(name="dist/aixcoding-cli" if nested else "aixcoding-cli")
         info.size = len(payload)
         info.mode = 0o755
         archive.addfile(info, io.BytesIO(payload))
@@ -68,6 +79,7 @@ def _build(
         parent_pid,
         tmp_path / "update-failures",
         fake_install_marker_path(tmp_path),
+        install_log_path(tmp_path, "9.9.9"),
     )
 
 
@@ -80,6 +92,15 @@ def test_posix_wrapper_shape(tmp_path: Path) -> None:
     assert "AIXCODING_UPDATE_FAKE_INSTALL" in script, "the local-debugging escape hatch (revision 21)"
     assert 'mkdir -p "$(dirname ' in script, "a spaced path must survive the fake-install mkdir (peer review P4)"
     assert "tar -xzf" in script and "unzip -q" in script, "both archive flavours the manifest may hand out"
+    assert 'find "$work" -type f -name aixcoding-cli' in script, "recursive installer lookup (revision 29)"
+    assert 'exe="$work/aixcoding-cli"' in script, "root checked before recursion (revision 30 #2)"
+    assert script.index('exe="$work/aixcoding-cli"') < script.index('find "$work" -type f -name aixcoding-cli'), (
+        "the canonical root location wins over find order (revision 30 #2)"
+    )
+    assert 'cd "$(dirname "$exe")"' in script, "install runs from the exe's own directory (revision 29)"
+    assert 'rm -rf "$work"' in script and script.index('[ -n "$work" ] && rm -rf "$work"') < script.index(
+        f"echo {runner_module._FAILURE_MESSAGE!r} >&2"
+    ), "cleanup runs before the failure exits (revision 30 #1)"
     assert "./aixcoding-cli install" in script, "the packaged installer is the single install step"
     assert "/bin/aixcoding-cli -s s1" in script
     assert "exec" not in script, "the relaunch never takes over the wrapper's terminal (revision 20)"
@@ -89,6 +110,22 @@ def test_posix_wrapper_shape(tmp_path: Path) -> None:
     )
     assert "如未出现命令提示符" in script, "the failure prints the conditional prompt hint (revision 10)"
     assert "update-skip-today" not in script, "the wrapper never deletes the flow's state files (design D2)"
+    # Revision 25/27: capture to a shared log; success is silent, failure
+    # replays in order (sentence → log → path → hint).
+    log_literal = shlex.quote(str(install_log_path(tmp_path, "9.9.9")))
+    assert f"./aixcoding-cli install >>{log_literal} 2>&1" in script, (
+        "the install output appends to the log, not truncating it (revision 27)"
+    )
+    assert f": > {log_literal}" in script, "the log is truncated exactly once per run (revision 27)"
+    assert str(install_log_path(tmp_path, "9.9.9")) in script, "the log path is reachable by the user"
+    assert f"cat {log_literal} >&2" in script, "the failure replays the captured log (revision 25)"
+    assert script.index(f"echo {runner_module._FAILURE_MESSAGE!r} >&2") < script.index(f"cat {log_literal} >&2"), (
+        "the failure sentence precedes the log replay (revision 27 #5)"
+    )
+    assert "unzip 返回非 0" in script and "tar 返回非 0" in script, (
+        "extractor warnings are non-fatal; the file check decides (revision 27 #2)"
+    )
+    assert "unzip 不可用" in script and "tar 不可用" in script, "only a missing extractor is fatal (revision 27 #2)"
 
 
 def test_posix_wrapper_has_no_digest_step(tmp_path: Path) -> None:
@@ -109,6 +146,9 @@ def test_posix_relaunch_snippet_opens_a_new_terminal_window(monkeypatch: pytest.
     assert "gnome-terminal -- sh -c" in snippet
     assert "konsole -e sh -c" in snippet
     assert "xterm -e sh -c" in snippet
+    assert snippet.count(">/dev/null 2>&1 &") == 4, (
+        "all four launchers silence their GTK/AT-SPI startup noise (revision 25)"
+    )
     assert "aixcoding-cli" in snippet and "sess-1" in snippet
     assert "手动运行" in snippet, "every no-window path prints the manual hint"
 
@@ -234,6 +274,7 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
         4242,
         tmp_path / "update-failures",
         fake_install_marker_path(tmp_path),
+        install_log_path(tmp_path, "9.9.9"),
     )
 
     assert argv[0:3] == ["powershell", "-NoProfile", "-Command"]
@@ -242,6 +283,17 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
     assert "AIXCODING_UPDATE_FAKE_INSTALL" in script, "the local-debugging escape hatch (revision 21)"
     assert "Expand-Archive -LiteralPath" in script, (
         "the Windows package is a zip; -LiteralPath kills wildcards (rev 22 ②)"
+    )
+    assert "Get-ChildItem -LiteralPath $work -Recurse" in script, "recursive installer lookup (revision 29)"
+    assert "$exe = Join-Path $work 'aixcoding-cli.exe'" in script, "root checked before recursion (revision 30 #2)"
+    assert script.index("$exe = Join-Path $work") < script.index("Get-ChildItem -LiteralPath $work -Recurse"), (
+        "the canonical root location wins over find order (revision 30 #2)"
+    )
+    assert "Push-Location (Split-Path -Parent $exe)" in script, (
+        "install runs from the exe's own directory (revision 29)"
+    )
+    assert "[IO.File]::Open(" in script and "throw ('安装日志不可写：' + $_.Exception.Message)" in script, (
+        "an unwritable log fails loudly, preserving the real IO reason (revision 30 #6, final #4)"
     )
     assert "aixcoding-cli.exe install" in script, "the packaged installer is the single install step"
     assert "Get-FileHash" not in script, "no digest step: the contract carries none (design revision 24)"
@@ -252,6 +304,44 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
     assert "如未出现命令提示符" in script, "the failure prints the conditional prompt hint (revision 10)"
     assert script.rstrip().endswith(relaunch), "the relaunch sits OUTSIDE the try (peer review F6)"
     assert "update-skip-today" not in script, "the wrapper never deletes the flow's state files (design D2)"
+    # Revision 25/27: append every stream to the shared log; replay raw lines
+    # via Console.Error.WriteLine (never Write-Error — peer review #1).
+    assert "aixcoding-cli.exe install >>* " in script, "all streams append to the log (revision 27)"
+    assert str(install_log_path(tmp_path, "9.9.9")) in script, "the log path is reachable by the user"
+    assert "Get-Content -LiteralPath" in script, "the failure replays the captured log"
+    assert "ForEach-Object { [Console]::Error.WriteLine($_) }" in script, (
+        "each log line is written raw, not wrapped into a Write-Error record (revision 27 #1)"
+    )
+    assert "Write-Error" not in script, "no Write-Error: no per-line wrapping, no $ErrorActionPreference coupling"
+    assert "Expand-Archive" in script, "a .zip package uses Expand-Archive"
+    assert "Remove-Item -LiteralPath" in script and "Set-Content" not in script, (
+        "the log file is not pre-written: >>* alone decides its encoding (revision 28)"
+    )
+    assert "[Console]::Error.WriteLine($_.Exception.Message)" in script, (
+        "the contract-violation throw reason reaches the terminal (revision 28)"
+    )
+    assert script.index(f"[Console]::Error.WriteLine({runner_module._ps_quote(runner_module._FAILURE_MESSAGE)})") < (
+        script.index("Get-Content -LiteralPath")
+    ), "the failure sentence precedes the log replay (revision 27 #5)"
+
+
+def test_windows_wrapper_rejects_non_zip_contract_violation(tmp_path: Path) -> None:
+    """Windows = zip only (design revision 28): no tar.exe probe, fail loudly."""
+    argv = build_windows_wrapper(
+        str(tmp_path / "pkg.tar.gz"),
+        "9.9.9",
+        ":",
+        4242,
+        tmp_path / "update-failures",
+        fake_install_marker_path(tmp_path),
+        install_log_path(tmp_path, "9.9.9"),
+    )
+    script = argv[3]
+
+    assert "Windows 仅支持 .zip" in script, "the user sees why the package was rejected"
+    assert "throw (" in script, "a non-zip manifest is a hard failure with an actionable message"
+    assert "tar -xzf" not in script and "tar.exe" not in script, "no host-tool probing (revision 28)"
+    assert "Expand-Archive" not in script, "the zip extractor is not offered for a non-zip package"
 
 
 def test_relaunch_argv_launches_by_bare_command_when_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -327,6 +417,129 @@ def test_wrapper_installs_the_local_package_and_relaunches(tmp_path: Path) -> No
     assert done.exists(), "the packaged install command ran"
     assert relaunched.exists(), "a success relaunches"
     assert not (tmp_path / "update-failures").exists(), "a success never tallies"
+    log = install_log_path(tmp_path, "9.9.9")
+    assert log.exists(), "success leaves the install log on disk for review (revision 25)"
+    assert "fake install line for the log" in log.read_text(encoding="utf-8")
+
+
+@_NEEDS_SH
+@pytest.mark.skipif(shutil.which("unzip") is None, reason="zip e2e needs the unzip utility")
+def test_wrapper_installs_zip_package(tmp_path: Path) -> None:
+    """The production package is zip; e2e covers that branch too (revision 30 #4)."""
+    done = tmp_path / "done"
+    body = f'#!/bin/sh\ncase "$1" in install) echo ok > {shlex.quote(str(done))};; esac\n'
+    package = tmp_path / "AIxCoding-9.9.9.zip"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("aixcoding-cli", body)
+    parent = subprocess.Popen(["sleep", "30"])
+    argv = _build(tmp_path, str(package), ":", parent.pid)
+    try:
+        wrapper = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        exit_code = _finish(parent, wrapper)
+    finally:
+        _cleanup(parent, wrapper)
+
+    assert exit_code == 0, "the zip branch extracts and installs"
+    assert done.exists(), "the packaged install command ran from a zip"
+
+
+@_NEEDS_SH
+def test_wrapper_finds_installer_in_nested_directory(tmp_path: Path) -> None:
+    """A package with the CLI one level down still installs (design revision 29)."""
+    done = tmp_path / "done"
+    package = _make_fake_package(tmp_path, install_writes=done, nested=True)
+    parent = subprocess.Popen(["sleep", "30"])
+    argv = _build(tmp_path, str(package), ":", parent.pid)
+    try:
+        wrapper = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        exit_code = _finish(parent, wrapper)
+    finally:
+        _cleanup(parent, wrapper)
+
+    assert exit_code == 0, "a nested installer is found by the recursive lookup"
+    assert done.exists(), "install ran from the directory that actually holds the CLI"
+
+
+@_NEEDS_SH
+def test_wrapper_install_failure_replays_the_log(tmp_path: Path) -> None:
+    """Failure replays the captured install output and prints the log path (revision 25)."""
+    package = _make_fake_package(tmp_path)  # install writes to stderr, exits 1
+    parent = subprocess.Popen(["sleep", "30"])
+    argv = _build(tmp_path, str(package), ": ", parent.pid)  # no-op relaunch
+    try:
+        wrapper = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        exit_code = _finish(parent, wrapper)
+        captured = wrapper.stderr.read().decode("utf-8", errors="replace")
+    finally:
+        _cleanup(parent, wrapper)
+
+    assert exit_code != 0
+    assert "fake failure line for the log" in captured, "the install output is replayed on failure"
+    assert str(install_log_path(tmp_path, "9.9.9")) in captured, "the log path is printed"
+    assert (
+        captured.index(runner_module._FAILURE_MESSAGE)
+        < captured.index("fake failure line for the log")
+        < (captured.index(str(install_log_path(tmp_path, "9.9.9"))))
+    ), "failure sentence → log content → log path (revision 27 #5)"
+
+
+@_NEEDS_SH
+def test_wrapper_extractor_warning_is_not_fatal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A non-zero extractor exit with files extracted is a warning, not a failure (revision 27 #2)."""
+    done = tmp_path / "done"
+    package = _make_fake_package(tmp_path, install_writes=done)
+    log = install_log_path(tmp_path, "9.9.9")
+
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    fake_tar = fake_bin / "tar"
+    log_literal = shlex.quote(str(log))
+    done_literal = shlex.quote(str(done))
+    # A pure-shell stand-in: extract by writing the packaged CLI ourselves,
+    # emit a warning, then exit 1.  No real tar → no sandbox interference.
+    fake_tar.write_text(
+        "#!/bin/sh\n"
+        'while [ "$1" != "-C" ]; do shift; done\n'
+        'dir="$2"\n'
+        f'printf \'#!/bin/sh\\ncase "$1" in install) echo ok > {done_literal};; esac\\n\' > "$dir/aixcoding-cli"\n'
+        'chmod +x "$dir/aixcoding-cli"\n'
+        f"echo 'simulated tar warning (exit 1)' >>{log_literal}\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    fake_tar.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    # A dead parent pid makes the wait loop exit immediately; run argv in
+    # this process tree (not detached) so the sandbox can reap it reliably.
+    argv = _build(tmp_path, str(package), ":", 999999)
+    wrapper = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    exit_code = wrapper.wait(timeout=30)
+
+    assert exit_code == 0, "an extractor warning must not fail the update once the file is extracted"
+    assert done.exists(), "the packaged install still ran"
+    assert "simulated tar warning (exit 1)" in log.read_text(encoding="utf-8"), (
+        "the warning is preserved in the log rather than dropped"
+    )
+
+
+@_NEEDS_SH
+def test_wrapper_cleans_temp_dir_on_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A failed install leaves no extracted tree behind (revision 30 #1)."""
+    tmpdir = tmp_path / "tmp"
+    tmpdir.mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmpdir))
+    package = _make_fake_package(tmp_path)  # install exits 1
+    parent = subprocess.Popen(["sleep", "30"])
+    argv = _build(tmp_path, str(package), ":", parent.pid)
+    try:
+        wrapper = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        exit_code = _finish(parent, wrapper)
+    finally:
+        _cleanup(parent, wrapper)
+
+    assert exit_code != 0
+    assert not list(tmpdir.glob("aixcoding-update.*")), "fail must clean $work before exit 1"
 
 
 @_NEEDS_SH

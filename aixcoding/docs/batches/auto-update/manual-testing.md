@@ -91,7 +91,8 @@ mirror 地址是 D4 派生的**预期值**，仅在 dev 镜像发布、恢复推
 - dev/local 客户端的**检查**走各自环境的网关，**安装一律下载生产镜像**（跨环境
   混装，责任人已确认可接受）；
 - `[update].base_url` 覆盖只迁移检查端点，**不迁移 mirror**；
-- 已知症状：dev/local 下点"立即更新"实际 curl 的是 `82.187.34.98` 的 install.sh。
+- 上述 mirror pin 只影响已退役的安装脚本通道；现行安装下载地址来自检查应答的
+  `artifact.url`，不经过 mirror pin（修订 21 起）。
 
 恢复 D4 推导后本表自然恢复正确。
 
@@ -108,26 +109,21 @@ GET {base}/api/v2/releases/check?clientType=cli&platform=<win32|darwin|linux>&ar
 - 400：参数缺失或非法（严格模式）
 - 版本比较**完全在服务端**；客户端 `_should_ask` 只做 `latest != __version__` 字符串判断
 
-**注意：manifest 的 `artifact.url` 在 CLI 链路里是死字段**——wrapper 不下载它，
-实际下载走安装脚本 + channel 文件（见 3.2/3.3）。
+**`artifact.url` 是下载地址**（修订 21 起）：flow 下载该 URL 指向的包到
+`<config_dir>/updates/<version>/`，wrapper 从本地包解包并运行包内 `aixcoding-cli install`。
 
-### 3.2 安装脚本（点“立即更新”后 wrapper 下载）
+### 3.2 〔已作废〕安装脚本下载
 
-```
-GET {mirror_root}/install.sh        # POSIX（runner.py:79，curl -fsSL 下载到临时文件再 bash）
-GET {mirror_root}/install.ps1       # Windows（Invoke-RestMethod | Invoke-Expression）
-```
+> 旧通道 `GET {mirror_root}/install.sh` / `install.ps1` 已于修订 21 退役，
+> 不再有 wrapper 下载脚本的步骤。安装失败仍计一行 `date +%s` 到
+> `~/.chrys/update-failures`，但不重启；现行实现见 §3.4 / design §3.4。
 
-失败 → 计一行 `date +%s` 到 `~/.chrys/update-failures`，不重启；成功 → 安装 + `exec` 重启（带会话）。
+### 3.3 〔已作废〕安装脚本内部再取的镜像文件
 
-### 3.3 安装脚本内部再取的镜像文件
-
-```
-GET {mirror_root}/channels/cli/{prod|test}.txt                              # 渠道版本指针
-GET {mirror_root}/releases/cli/<版本>/aixcoding-cli-<平台>-v<版本>-offline.tar.gz   # 先试 .tar.gz 再试 .zip
-```
-
-注意：脚本渠道是 `prod|test` 二选一（`AIXCODING_CHANNEL`），与客户端 environment 是**两套概念**。
+> 旧通道的 `channels/cli/{prod|test}.txt` 渠道指针与"先试 .tar.gz 再试 .zip"
+> 探测已随脚本一同退役。现行包格式契约：Windows = `.zip`，POSIX = tar.gz
+> （design 修订二十八）；Windows 不再探测 tar.exe，两平台都在包内递归查找
+> `aixcoding-cli(.exe)`（修订二十九/三十）。
 
 ### 3.4 mock 调试接口（仅测试）
 
@@ -193,36 +189,17 @@ rm -f ~/.chrys/aixcoding-update.json && aixcoding-cli
 curl http://127.0.0.1:7778/debug/requests | python3 -m json.tool
 ```
 
-### 4.3 dev 环境手动复现整条链路
+### 4.3 〔已作废〕dev 环境手动复现整条链路
 
-**pin 提醒（design 修订二十）**：当前 mirror 写死生产 origin——第 1 步检查请求
-发往 dev 网关，但第 2 步的 `install.sh` 实际取自 `82.187.34.98`；若 dev 镜像
-路径未发布而生产镜像正常，整条链路仍可走通（装的是生产制品）。下文 dev 镜像
-URL 仅供恢复 D4 推导后对照。
-
-```bash
-# 0. 确认指向 dev（默认 prod，必须先设）
-export AIXCODING_ENVIRONMENT=dev
-
-# 1. 版本检查
-curl -sS -w "\nHTTP %{http_code}\n" \
-  "http://81.89.182.150/csas/api/v2/releases/check?clientType=cli&platform=linux&architecture=x64&currentVersion=0.28.0"
-
-# 2. wrapper 下载安装脚本
-curl -sS -w "\nHTTP %{http_code}\n" \
-  "http://81.89.182.150/aixcoding/file/aixcoding/install.sh" -o /tmp/install.sh
-
-# 3. 执行安装（仅第 2 步 200 时）
-bash /tmp/install.sh
-
-# 4. wrapper 的重启动作
-exec aixcoding-cli
-
-# 一次性完整复现（等价于点“立即更新”，不含等待进程退出）
-curl -fsSL "http://81.89.182.150/aixcoding/file/aixcoding/install.sh" -o /tmp/install.sh \
-  && bash /tmp/install.sh && exec aixcoding-cli \
-  || { date +%s >> ~/.chrys/update-failures; echo "Update failed - see the output above."; }
-```
+> **本节已作废（design 修订二十一 / 终审建议 2）**：原文复现的是
+> "wrapper 下载镜像 `install.sh` → `bash install.sh` → `exec aixcoding-cli`"
+> 旧通道，已于修订二十一退役；其中 `Update failed - see the output above.`
+> 也是旧失败文案（现为 `更新失败——输出见下方。`）。不要按本节操作。
+>
+> 现行链路：检查端点照 §4.1/§4.2（tier 表维持现状）；点"立即更新"后由
+> flow 下载 `artifact.url` 的包，wrapper 从本地包解包并运行包内
+> `aixcoding-cli install`，成功后开新窗口重启——见 design §3.4 / 修订二十一至三十一。
+> 排障按 §6，日志位于 `~/.chrys/updates/<version>/install.log`。
 
 ### 4.4 状态文件参考
 
@@ -234,20 +211,32 @@ curl -fsSL "http://81.89.182.150/aixcoding/file/aixcoding/install.sh" -o /tmp/in
 
 `latest=""`（只能来自手改状态文件）：合法但不哑火弹窗；`checked_at` 仍在则当天静默，次日检查自愈。
 
-## 5. 已知问题（2026-11-19 审查结论）
+## 5. 已知问题（2026-11-19 审查结论，历史记录）
 
-1. **纯 HTTP + 脚本直接执行**（高）：检查与镜像都是明文 HTTP，wrapper `curl|bash` 无摘要校验，供应链风险。
-2. **Windows wrapper 路径未转义**（高）：`runner.py:105` 单引号内插 `failures` 路径，用户名带 `'` 时整个 `-Command` 失效；POSIX 侧用了 `shlex.quote`，不对称。
-3. **skip-today 连强更一起压掉**（中）：`forceUpgrade` 也被 D2 门挡一天。
-4. **代理策略不一致**（中）：检查侧 `trust_env=False` 直连，wrapper 的 curl/IRM 却尊重环境代理，corp proxy 下“查得到、装不上”。
-5. **失败与成功同罚**（低）：`checked_at` 先盖章后检查，一次失败 24h 内不再试。
-6. 其余：wrapper 等 PID 的复用竞态、`read_state` 的 bool 穿透、`_should_ask` 不比较 semver（信任服务端）、`artifact.url` 死字段。
+> 以下为当时基线的审查结论，**多数已随修订 21-31 修复或退役**，仅作历史留痕；
+> 当前状态以 design 修订记录与 §6 排障表为准。已闭环项：② Windows 路径转义
+> （`_ps_quote` 与 POSIX `shlex.quote` 对称）、④ 代理通道（旧 `curl|bash` 退役）、
+> ⑥ `artifact.url` 死字段（现为下载地址）。
+
+1. **纯 HTTP + 包无摘要校验**（高）：检查与下载均为明文 HTTP，无 `artifact.sha256`；
+   风险虽因脚本通道退役而改变形态（不再 `curl|bash`，但解包后仍直接执行），
+   设计修订 24/31 已登记，**未闭环**。
+2. ~~Windows wrapper 路径未转义~~（已修复：`_ps_quote`）。
+3. **skip-today 连强更一起压掉**（中）：`forceUpgrade` 也被 D2 门挡一天（未闭环）。
+4. ~~代理策略不一致~~（旧 `curl|IRM` 通道退役，已闭环）。
+5. **失败与成功同罚**（低）：`checked_at` 先盖章后检查，一次失败 24h 内不再试（未闭环）。
+6. 其余：wrapper 等 PID 的复用竞态、`read_state` 的 bool 穿透、`_should_ask` 不比较
+   semver（信任服务端）；~~`artifact.url` 死字段~~（已闭环，现为下载地址）。
 
 ## 6. 排障速查
 
 | 症状 | 排查 |
 |---|---|
 | 看不到 `releases/check` 请求 | 四道门逐个查（`AIXCODING_UPDATE_FORCE` / `$CI` / 设置 / flavor）；再查 `checked_at`；确认 environment 指向对了服务器 |
-| 弹窗出现但更新失败，curl 400 | mirror 路径（裸 origin，无 `/csas`）未在网关发布——服务端部署问题，非客户端 bug；`curl -sS <mirror>/install.sh | head -5` 看响应体 |
+| 弹窗出现但检查请求返回 400 | 检查端点（tier 表）路径未在网关发布——服务端部署问题，非客户端 bug；直接 `curl -sS '<检查 URL>'` 看响应体（不再有 mirror `install.sh` 通道，§4.3 已作废） |
 | 客户端 F6 Log Viewer 看不到更新日志 | 更新诊断日志为 DEBUG 级；`chrys` logger 可能被 OTel setup 钉在 INFO（setup.py:476-478），白名单降级逻辑跳过已钉级别的 logger |
+| 安装失败，想看完整 install 输出 | 输出已落盘到 `~/.chrys/updates/<version>/install.log`（Windows: `%APPDATA%/.chrys/updates/<version>/install.log`）；失败时终端会回显日志内容并打印该路径。成功时终端静默，日志仍在同路径可查 |
+| 新窗口没出现，但旧终端也静默 | 启动器存在≠能开窗：SSH 到 GNOME / WSL 下 `command -v gnome-terminal` 成功但 D-Bus 不可用，启动噪音已被 `>/dev/null 2>&1` 静音；判据是检查是否有新进程（`pgrep -f aixcoding-cli`）。无窗口时 wrapper 会走手工提示分支（`如未出现命令提示符，请按回车…`） |
+| Windows 报"包格式与平台不符：Windows 仅支持 .zip 离线包" | 后端给 Windows 下发了非 zip 包（契约冻结：Windows = zip、POSIX = tar.gz；design 修订二十八）。核对 `artifact.url` 后缀与发布侧平台映射，不是客户端环境问题——客户端不再尝试 tar.exe |
+| Windows 报"安装日志不可写：…" | **手动冒烟项**（终审建议 3）：把 `%APPDATA%\.chrys\updates\<version>` 设为只读后触发更新，确认 wrapper 明确失败且不误报成功，回显含真实 IO 原因；恢复写权限后重试。CI 只做字符串断言，不覆盖该分支 |
 | 想立即重试 | 删 `~/.chrys/update-skip-today`（及 `aixcoding-update.json`、`update-failures`） |
