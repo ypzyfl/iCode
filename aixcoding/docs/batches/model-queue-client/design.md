@@ -7,7 +7,7 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-11-25
+- 确认日期：2026-12-04
 - 确认意见：尽量不改上游，若必须要改，要少而集中的改（可选；审阅中形成的判断、附加条件或保留）
 
 ## 方案概述
@@ -81,7 +81,9 @@ R2 报批说明：
 3. 假设：`queue_rejected` 在 SDK 层是裸 `openai.APIError`，`body` 为解包后的 `{code,message,traceId}`，`exc.code` 由其派生 → 依赖方式：从 `exc.code` 取码 → 失效表现：SDK 改为 `APIStatusError` 或形态变化 → 转译不命中，退回可重试（最多重排队 10 次，非静默），测试锚定。
 4. 假设：`classify_error` 对 `ProviderResponseError` 走 `explicit_retryable` 短路，且该判断先于 `_legacy.is_transient`（`classify.py:174` 先于 `:188`）；`chrys.foundation.errors.is_retryable` 是 classify 版本（`errors/__init__.py:24`），生产 wire 层经它判定（`attempts.py:20`）→ 依赖方式：转译 `ProviderResponseError(retryable=False)` 即可终态化 → 失效表现：上游调整短路顺序或改由 `_legacy.is_transient` 先行 → 定制测试红，需同步改分类层。
 5. **假设（评审补入，否则长排队场景仍雪崩）**：stall 看门狗按 idle 计 time，唯一续活信号是 `report_wire_progress()`（`kernel/loop.py:800-831`），`stall_timeout_seconds = http_read_timeout`（默认 300s，`schema.py:47`）→ 依赖方式：guard 丢弃 `queue_status` 帧时同时调用 `report_wire_progress()`，把网关 20s 位置心跳复用为 stall 续活 → 失效表现：若上游改为按 update 数计时或不复制 context 到 task（`start_with_wire_progress` 现为复制行为），排队 ≥ 超时即 `StreamStall` → 断连出队、重连重排（网关 FAQ Q3）。**测试边界**：定制测试只锚定"丢帧时调用了 `report_wire_progress`"（单元 + 拓扑），"chunk 拉取确实运行在 watchdog 的 progress scope 内"属上游 `_watchdog_await` 行为，定制测试不覆盖；该假设失效只能靠上游自身测试或线上现象发现。
-
+6. 同时识别旧帧和新帧：choices: null、空数组、只有空 delta；含实际输出的帧仍按数据帧处理。
+7. 真实网关帧体透传到 ACP，并加入真实帧透传测试。 
+8. 版本保持 0.38.0，不合入 0.35.5 的版本 bump。
 ## 定制点登记预告
 
 | id | 落点 | marker 锚 | 预期计数 | anchor | risk | removal_condition |

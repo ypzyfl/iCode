@@ -67,9 +67,10 @@ class GatewayQueueStatus(Event):
     reject_message: str | None = None
     trace_id: str | None = None
     raw: dict[str, Any] | None = None
-    """The gateway's own frame body verbatim (llm-status-code-adaptation): the
-    ACP wire forwards it unchanged, so the desktop renders the server's
-    wording itself; ``None`` leaves the receiver its fallback shape."""
+    """Gateway-owned ``model_extra`` fields survive the SDK parser and are
+    forwarded unchanged to ACP. SDK-declared fields (such as ``choices``) are
+    parsed separately and are not part of this payload; ``None`` means there
+    were no gateway extension fields to forward."""
 
 
 def make_queue_status_publisher(bus: Any, session_id: str | None) -> Callable[[Any], Awaitable[None]]:

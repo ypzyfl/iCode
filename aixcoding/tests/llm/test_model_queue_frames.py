@@ -18,6 +18,12 @@ from typing import Any
 import pytest
 
 QUEUE_STATUS = 'event:queue_status\ndata:{"position":%d,"queueSize":%d}'
+QUEUE_STATUS_EMPTY_CHOICES = 'event:queue_status\ndata:{"choices":[],"position":%d,"queueSize":%d}'
+QUEUE_STATUS_EMPTY_DELTA = (
+    'event:queue_status\ndata:{"choices":[{"index":0,"delta":{},"finish_reason":null}],"position":%d,"queueSize":%d}'
+)
+QUEUE_FRAMES = (QUEUE_STATUS, QUEUE_STATUS_EMPTY_CHOICES, QUEUE_STATUS_EMPTY_DELTA)
+QUEUE_FRAME_IDS = ("null-choices", "empty-choices", "empty-delta")
 QUEUE_RELEASE = 'event:queue-status\ndata:{"status":"RUNNING"}'
 CHUNK = (
     'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"m",'
@@ -33,7 +39,7 @@ def _sse(*frames: str) -> bytes:
     return "".join(f"{frame}\n\n" for frame in frames).encode()
 
 
-async def _client(body: bytes) -> Any:
+async def _client(body: bytes, *, observer: Any = None) -> Any:
     import httpx
 
     from chrys.service.llm.chat_completions.client import ChatCompletionsClient
@@ -50,7 +56,7 @@ async def _client(body: bytes) -> Any:
         default_headers=None,
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
-    return ChatCompletionsClient(model="m", sdk_client=sdk)
+    return ChatCompletionsClient(model="m", sdk_client=sdk, observer=observer)
 
 
 async def _updates(client: Any) -> list[Any]:
@@ -58,6 +64,26 @@ async def _updates(client: Any) -> list[Any]:
 
     stream = client._open_stream(messages=[Message("user", ["hi"])], options={})
     return [update async for update in stream]
+
+
+async def _run(body: bytes) -> tuple[list[Any], list[Any]]:
+    """The stream updates and queue statuses reported for a real SDK-parsed body."""
+    from chrys.service.llm.observer import WireCallObserver
+
+    statuses: list[Any] = []
+
+    async def on_status(status: Any) -> None:
+        statuses.append(status)
+
+    client = await _client(body, observer=WireCallObserver(on_queue_status=on_status))
+    try:
+        return await _updates(client), statuses
+    finally:
+        await client.aclose()
+
+
+def _text(updates: list[Any]) -> str:
+    return "".join(update.text or "" for update in updates)
 
 
 def _api_error(code: str, message: str = "gateway rejected the request") -> BaseException:
@@ -394,11 +420,17 @@ async def test_queue_frame_logs_name_the_request_id(detail_records: list[logging
     "chunk",
     [
         SimpleNamespace(choices=None, id="chatcmpl-x", usage=None, model_extra={"position": 2, "queueSize": 5}),
-        SimpleNamespace(choices=[], id=None, usage=None, model_extra={"position": 2, "queueSize": 5}),
+        SimpleNamespace(
+            choices=[SimpleNamespace(index=0, delta=SimpleNamespace(content="hi"), finish_reason=None)],
+            id=None,
+            usage=None,
+            model_extra={"position": 2, "queueSize": 5},
+        ),
     ],
+    ids=["has-an-id", "carries-text"],
 )
 def test_unrecognised_queue_shape_is_reported(chunk: Any, caplog: pytest.LogCaptureFixture) -> None:
-    """A frame that carries queue fields but fails the contract names why the stream will fail."""
+    """A frame that carries queue fields but fails the contract names why the queue is not shown."""
     from chrys.service.aixcoding.llm_queue import queue_position
 
     caplog.set_level(logging.WARNING, logger="chrys.service.aixcoding.llm_queue.queue_frames")
@@ -455,3 +487,124 @@ async def test_unavailable_customization_falls_back_to_the_plain_stream(
     # The fallback keeps the original stream: the first queue frame fails it as
     # an invalid event, not as the import error the guard swallowed.
     assert isinstance(caught.value.args[1], ChatClientInvalidResponseException)
+
+
+@pytest.mark.parametrize("frame", QUEUE_FRAMES, ids=QUEUE_FRAME_IDS)
+async def test_queue_frame_shapes_do_not_break_the_stream(frame: str) -> None:
+    """Null, empty choices and empty deltas are all absorbed as queue frames."""
+    client = await _client(_sse(frame % (2, 5), frame % (1, 4), CHUNK % "hi", USAGE, "data: [DONE]"))
+    try:
+        updates = await _updates(client)
+    finally:
+        await client.aclose()
+
+    assert _text(updates) == "hi"
+    assert any(content.type == "usage" for update in updates for content in update.contents)
+
+
+@pytest.mark.parametrize(
+    "choices",
+    [
+        None,
+        [],
+        [SimpleNamespace(index=0, delta=None, finish_reason=None)],
+        [SimpleNamespace(index=0, delta=SimpleNamespace(role="assistant", content=""), finish_reason=None)],
+        [SimpleNamespace(index=0, delta=SimpleNamespace(content=None, tool_calls=None), finish_reason=None)],
+    ],
+    ids=["null", "empty-array", "no-delta", "role-only", "empty-fields"],
+)
+def test_queue_frame_is_recognised_by_what_it_carries(choices: Any) -> None:
+    """Position frames are identified by absent model output, not a null-only shape."""
+    from chrys.service.aixcoding.llm_queue import queue_position
+
+    chunk = SimpleNamespace(choices=choices, id=None, usage=None, model_extra={"position": 2, "queueSize": 5})
+
+    status = queue_position(chunk)
+
+    assert status is not None
+    assert (status.position, status.queue_size) == (2, 5)
+
+
+async def test_empty_reasoning_delta_is_kept_as_data() -> None:
+    """An empty reasoning value is preserved by the stream parser for later replay."""
+    frame = (
+        "event:queue_status\n"
+        'data:{"choices":[{"index":0,"delta":{"reasoning_content":""},"finish_reason":null}],'
+        '"position":2,"queueSize":5}'
+    )
+
+    updates, statuses = await _run(_sse(frame, CHUNK % "hi", "data: [DONE]"))
+
+    assert statuses == []
+    assert _text(updates) == "hi"
+    assert any(
+        content.type == "text_reasoning" and content.text == "" for update in updates for content in update.contents
+    )
+
+
+async def test_reasoning_on_delta_keeps_frame_as_data_chunk() -> None:
+    """Non-empty reasoning is output, even when queue fields are also present."""
+    frame = (
+        'data:{"choices":[{"index":0,"delta":{"reasoning_content":"thinking"},"finish_reason":null}],'
+        '"position":2,"queueSize":5}'
+    )
+
+    updates, statuses = await _run(_sse(frame, CHUNK % "hi", "data: [DONE]"))
+
+    assert statuses == []
+    assert _text(updates) == "hi"
+
+
+async def test_queue_transition_logs_reach_user_log(caplog: pytest.LogCaptureFixture) -> None:
+    """Position changes, release and refusal are readable in the main log volume."""
+    from chrys.service.aixcoding.llm_queue import guard_queue_frames
+
+    caplog.set_level(logging.INFO, logger="aixcoding.llm_queue")
+
+    async def chunks() -> AsyncIterator[Any]:
+        yield _queue_chunk(2, 5)
+        yield _queue_chunk(2, 4)
+        yield _queue_chunk(1, 3)
+        yield _release_chunk()
+        yield _data_chunk("hi")
+
+    _ = [chunk async for chunk in guard_queue_frames(chunks())]
+
+    messages = [record.getMessage() for record in caplog.records if record.name == "aixcoding.llm_queue"]
+    assert sum("模型请求量大" in message for message in messages) == 2
+    assert any("模型排队已放行" in message for message in messages)
+
+
+async def test_queue_refusal_reaches_user_log(caplog: pytest.LogCaptureFixture) -> None:
+    """A queue timeout leaves its gateway message in the user's main log."""
+    from chrys.foundation.errors import ProviderResponseError
+    from chrys.service.aixcoding.llm_queue import guard_queue_frames
+
+    caplog.set_level(logging.INFO, logger="aixcoding.llm_queue")
+
+    with pytest.raises(ProviderResponseError):
+        async for _ in guard_queue_frames(_failing(_api_error("QUEUE_TIMEOUT", "queue wait expired"))):
+            pass
+
+    assert any(
+        record.name == "aixcoding.llm_queue" and "queue wait expired" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+async def test_queue_heartbeats_stay_at_info_in_detail_log(
+    detail_records: list[logging.LogRecord],
+) -> None:
+    """Each repeated position remains available when reconstructing the detailed wait log."""
+    from chrys.service.aixcoding.llm_queue import guard_queue_frames
+
+    async def chunks() -> AsyncIterator[Any]:
+        yield _queue_chunk(2, 5)
+        yield _queue_chunk(2, 5)
+        yield _data_chunk("hi")
+
+    _ = [chunk async for chunk in guard_queue_frames(chunks())]
+
+    heartbeats = [record for record in detail_records if "网关排队心跳" in record.getMessage()]
+    assert len(heartbeats) == 1
+    assert heartbeats[0].levelno == logging.INFO
