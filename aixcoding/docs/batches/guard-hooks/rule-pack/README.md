@@ -196,6 +196,10 @@ MCP 的 5 道校验里，**sha256 签名校验没有在 Hook 层实现**：Hook 
 工具层被拒时，模型会收到 `Error: 操作不合规，请修改后重试。`，因此它能知道要改，
 但同样看不到规则明细。
 
+规则明细另走一条**不显示**的通道：每个 block / ask 决策文件都带一个私有键
+`_aixcoding_guard`（iCode 忽略结果文件里它不认识的键），iCode 据此把这次拦截或询问
+连规则、连用户批复写进决策台账（见下文「决策台账」）。`reason` 里永远不出现规则 id。
+
 命中 `confirm` 类规则时 iCode 弹确认框，文案在 `settings.ask_message` 里改：
 
 ```json
@@ -292,13 +296,66 @@ iCode 以子进程方式运行 Hook，子进程的 `stdin` 是 `DEVNULL`，**Hoo
 | `AIXCODING_GUARD_RULES` | 指向另一份 `rules.json` |
 | `AIXCODING_GUARD_AUDIT` | 覆盖留痕文件路径 |
 | `AIXCODING_GUARD_STATE` | 指向另一份 `guard_state.json`（开关状态） |
+| `AIXCODING_GUARD_DECISIONS` | 改决策台账的位置。由 iCode 主程序读，护栏子进程不读（见「决策台账」） |
 
 ### 留痕
 
 命中（block 与 notify）都会追加一行 JSON 到 `settings.audit_log`（默认
 `<config_dir>/hooks/guard_audit.jsonl`），字段：`ts` / `layer` / `session_id` /
-`profile` / `cwd` / `tool` / `action` / `rules[]`（含每条规则的命中证据）。
+`profile` / `cwd` / `tool` / `call_id` / `operation` / `action` / `rules[]`（含每条规则的
+命中证据）/ `decision_id` / `fallback`。
+
+* `decision_id`：本次运行一个新值，与同一轮决策文件里 `_aixcoding_guard.decision_id`、
+  iCode 决策台账里的 `guard.decision_id` 相同——三处靠它对上，不用再按时间猜。
+* `call_id` / `operation`：iCode 载荷里的门控对象身份（工具调用的 id；`{id, revision,
+  check}`）。旧版 iCode 的载荷不带 `operation`，此时为 `null`。
+* `fallback`：平时为 `null`；护栏引擎异常、按 fail-closed 兜底拦截时记下原因
+  （`{kind, detail}`，`kind` 为 `deadline` / `rule_error` / `engine_error`）。这类兜底
+  拦截同样写一行留痕（`action: block`、`rules: []`），不再"没有留痕"。
+* 兜底留痕落在哪：规则文件本身读不出来时，护栏也就读不到 `settings.audit_log`，这一行兜底
+  留痕落默认路径 `<config_dir>/hooks/guard_audit.jsonl`（设了 `AIXCODING_GUARD_AUDIT` 则落它）。
+  自定义过留痕路径的部署，这类兜底留痕与常规留痕会在两个文件，按 `decision_id` 互查时两处都要看。
+
 写留痕失败只会打 stderr，不影响拦截结果。
+
+### 决策台账（iCode 侧）
+
+护栏子进程写完决策就退出，不知道用户最后批没批；用户批复只有 iCode 知道。所以
+**一次拦截或询问的完整记录由 iCode 来写**：`<config_dir>/hooks/guard_decisions.jsonl`
+（Windows：`%APPDATA%\chrys\hooks\`，macOS / Linux：`~/.chrys/hooks/`），一次拦截或询问
+一行，四项齐全——时间、完整操作、规则、批复。护栏包自己不写这个文件；iCode 可用
+`AIXCODING_GUARD_DECISIONS` 改它的位置。
+
+| 字段 | 内容 |
+| --- | --- |
+| `v` | 记录格式版本（现为 `1`）。某个字段的含义变了才会升；读到比自己认识的更大的 `v`，跳过那一行 |
+| `ts` / `decided_at` / `answered_at` | 落盘、钩子给出结论、用户答复落地的时间（UTC，微秒） |
+| `session_id` / `profile` / `origin` | 哪个会话、哪个智能体档位、主回合还是子智能体 / 工作流节点 |
+| `hook_id` / `hook_event` | 哪条钩子（`security-prompt-guard` / `security-tool-guard`）、哪个事件 |
+| `subject` / `operation_id` / `revision` / `tool_call_id` | 门控对象的身份（`tool` 或 `input`） |
+| `tool` | 工具调用的名称与类别 `{name, kind}`；提示词层为 `null` |
+| `operation` | **完整操作**：工具入参 `arguments`，或提示词原文 `text`；超过 256 KiB 时截断并带 `truncated: true` 与原字节数 `bytes`（入参被截断时以 `arguments_json` 给出 JSON 文本）。`arguments` 是**被这条钩子实际检查的那一版**：前序钩子若改写过入参，就是改写后的版本 |
+| `decision` | `block`（规则直接拦截）或 `ask`（弹了确认框） |
+| `block_reason` / `ask_reason` | 拦截时 iCode 实际使用的原因全文 / 询问时钩子给出的询问原因全文（确认框只显示其前 1000 字） |
+| `hook_failed` | `true` 表示钩子自己超时或崩溃、由 `on_error: block` 兜底拦下（此时 `guard` 为 `null`） |
+| `guard` | 护栏旁挂字段原文：`decision_id`、`rules[]`（`id` + `disposition`）、`fallback`；护栏没带、或钩子失败时为 `null`（规则未知就写未知） |
+| `answer` | `null`（没询问），或 `{outcome, end_reason, answered_at}` |
+| `hook_result` | 钩子门控的最终效果：`blocked` / `passed` / `dropped` |
+| `run_id` | iCode 的钩子运行 id，等于会话轨迹里 `hook.operation.*` 的 operation_id 和 `wait.finished` 的目标 |
+| `incomplete` | 平时没有这个键。只为 `true`：询问的答复到了，但 iCode 已不持有这次询问的详情（同一进程里同时挂起的询问超过 64 个，最旧的被挤掉）；此时 `v`、`run_id`、`decision`（`ask`）、`answer`、`hook_result` 与时间照写，操作、规则等其余字段都为空 |
+
+`answer.outcome` 就是"是否被用户批准"：`approved` 用户点了继续；`declined` 用户点了取消
+或关掉确认框；`timed_out` 没人点；`unavailable` 无人可问（`end_reason` 区分 `cannot_ask`
+会话不允许询问即无头运行、`unclaimed` 没有前端承接、`frontend_unavailable` 前端显示
+失败、`closed` 会话收尾或被关闭时确认服务把挂起的询问收掉、`error` 等待期间出了别的异常）；
+`invalidated` / `interrupted` 询问期间操作被撤销或被中断。除 `approved` 外都没有放行。
+
+`answer.end_reason` 还有几种取值：`user`（用户自己点的）、`dismissed`（关掉了确认框）、
+`timeout`、`cancelled`（中断分支按 `cancelled` 记）、`revision_changed`（答复到达时操作已被
+改版），以及操作自身的结束原因（`withdrawn`、`hooks_closed` 等）。**读取方须容忍未知值**：
+新版本会加新取值，台账原样记录、不解释；按 `outcome` 归档，`end_reason` 只用于排障细分。
+
+台账只在拦截或询问时写，放行不记；追加写、默认不轮转；文件仅属主可读。
 
 ## 已知边界
 
