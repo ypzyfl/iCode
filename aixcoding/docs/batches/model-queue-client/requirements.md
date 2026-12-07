@@ -84,3 +84,11 @@ iCode 作为客户端，现状与网关契约冲突两处（均已实测确认�
 - profile 固定 `request_id` 的能力取消（`chrys-` 是保留前缀，配置无法覆盖）；v1.1/v1.2 的
   "同一 profile 并发共享 id"（C3）随之消失。
 - 非流式只带请求头、不武装取消；`QUEUE_TIMEOUT` 仍是终态，不自动重试。
+
+## 追加：排队帧兼容与 ACP 原样透传（2026-12-04）
+
+- 目标：同时识别网关旧帧（`choices: null`）和新帧（`choices: []`、仅含空 delta）；实际文本、工具调用、推理内容或结束原因仍作为数据帧下传。
+- 目标：真实 SDK 解析后保留在 `model_extra` 的网关扩展字段随队列状态事件透传到 ACP，除 `sessionId` / 可选 `requestId` 路由字段外保持原值；SDK 声明字段（如 `choices`）单独解析，不属于该透传集合。
+- 验收：真实 SSE 中的空 choices / 空 delta 排队帧被吸收，正常回复与 usage 不受影响。
+- 验收：真实 SSE 的 QUEUED / RUNNING 帧经过 observer、事件发布和 ACP 通知后，网关自有字段保持原值。
+- 约束：版本维持 `0.38.0`，不合入 `0.35.5` 版本 bump。

@@ -416,6 +416,19 @@ class MainScreenViewAdapter:
             return
         row.set_queue_note(queue_note(position, queue_size))
 
+    # AIxCoding llm-status-code-adaptation: the retried attempt queued again
+    async def drop_retry_note(self) -> None:
+        """Retire the trailing retry card: the retried request queued (or the wait ended another way).
+
+        The queue note on the waiting row takes over from here, so the status
+        bar's retry countdown clears with the card. A frame arriving while the
+        chrome is being rebuilt drops nothing: the card went with it.
+        """
+        with contextlib.suppress(NoMatches):
+            panel = self._screen.query_one(ChatPanel)
+            if await panel.drop_retry_note():
+                self.clear_status()
+
     def clear_queue_status(self) -> None:
         """Return the waiting row to its bare dot; a new turn starts unqueued."""
         row = self._waiting_row()

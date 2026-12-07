@@ -34,7 +34,12 @@ from typing import Any, Final
 import httpx
 
 from chrys.foundation.util.chrys_headers import REQUEST_ATTEMPT_ID_HEADER
-from chrys.service.aixcoding.llm_queue.queue_frames import RELEASED_POSITION, QueueStatus, _preview
+from chrys.service.aixcoding.llm_queue.queue_frames import (
+    RELEASED_POSITION,
+    QueueStatus,
+    _preview,
+    queue_timestamp,
+)
 
 logger = logging.getLogger(__name__)
 _detail_logger = logging.getLogger("aixcoding.detail.llm_queue")
@@ -127,19 +132,31 @@ class QueueRequestTracker:
         async def observe(status: QueueStatus) -> None:
             if status.rejected is not None:
                 # The gateway's terminal refusal: the request is out of the queue,
-                # so no cancel can or should follow (design v1.6).
+                # so no cancel can or should follow (design v1.6). QUEUE_FULL rides
+                # the same branch (it, too, means "not in the queue") and reaches
+                # the frontends as a refusal (design v1.9 A3).
                 self._released = True
-                _detail_logger.info("网关拒绝排队请求：code=%s（request_id=%s）", status.rejected, self._request_id)
+                _detail_logger.info(
+                    "网关拒绝排队请求：code=%s（request_id=%s，接收时间=%s）",
+                    status.rejected,
+                    self._request_id,
+                    queue_timestamp(),
+                )
             elif status.position == RELEASED_POSITION:
                 self._released = True
-                _detail_logger.info("网关已放行排队请求（request_id=%s）", self._request_id)
+                _detail_logger.info(
+                    "网关已放行排队请求（request_id=%s，接收时间=%s）",
+                    self._request_id,
+                    queue_timestamp(),
+                )
             elif not self._position_seen:
                 self._position_seen = True
                 _detail_logger.info(
-                    "网关排队：position=%d queueSize=%d（request_id=%s）",
+                    "网关排队：position=%d queueSize=%d（request_id=%s，接收时间=%s）",
                     status.position,
                     status.queue_size,
                     self._request_id,
+                    queue_timestamp(),
                 )
             if on_status is not None:
                 await on_status(replace(status, request_id=self._request_id))

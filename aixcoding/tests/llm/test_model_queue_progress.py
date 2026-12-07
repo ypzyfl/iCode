@@ -277,6 +277,68 @@ async def test_observer_sees_the_attempt_header_id() -> None:
     assert "".join(update.text or "" for update in updates) == "hi"
 
 
+async def test_gateway_extra_fields_from_real_frames_reach_acp_verbatim() -> None:
+    """SDK-recognized choices and gateway extensions take their intended paths."""
+    from chrys.app.acp.server import ChrysAcpServer
+    from chrys.kernel import Message
+    from chrys.kernel.aixcoding.queue_progress import make_queue_status_publisher
+    from chrys.service.llm.observer import WireCallObserver
+
+    class _Bus:
+        def __init__(self) -> None:
+            self.events: list[Any] = []
+
+        async def publish(self, event: Any) -> None:
+            self.events.append(event)
+
+    class _Client:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, dict[str, Any]]] = []
+
+        async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+            self.sent.append((method, params))
+
+    body = _sse(
+        'event:queue_status\ndata:{"choices":[],"type":"queue_status","status":"QUEUED","position":2,'
+        '"queueSize":5,"traceId":"trace-1"}',
+        'event:queue_status\ndata:{"type":"queue_status","status":"RUNNING","traceId":"trace-1"}',
+        CHUNK % "hi",
+        "data: [DONE]",
+    )
+    bus = _Bus()
+    publisher = make_queue_status_publisher(bus, "s1")
+    client = await _client(body, observer=WireCallObserver(on_queue_status=publisher))
+    try:
+        stream = client._open_stream(messages=[Message("user", ["hi"])], options={})
+        _ = [update async for update in stream]
+    finally:
+        await client.aclose()
+
+    acp_client = _Client()
+    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server.on_connect(acp_client)  # type: ignore[arg-type]
+    for event in bus.events:
+        await server._handle_turn_event("fallback", event, None)  # type: ignore[arg-type]
+
+    assert acp_client.sent == [
+        (
+            "queue_status",
+            {
+                "sessionId": "s1",
+                "type": "queue_status",
+                "status": "QUEUED",
+                "position": 2,
+                "queueSize": 5,
+                "traceId": "trace-1",
+            },
+        ),
+        (
+            "queue_status",
+            {"sessionId": "s1", "type": "queue_status", "status": "RUNNING", "traceId": "trace-1"},
+        ),
+    ]
+
+
 class _RecordingWriter:
     def __init__(self) -> None:
         self.lines: list[tuple[Any, ...]] = []
@@ -354,10 +416,10 @@ async def test_acp_queue_status_is_deduped_per_session() -> None:
     await server._handle_turn_event("fallback", GatewayQueueStatus(session_id="s1", position=2, queue_size=5), None)  # type: ignore[arg-type]
 
     assert client.sent == [
-        ("queue_status", {"sessionId": "s1", "status": "排队中", "position": 2, "queueSize": 5}),
-        ("queue_status", {"sessionId": "s2", "status": "排队中", "position": 2, "queueSize": 5}),
-        ("queue_status", {"sessionId": "s1", "status": "放行"}),
-        ("queue_status", {"sessionId": "s1", "status": "排队中", "position": 2, "queueSize": 5}),
+        ("queue_status", {"sessionId": "s1", "status": "QUEUED", "position": 2, "queueSize": 5}),
+        ("queue_status", {"sessionId": "s2", "status": "QUEUED", "position": 2, "queueSize": 5}),
+        ("queue_status", {"sessionId": "s1", "status": "RUNNING"}),
+        ("queue_status", {"sessionId": "s1", "status": "QUEUED", "position": 2, "queueSize": 5}),
     ]
 
 
@@ -389,8 +451,8 @@ async def test_acp_turn_started_resets_the_dedupe() -> None:
 
     queue_sends = [params for method, params in client.sent if method == "queue_status"]
     assert queue_sends == [
-        {"sessionId": "s1", "status": "排队中", "position": 2, "queueSize": 5},
-        {"sessionId": "s1", "status": "排队中", "position": 2, "queueSize": 5},
+        {"sessionId": "s1", "status": "QUEUED", "position": 2, "queueSize": 5},
+        {"sessionId": "s1", "status": "QUEUED", "position": 2, "queueSize": 5},
     ]
 
 
@@ -419,9 +481,9 @@ async def test_acp_payload_carries_the_request_id() -> None:
     await server._handle_turn_event("fb", GatewayQueueStatus(session_id="s1", position=1, queue_size=3), None)  # type: ignore[arg-type]
 
     assert client.sent == [
-        ("queue_status", {"sessionId": "s1", "requestId": "rid-1", "status": "排队中", "position": 2, "queueSize": 5}),
-        ("queue_status", {"sessionId": "s1", "requestId": "rid-1", "status": "放行"}),
-        ("queue_status", {"sessionId": "s1", "status": "排队中", "position": 1, "queueSize": 3}),
+        ("queue_status", {"sessionId": "s1", "requestId": "rid-1", "status": "QUEUED", "position": 2, "queueSize": 5}),
+        ("queue_status", {"sessionId": "s1", "requestId": "rid-1", "status": "RUNNING"}),
+        ("queue_status", {"sessionId": "s1", "status": "QUEUED", "position": 1, "queueSize": 3}),
     ]
 
 
@@ -453,8 +515,8 @@ async def test_acp_new_request_same_position_is_not_deduped() -> None:
 
     queue_sends = [params for method, params in client.sent if method == "queue_status"]
     assert queue_sends == [
-        {"sessionId": "s1", "requestId": "rid-a", "status": "排队中", "position": 2, "queueSize": 5},
-        {"sessionId": "s1", "requestId": "rid-b", "status": "排队中", "position": 2, "queueSize": 5},
+        {"sessionId": "s1", "requestId": "rid-a", "status": "QUEUED", "position": 2, "queueSize": 5},
+        {"sessionId": "s1", "requestId": "rid-b", "status": "QUEUED", "position": 2, "queueSize": 5},
     ]
 
 
@@ -492,8 +554,7 @@ async def test_acp_rejection_payload_is_sent_unduped() -> None:
             {
                 "sessionId": "s1",
                 "requestId": "rid-1",
-                "status": "拒绝",
-                "reason": "QUEUE_TIMEOUT",
+                "status": "QUEUE_TIMEOUT",
                 "message": "排队等待超时",
                 "traceId": "trace-1",
             },
@@ -503,8 +564,7 @@ async def test_acp_rejection_payload_is_sent_unduped() -> None:
             {
                 "sessionId": "s1",
                 "requestId": "rid-1",
-                "status": "拒绝",
-                "reason": "QUEUE_TIMEOUT",
+                "status": "QUEUE_TIMEOUT",
                 "message": "排队等待超时",
                 "traceId": "trace-1",
             },
@@ -776,6 +836,10 @@ async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.
         def show_queue_status(self, position: int, queue_size: int = 0) -> None:
             shown.append((position, queue_size))
 
+        async def drop_retry_note(self) -> None:
+            # The handler retires a trailing retry card before the queue note takes over; this chat has none.
+            return None
+
     handler = object.__new__(BackendEventHandler)
     handler._presenter = _Presenter()  # type: ignore[attr-defined]
     handler._state = SimpleNamespace(run=SimpleNamespace(agent_running=True))  # type: ignore[attr-defined]
@@ -790,3 +854,60 @@ async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.
 
 async def _noop_async(*args: Any, **kwargs: Any) -> None:
     return None
+
+
+async def test_tui_handler_keeps_the_retry_card_on_a_retryable_rejection() -> None:
+    """A QUEUE_FULL refusal is not a queue position: the retry card stays up.
+
+    The refusal means the retried attempt did not queue again, and ``on_retry``
+    re-shows the card with the same gateway message moments later — dropping it
+    here would only flicker (design v1.9 A3).
+    """
+    from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    calls: list[Any] = []
+
+    class _Presenter:
+        def chat_session_id(self) -> str:
+            return "s1"
+
+        async def drop_retry_note(self) -> None:
+            calls.append("drop")
+
+        def show_queue_status(self, position: int, queue_size: int = 0) -> None:
+            calls.append(("show", position, queue_size))
+
+    handler = object.__new__(BackendEventHandler)
+    handler._presenter = _Presenter()  # type: ignore[attr-defined]
+
+    await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_FULL"))
+
+    assert calls == []
+
+
+async def test_tui_handler_yields_the_retry_card_on_a_terminal_rejection() -> None:
+    """A QUEUE_TIMEOUT refusal keeps the existing behavior: the card yields, the note clears."""
+    from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    calls: list[Any] = []
+
+    class _Presenter:
+        def chat_session_id(self) -> str:
+            return "s1"
+
+        async def drop_retry_note(self) -> None:
+            calls.append("drop")
+
+        def show_queue_status(self, position: int, queue_size: int = 0) -> None:
+            calls.append(("show", position, queue_size))
+
+    handler = object.__new__(BackendEventHandler)
+    handler._presenter = _Presenter()  # type: ignore[attr-defined]
+    handler._state = SimpleNamespace(run=SimpleNamespace(agent_running=True))  # type: ignore[attr-defined]
+    handler._predates_active_run = lambda event: False  # type: ignore[method-assign]
+
+    await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_TIMEOUT"))
+
+    assert calls == ["drop", ("show", -1, 0)]

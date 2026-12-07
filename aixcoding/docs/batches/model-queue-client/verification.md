@@ -385,3 +385,61 @@ gen_customizations.py --strict：check OK — 133 行 / 198 标记
   `uv run python aixcoding/tools/gen_customizations.py --strict`；
   `uv run python scripts/chrys_test.py --smart --paths src/chrys/service/llm/observer.py src/chrys/service/llm/clients.py src/chrys/service/llm/chat_completions/client.py src/chrys/service/aixcoding/llm_queue/queue_cancel.py aixcoding/tests/llm/test_model_queue_cancel.py`
 - 结果回填：CI（PR #154 推送后）。
+
+## 2026-12-04 旧新排队帧兼容与 ACP 扩展字段透传（design 2026-12-04 追加项 6/7/8）
+
+背景：合入 releases/main_aixcoding_cli_0.35.5 的 66b28ca0（v1.7 帧内容识别 + 日志）与
+26b071a9（v1.8 raw 透传）能力到 0.38.0 分支；版本保持 0.38.0，不合入 8bffee48 的 release bump。
+
+```text
+uv run pytest aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_progress.py -n0 -m "not integration and not gc_calibration"
+64 passed in 4.33s
+
+uv run pytest aixcoding/tests/llm aixcoding/tests/acp -m "not integration and not gc_calibration" -n 8
+140 passed in 10.76s
+
+uv run ruff check --no-fix src/chrys/service/aixcoding/llm_queue/queue_frames.py src/chrys/kernel/aixcoding/queue_progress.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_progress.py
+All checks passed!
+uv run ruff format --check <同上 4 文件>
+4 files already formatted
+
+uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys
+All checks passed!（三平台各一次）
+
+uv run python aixcoding/tools/check_docs.py --closure
+check_docs: OK（35 ADR / 58 design / 57 self-review）
+
+uv run python aixcoding/tools/gen_customizations.py
+check FAILED — 1 error，位于 llm-status-code-adaptation:tui-keep-retry-card-on-retryable-rejection
+（event_handlers.py 同锚 2 处、登记为 1）。该文件与登记表本变更均未触碰（git status 无改动），
+属分支既有不符；本变更未新增 marker / 登记行。
+```
+
+说明：
+- `choices: null` / `[]` / 仅空 delta 三种真实 SSE 形状均被吸收，回复与 usage 正常；空 reasoning 值
+  （`reasoning_content: ""`）按 0.38.0 流解析器的重放标记语义保留为数据帧。
+- ACP 透传范围：SDK `model_extra` 中的网关扩展字段原值到达 ACP；SDK 声明字段（如 `choices`）由解析器
+  单独消费，不在 raw 集合内（与 0.35.5 分支边界说明一致）。
+- 上游 Smart Test（`scripts/chrys_test.py --smart --paths ...`）结果见下方补充。
+
+补充（同日晚间回填）：
+
+```text
+uv run python scripts/chrys_test.py --smart --paths src/chrys/service/aixcoding/llm_queue/queue_frames.py
+    src/chrys/kernel/aixcoding/queue_progress.py aixcoding/tests/llm/test_model_queue_frames.py
+    aixcoding/tests/llm/test_model_queue_progress.py
+Summary: FAILED (exit 1)
+  tests         1 failed, 5131 passed, 82 skipped
+  architecture  not run: the suite above failed
+
+失败项：tests/orchestration/workflows/test_package_trust.py::
+  test_previews_and_runs_keep_bytecode_only_in_the_private_cache_of_the_config_dir
+  （断言 workflow 私有 .pycache 下存在 helpers.*.pyc，实际为空）
+
+单独复跑该用例：1 failed in 1.85s（确定性失败）。该失败与本变更文件无调用关系，且
+2026-11-18 本机基线对照已记录 test_package_trust.py 属既有环境性失败；本变更未引入。
+
+uv run pytest tests/architecture/test_trajectory_wait_inventory.py tests/architecture/test_layering.py -n0 -q
+280 passed in 34.36s
+```
+

@@ -142,4 +142,10 @@ def test_startup_placement_and_task_registration():
     assert file.parts[-4:-1] == ("app", "aixcoding", "startup")
     assert (file.parent.parent / "tui").is_dir()
     assert callable(startup.aixcoding_startup)
-    assert (startup._configure_environment, startup._ensure_file_sink) == startup._TASKS
+    # The third task is the gateway out-of-band observer (llm-status-code-adaptation
+    # design addendum, owner-approved 2026-11-30): startup registers the HTTP policy.
+    assert (
+        startup._configure_environment,
+        startup._ensure_file_sink,
+        startup._install_gateway_outband_observer,
+    ) == startup._TASKS
