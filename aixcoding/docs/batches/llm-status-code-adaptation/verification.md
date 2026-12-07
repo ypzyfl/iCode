@@ -209,3 +209,38 @@ uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/ch
 转发成功显式时间（confirm 锚点，去重不记有锁定）、QUEUE_FULL 收到即推且早于 retry_attempt
 （guard 扩展用例 + 时序由 bus 内联契约保证，测试锁定先于 raise）——全部达成；既有行文案与
 wire 既有字段零变化（追加式字段 + 既有 59 例回归）。
+
+### 12. PR #162 独立评审整改（2026-12-07，方案 B + F1/F2 本 PR 修）
+
+**文档与登记表（B1/B3）**：登记表 `tui-keep-retry-card-on-retryable-rejection` 预期计数 1→2（twin
+group：`:139` import 载体行 + `:2419` 守卫块，成组删除）；v1.9 节标题与 `requirements.md:84` 统一为
+已签认表述（头部确认日期 2026-12-03 早已落盘）；design §A1「严格识别」加口径变更注（现行契约在
+`model-queue-client/design.md` 2026-12-04 假设 6）。
+
+**F1（中）横幅悬挂**——`on_queue_status` 守卫恒用 `verdict_for(code, None)`：未知码 → `retryable=True`
+→ 提前 return（保留重试卡且不撤横幅）；而同一次失败若带数值 408，分类器按已签裁决判终态结束回合，
+横幅无人清除。修法：守卫加 `event.rejected in KNOWN_ERR_CODES` 前置条件——只有映射表已知可重试的码
+才保留卡片，未知码走既有撤卡/撤横幅路径。可达性核实：拒绝事件仅由 `queue_frames.py` 的
+`QUEUE_TIMEOUT`/`QUEUE_FULL` 分支与 `terminal_queue_rejection` 的 `TERMINAL_QUEUE_CODES` 产生，
+均在映射表内，故本次为防御性收紧（其他生产者发未知码时不再误判），既有三码行为不变。
+
+**F2（中）时间戳覆盖**——guard 侧首帧行与 RUNNING 放行帧行原先无 `接收时间=`（只有 tracker 三类行与
+guard 心跳行有）。修法：两行追加 `（接收时间=<ISO>）`，括号内文案前缀（`网关排队帧（解析后）`、
+`网关放行帧（解析后）`）保持不变，满足 v1.9 追加式义务。补测：
+`test_guard_lines_stamp_the_first_frame_and_release`（未武装 tracker 链路，两行均断言可解析且带时区）。
+
+**真实执行证据**：
+
+```
+uv run pytest aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py \
+  aixcoding/tests/llm/test_model_queue_progress.py aixcoding/tests/acp/test_queue_notify.py \
+  aixcoding/tests/tui/test_queue_status_retry_card_chain.py tests/app/acp/test_server_failures.py \
+  tests/app/acp/test_server_extensions.py tests/foundation/errors/test_failure_facts.py -q
+→ 227 passed in 15.16s（评审基线 223 + 本 PR 新增 4 例）
+uv run ruff check（4 个变更 py）→ All checks passed；ruff format --check → 4 files already formatted
+uv run python aixcoding/tools/gen_customizations.py --strict → check OK（144 row / 220 marker / 0 warning）
+uv run python aixcoding/tools/check_docs.py 与 --closure → OK
+```
+
+**未随本轮处理**：F4（`verdict_for` 表内码 + 不一致数值码的优先级无测试锁定），留 plan.md；B2 追认
+（R10 须责任人本人落盘）。

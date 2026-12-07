@@ -127,7 +127,10 @@ src/chrys/service/aixcoding/gateway_status/
 | llm-status-code-adaptation:tui-drop-retry-note-presenter | src/chrys/app/tui/screens/main/main_screen_presenter.py | AIxCoding llm-status-code-adaptation: the retried attempt queued again | 1    | show_retry_attempt | 低   | 〔上游等价能力〕同上 |
 | llm-status-code-adaptation:tui-drop-retry-note-view      | src/chrys/app/tui/screens/main/view_adapter.py     | AIxCoding llm-status-code-adaptation: the retried attempt queued again | 1    | show_queue_status | 低   | 〔上游等价能力〕同上 |
 | llm-status-code-adaptation:tui-drop-retry-note-panel     | src/chrys/app/tui/widgets/chat/panel.py            | AIxCoding llm-status-code-adaptation: retry notice yields to the queue note | 1    | _remove_trailing_status | 低   | 〔上游等价能力〕上游 ChatPanel 原生提供撤重试卡片的方法时 |
-| llm-status-code-adaptation:tui-keep-retry-card-on-retryable-rejection | src/chrys/app/tui/screens/main/event_handlers.py | AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card | 1 | on_queue_status | 低 | 〔上游等价能力〕上游在可重试排队拒绝时自行保留重试提示时 |
+| llm-status-code-adaptation:tui-keep-retry-card-on-retryable-rejection | src/chrys/app/tui/screens/main/event_handlers.py | AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card | 2 | on_queue_status | 低 | 〔上游等价能力〕上游在可重试排队拒绝时自行保留重试提示时 |
+
+该行为 v1.9 twin group（同一锚两处成对出现）：`:139` 导入 `verdict_for` 的载体行 + `:2419` 守卫块；
+两处成组删除，`--strict` 预期计数 2。
 
 **增补（2026-12-01，v1.8：RUNNING 放行帧 + 排队帧原样透传 + 重试排上队取消重试展示）**：  
 方案要素（备选对比 / 对上游隐式行为的假设 / ADR 判定）、责任人裁决与 2026-12-02 评审整改见文末「增补（v1.8 + 评审整改）」节。  
@@ -223,6 +226,9 @@ httpStatus/providerCode/requestId）；观察者只补日志留痕，不透传�
 实现（纯定制，`llm_queue/queue_frames.py`）：`queue_position` 严格识别该帧形状；形状变了不会被静默吞掉——
 不被识别的帧按数据块处理，流以 invalid response 显式失败。`guard_queue_frames` 吸收后立即通知，`released`
 标志保证只通知一次。
+**口径变更（2026-12-04 责任人签认，落点是 `model-queue-client/design.md` 的假设 6）**：识别已放宽为按帧内容
+判定——新旧帧形状（`choices: null`、`choices: []`、只有空 delta）均吸收，含实际输出的帧仍按数据帧处理；
+"严格形状"不再是现行契约，升级核对以 model-queue-client 已签 design 为准，本节该句仅存 v1.8 历史语义。
 
 **A2 排队帧原样透传**（`app/aixcoding/acp/queue_notify.py`，纯定制）
 
@@ -306,11 +312,12 @@ R1 自查：判定与移除逻辑只在 `ChatPanel.drop_retry_note`（只撤尾�
 → A2 按判定应出 ADR。**责任人裁决不出**（2026-12-02）：v1.8 的决策、"同键以网关为准"及其否决备选
 已由本节 A、B 两节与《模型排队桌面端透传说明.md》承载，不另立决策记录。
 
-## 增补（v1.9，草案待签认；2026-12-03 需求：排队帧接收/转发时间落盘）
+## 增补（v1.9，2026-12-03 责任人签认；需求：排队帧接收/转发时间落盘）
 
 > 新需求原文：接收到服务端的排队消息要记录当前时间（要落盘）；通过 ACP 进行转发的时候也记录当前时间（要落盘）。
-> 本节为草案，待责任人签认后实施（铁律：方案未签，不动代码）。**R2 扩面 1 行**（A3 的 TUI 防闪烁点，
-> `event_handlers.py::on_queue_status` 内新增守卫，该文件已在册）；其余落点均为定制文件。
+> 本节随头部确认日期（2026-12-03）落盘生效。**R2 扩面 1 行**（A3 的 TUI 防闪烁点，
+> `event_handlers.py::on_queue_status` 内新增守卫，该文件已在册；其 import 载体行与守卫块同锚成对出现，
+> 登记表该点预期计数 2）；其余落点均为定制文件。
 > 同日裁决（2026-12-03 责任人）：QUEUE_TIMEOUT 与 QUEUE_FULL **收到即经 ACP 推送桌面端**——否则桌面
 > 拿不到状态会误判卡死。QUEUE_TIMEOUT v1.6 已实现（本轮只补测试锁定）；QUEUE_FULL 是缺口（A3）。
 
