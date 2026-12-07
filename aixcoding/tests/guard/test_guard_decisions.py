@@ -518,17 +518,18 @@ async def test_a_lock_file_that_refuses_to_open_is_tried_again(
 
     class _Flaky:
         def __init__(self, path: Path, *, timeout: float) -> None:
+            self._path, self._timeout = path, timeout
+            self._lock: Any = None
+
+        def acquire(self) -> None:
             attempts.append(1)
             if len(attempts) <= refusals:
-                raise PermissionError(13, "Permission denied", str(path))
-            self._lock = real(path, timeout=timeout)
+                raise PermissionError(13, "Permission denied", str(self._path))
+            self._lock = real(self._path, timeout=self._timeout)
 
-        def __enter__(self) -> _Flaky:
-            self._lock.__enter__()
-            return self
-
-        def __exit__(self, *exc: object) -> None:
-            self._lock.__exit__(*exc)
+        def release(self) -> None:
+            if self._lock is not None:
+                self._lock.release()
 
     monkeypatch.setattr(decisions, "FileLock", _Flaky)
     monkeypatch.setattr(decisions, "LOCK_OPEN_RETRY_SECONDS", 0.0)
@@ -543,14 +544,41 @@ async def test_a_lock_file_that_refuses_to_open_is_tried_again(
 async def test_a_lock_file_that_never_opens_loses_the_line_without_raising(
     ledger: _Ledger, monkeypatch: pytest.MonkeyPatch, detail_log: _Capture
 ) -> None:
-    def refuse(path: Path, *, timeout: float) -> None:
-        raise PermissionError(13, "Permission denied", str(path))
+    class _Refusing:
+        def __init__(self, path: Path, *, timeout: float) -> None:
+            self._path = path
 
-    monkeypatch.setattr(decisions, "FileLock", refuse)
+        def acquire(self) -> None:
+            raise PermissionError(13, "Permission denied", str(self._path))
+
+        def release(self) -> None:
+            return None
+
+    monkeypatch.setattr(decisions, "FileLock", _Refusing)
     monkeypatch.setattr(decisions, "LOCK_OPEN_RETRY_SECONDS", 0.0)
 
     await _run_ended("blocked", _result({"action": "block"}), operation=_tool_operation())  # 不抛
 
+    assert ledger.lines() == []
+    assert [record.levelno for record in detail_log.records] == [logging.WARNING]
+
+
+async def test_a_write_that_fails_is_not_tried_again(
+    ledger: _Ledger, monkeypatch: pytest.MonkeyPatch, detail_log: _Capture
+) -> None:
+    # 重试只针对"锁文件打不开"：写入阶段失败若也重试，残片之后会再追加一整行（A11 不出残行）。
+    calls: list[int] = []
+
+    def write_line(path: Path, data: bytes) -> None:
+        calls.append(1)
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(decisions, "_write_line", write_line)
+    monkeypatch.setattr(decisions, "LOCK_OPEN_RETRY_SECONDS", 0.0)
+
+    await _run_ended("blocked", _result({"action": "block"}), operation=_tool_operation())  # 不抛
+
+    assert len(calls) == 1  # 只写一次
     assert ledger.lines() == []
     assert [record.levelno for record in detail_log.records] == [logging.WARNING]
 

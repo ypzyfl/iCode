@@ -336,3 +336,28 @@ uv run python aixcoding/tools/gen_customizations.py --strict
 
 **未验证项**：`PermissionError` 本身在本机未复现（2500 次加锁 0 次），重试路径只有替身用例覆盖；审阅
 环境报的 4/2500 我无法自证，故按"可重试的短暂失败"防御性处理，不改上游 `lock.py`。
+
+## 2026-12-07 复审观察项：重试范围收窄
+
+复审（Approve）另提一条不阻塞的观察项：`except PermissionError` 包住了整块 `with FileLock`，含写入阶段；
+部分字节落盘后再抛 `PermissionError` 会重试，结果是一条残片加一整行，与"不出残行"相悖。
+
+处置（采纳）：`_append_locked` 拆成两半——`_acquire_lock` 只在这里对 `PermissionError` 重试，
+`_write_line` 只写一次、失败直接抛出（由 `note` 吞错并写 detail 日志）。收窄**不消除**部分写入本身留下的
+残片（那只能靠截断回滚，并发下语义要另行论证，未做），它消除的是"残片之后再追加一行"。
+
+- 新增用例 `test_a_write_that_fails_is_not_tried_again`：写入阶段抛 `PermissionError` → 只尝试 1 次、
+  不抛、一条 detail WARNING、台账无行。
+- 两个锁替身用例改用 `acquire` / `release`（`FileLock` 的公开接口，`release` 可重复调用）。
+- **未改 `design.md`**：假设 8 的现文（"记录器对 `PermissionError` 短重试（5 × 20 ms，见
+  `decisions._append_locked`），持续失败才丢行并写 detail 日志"）在收窄后仍然成立，故不触发第三次重签。
+
+复跑：
+
+```
+uv run pytest aixcoding/tests/guard -q -p no:cacheprovider --basetemp …   （连跑 3 次）
+  → 92 passed, 2 skipped（每次；上一轮 91 + 新增 1）
+uv run ruff check --no-fix src/chrys/kernel/aixcoding/guard aixcoding/tests/guard → All checks passed!
+uv run ruff format --check src/chrys/kernel/aixcoding/guard aixcoding/tests/guard → 16 files already formatted
+uv run ty check --error-on-warning --python-platform {win32,linux} src/chrys/kernel/aixcoding/guard → All checks passed!
+```

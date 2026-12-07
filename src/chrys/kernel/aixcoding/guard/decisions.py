@@ -366,22 +366,43 @@ def _append(path: Path, text: str) -> None:
 def _append_locked(path: Path, data: bytes) -> None:
     """*data* appended under the ledger's lock, retrying a lock file that refuses to open for a moment.
 
-    Past :data:`LOCK_OPEN_ATTEMPTS` tries the failure goes out as it came: ``note`` reports the
+    Only the lock is retried; the line itself is written once. Past
+    :data:`LOCK_OPEN_ATTEMPTS` tries the failure goes out as it came: ``note`` reports the
     lost line on the detail log, as it does for any other reason the line cannot be written.
     """
-    lock = path.with_name(path.name + ".lock")
-    for attempt in range(LOCK_OPEN_ATTEMPTS):
+    held = _acquire_lock(path.with_name(path.name + ".lock"))
+    try:
+        _write_line(path, data)
+    finally:
+        held.release()
+
+
+def _acquire_lock(lock: Path) -> FileLock:
+    """The ledger's lock, held; a lock file that refuses to open for a moment is tried again.
+
+    What is retried is opening the ``.lock`` file and nothing else: a ``PermissionError``
+    raised later, while the line is being written, would come back after whatever part of
+    it reached the file and append a second one, so it goes out as it came.
+    """
+    held = FileLock(lock, timeout=LOCK_TIMEOUT_SECONDS)
+    attempts = 0
+    while True:
         try:
-            with FileLock(lock, timeout=LOCK_TIMEOUT_SECONDS):
-                handle = secure_open_owner_only_append(path)
-                try:
-                    view = memoryview(data)
-                    while view:
-                        view = view[os.write(handle.fd, view) :]
-                finally:
-                    os.close(handle.fd)
-            return
+            held.acquire()
+            return held
         except PermissionError:
-            if attempt + 1 == LOCK_OPEN_ATTEMPTS:
+            attempts += 1
+            if attempts >= LOCK_OPEN_ATTEMPTS:
                 raise
             time.sleep(LOCK_OPEN_RETRY_SECONDS)
+
+
+def _write_line(path: Path, data: bytes) -> None:
+    """One whole line appended to the ledger, already under its lock."""
+    handle = secure_open_owner_only_append(path)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(handle.fd, view) :]
+    finally:
+        os.close(handle.fd)
