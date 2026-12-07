@@ -3,7 +3,7 @@
 - 责任人：李海潮
 - 状态：已确认
 - 确认日期：2026-12-03
-- 确认意见：追认 v1.8（RUNNING 放行帧、排队帧原样透传、重试卡片让位）及登记表后 5 个 TUI 上游点；裁决见文末 B 节（未知 408 保守不重试、terminal_queue_rejection 保留、reference 追认入库、同键以网关为准不变）
+- 确认意见：追认 v1.8（RUNNING 放行帧、排队帧原样透传、重试卡片让位）及登记表后 5 个 TUI 上游点；裁决见文末 B 节（未知 408 保守不重试、terminal_queue_rejection 保留、reference 追认入库、同键以网关为准不变）；2026-12-07 复核追认 v1.9 A3 的上游改动（event_handlers.py::on_queue_status 内可重试拒绝守卫 + verdict_for 导入）：该改动落盘早于签认日期，属事后补签，内容与实施一致
 
 ## 方案概述
 
