@@ -9,8 +9,10 @@ treats as a failed check), a v2 manifest on 200, ``204``/``304`` for "no
 applicable release", and the version comparison entirely server-side.  The
 client maps the params, parses ``version``/``artifact.url``/``forceUpgrade``
 out of a 200 body, and never raises -- a failed check logs a public WARNING
-(the user wants to know) and returns None; "no applicable release" (204/304)
-and an unbuildable query stay detail-only, so the flow never disturbs startup.
+(the user wants to know) and returns None.  Since design revision 32 every
+check also writes two visible INFO lines (the request URL, then the status
+and candidate); headers and response bodies stay on the detail volume.
+An unbuildable query stays detail-only, so the flow never disturbs startup.
 
 The base URL resolves the way the model catalog's does
 (``catalog.py::catalog_base_url``): the shared ``[update].base_url`` from
@@ -244,6 +246,10 @@ async def check_for_update(
         async with asyncio.timeout(_TIMEOUT_SECONDS):
             async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, trust_env=False, transport=transport) as client:
                 request = client.build_request("GET", url, params=params, headers=_request_headers())
+                # One visible line per check (design revision 32): the operator
+                # asked to see every request without turning on DETAIL logging.
+                # Headers and the full body stay on the detail volume.
+                _log.info("更新检查请求：GET %s", request.url)
                 _detail_log.log(
                     _DETAIL_LEVEL,
                     "更新检查请求：GET %s\n  url: %s\n  headers: %s\n  timeout: %gs",
@@ -278,4 +284,14 @@ async def check_for_update(
         response.status_code,
         _body_preview(response),
     )
-    return _parse_response(response)
+    update = _parse_response(response)
+    # The visible half of the same line (design revision 32).  Failure statuses
+    # already raise the user-facing warning inside ``_parse_response``, so this
+    # only names the outcome when nothing else would show it.
+    if update is not None:
+        _log.info(
+            "更新检查响应：HTTP %s，候选版本 %s（当前 %s）", response.status_code, update.version, current_version
+        )
+    elif response.status_code in (204, 304):
+        _log.info("更新检查响应：HTTP %s（服务端无更新）", response.status_code)
+    return update

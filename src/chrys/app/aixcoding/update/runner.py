@@ -11,13 +11,12 @@ terminal window with the current session restored.  The old channel that
 downloaded a mirror install script is retired (revision 21) — the single
 install path is the manifest's ``artifact.url`` package already on disk.
 
-A failure appends one line to the tally file, prints the error, and stops
-(design Q4) — the user relaunches by hand.  The wrapper's only file
-operations are that failure append and, under
-``AIXCODING_UPDATE_FAKE_INSTALL=1``, the fake-install marker (the local
-debugging escape hatch: skip extract/install, record, relaunch — protects
-a developer's real ``~/.local/bin``); consuming and resetting the tally is
-the flow's job on the next start.
+A failure prints the error and stops (design Q4) — the user relaunches by
+hand, and the next start checks the server again (design revision 32
+retired the failure tally that used to gate the whole day).  The wrapper's
+only file operation is, under ``AIXCODING_UPDATE_FAKE_INSTALL=1``, the
+fake-install marker (the local debugging escape hatch: skip extract/install,
+record, relaunch — protects a developer's real ``~/.local/bin``).
 
 Design: aixcoding/docs/batches/auto-update/design.md
 """
@@ -216,7 +215,6 @@ def build_posix_wrapper(
     version: str,
     relaunch: str,
     parent_pid: int,
-    failures: Path,
     fake_marker: Path,
     log_path: Path,
 ) -> list[str]:
@@ -239,7 +237,6 @@ def build_posix_wrapper(
     nothing about the install is lost, it just does not scroll the user's
     shell after its prompt has returned.
     """
-    tally = shlex.quote(str(failures))
     marker = shlex.quote(str(fake_marker))
     package = shlex.quote(package_path)
     version_literal = shlex.quote(version)
@@ -247,8 +244,8 @@ def build_posix_wrapper(
     log_hint = shlex.quote(_LOG_HINT.format(path=log_path))
     # One failure fragment, shared by every early exit.  Output order (peer
     # review #5, revision 27): failure sentence → captured log → log path →
-    # conditional prompt hint.  The tally append is silenced (revision 22 ①)
-    # so a failures file on a dead drive cannot mask the real message.
+    # conditional prompt hint.  No tally write since revision 32: a failed
+    # install only reports, and the next start checks the server again.
     fail = (
         # Cleanup first (peer review #1 revision 30): `fail` ends in exit 1,
         # so a trailing standalone `rm -rf "$work"` would never run and every
@@ -256,7 +253,6 @@ def build_posix_wrapper(
         # an unset $work (mktemp itself may have failed) and never let cleanup
         # mask the real failure message.
         '[ -n "$work" ] && rm -rf "$work" 2>/dev/null || true; '
-        f"date +%s >> {tally} 2>/dev/null || true; "
         f"echo {_FAILURE_MESSAGE!r} >&2; "
         f"[ -f {log} ] && cat {log} >&2 || true; "
         f"echo {log_hint} >&2; "
@@ -319,7 +315,6 @@ def build_windows_wrapper(
     version: str,
     relaunch: str,
     parent_pid: int,
-    failures: Path,
     fake_marker: Path,
     log_path: Path,
 ) -> list[str]:
@@ -327,9 +322,10 @@ def build_windows_wrapper(
 
     ``Expand-Archive`` handles the Windows package (a zip); ``-ErrorAction
     Stop`` on it and ``throw`` on every hand check keep the whole install
-    inside one catch block that tallies and stops — the relaunch sits
-    OUTSIDE the try (peer review F6): a Start-Process failure must not tally
-    "update failed" — the install itself has already succeeded by then.
+    inside one catch block that reports and stops — the relaunch sits
+    OUTSIDE the try (peer review F6): a Start-Process failure must not read
+    as "update failed" — the install itself has already succeeded by then.
+    No failure tally since revision 32 (the flow no longer reads one).
     The fake-install knob mirrors the POSIX wrapper (design revision 21).
 
     Like POSIX, the install output is captured to ``log_path`` (revision 25):
@@ -340,7 +336,6 @@ def build_windows_wrapper(
     A non-zip manifest is a contract violation and fails loudly — no probing
     for ``tar.exe``, whose presence varies across Windows installations.
     """
-    tally = _ps_quote(str(failures))
     marker = _ps_quote(str(fake_marker))
     package = _ps_quote(package_path)
     version_literal = _ps_quote(version)
@@ -407,11 +402,6 @@ def build_windows_wrapper(
         "catch {",
         "Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue",
         (
-            # The tally must never mask the real failure: -LiteralPath (no
-            # wildcard semantics), SilentlyContinue, and its own try/catch
-            # (现场「驱动器不存在」记录 §5 D4, design revision 22 ①).
-            f"try {{ Add-Content -LiteralPath {tally} -Value (Get-Date -Format o) "
-            f"-ErrorAction SilentlyContinue }} catch {{ }}; "
             # Failure output order (peer review #5, revision 27): sentence →
             # log → path → hint.  Console.Error.WriteLine instead of
             # Write-Error (peer review #1): no per-line record wrapping, no
@@ -443,8 +433,6 @@ def build_wrapper(
 ) -> list[str]:
     """The detached wrapper's argv for this platform (design §3.4, revision 21)."""
     argv = relaunch_argv(session_id)
-    from chrys.service.aixcoding.update.state import failures_path
-
     log_path = install_log_path(config_dir, version)
     if sys.platform == "win32":
         return build_windows_wrapper(
@@ -452,7 +440,6 @@ def build_wrapper(
             version,
             _windows_relaunch_snippet(argv),
             parent_pid,
-            failures_path(config_dir),
             fake_install_marker_path(config_dir),
             log_path,
         )
@@ -461,14 +448,13 @@ def build_wrapper(
         version,
         _posix_relaunch_snippet(argv),
         parent_pid,
-        failures_path(config_dir),
         fake_install_marker_path(config_dir),
         log_path,
     )
 
 
 def fake_install_marker_path(config_dir: Path) -> Path:
-    """The marker the fake-install knob appends to (next to the D2 files)."""
+    """The marker the fake-install knob appends to."""
     return config_dir / "update-fake-install-ok"
 
 

@@ -77,7 +77,6 @@ def _build(
         "9.9.9",
         relaunch,
         parent_pid,
-        tmp_path / "update-failures",
         fake_install_marker_path(tmp_path),
         install_log_path(tmp_path, "9.9.9"),
     )
@@ -104,12 +103,9 @@ def test_posix_wrapper_shape(tmp_path: Path) -> None:
     assert "./aixcoding-cli install" in script, "the packaged installer is the single install step"
     assert "/bin/aixcoding-cli -s s1" in script
     assert "exec" not in script, "the relaunch never takes over the wrapper's terminal (revision 20)"
-    assert ">> " in script and "update-failures" in script, "a failure appends one tally line"
-    assert ">> " in script and "2>/dev/null || true" in script, (
-        "the tally append is silenced so a dead drive cannot mask the failure (revision 22 ①)"
-    )
+    assert "update-failures" not in script, "no failure tally any more (revision 32)"
     assert "如未出现命令提示符" in script, "the failure prints the conditional prompt hint (revision 10)"
-    assert "update-skip-today" not in script, "the wrapper never deletes the flow's state files (design D2)"
+    assert "update-skip-today" not in script, "the wrapper never touches the flow's state files"
     # Revision 25/27: capture to a shared log; success is silent, failure
     # replays in order (sentence → log → path → hint).
     log_literal = shlex.quote(str(install_log_path(tmp_path, "9.9.9")))
@@ -272,7 +268,6 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
         "9.9.9",
         relaunch,
         4242,
-        tmp_path / "update-failures",
         fake_install_marker_path(tmp_path),
         install_log_path(tmp_path, "9.9.9"),
     )
@@ -297,13 +292,10 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
     )
     assert "aixcoding-cli.exe install" in script, "the packaged installer is the single install step"
     assert "Get-FileHash" not in script, "no digest step: the contract carries none (design revision 24)"
-    assert "try { Add-Content -LiteralPath" in script and "update-failures" in script, (
-        "the tally is literal-pathed and cannot mask the install failure (revision 22 ①)"
-    )
-    assert "Add-Content -Path" not in script, "no wildcard-sensitive -Path left anywhere (revision 22 ②)"
+    assert "update-failures" not in script, "no failure tally any more (revision 32)"
     assert "如未出现命令提示符" in script, "the failure prints the conditional prompt hint (revision 10)"
     assert script.rstrip().endswith(relaunch), "the relaunch sits OUTSIDE the try (peer review F6)"
-    assert "update-skip-today" not in script, "the wrapper never deletes the flow's state files (design D2)"
+    assert "update-skip-today" not in script, "the wrapper never touches the flow's state files"
     # Revision 25/27: append every stream to the shared log; replay raw lines
     # via Console.Error.WriteLine (never Write-Error — peer review #1).
     assert "aixcoding-cli.exe install >>* " in script, "all streams append to the log (revision 27)"
@@ -332,7 +324,6 @@ def test_windows_wrapper_rejects_non_zip_contract_violation(tmp_path: Path) -> N
         "9.9.9",
         ":",
         4242,
-        tmp_path / "update-failures",
         fake_install_marker_path(tmp_path),
         install_log_path(tmp_path, "9.9.9"),
     )
@@ -416,7 +407,7 @@ def test_wrapper_installs_the_local_package_and_relaunches(tmp_path: Path) -> No
     assert exit_code == 0
     assert done.exists(), "the packaged install command ran"
     assert relaunched.exists(), "a success relaunches"
-    assert not (tmp_path / "update-failures").exists(), "a success never tallies"
+    assert not (tmp_path / "update-failures").exists(), "nothing writes a failure tally any more"
     log = install_log_path(tmp_path, "9.9.9")
     assert log.exists(), "success leaves the install log on disk for review (revision 25)"
     assert "fake install line for the log" in log.read_text(encoding="utf-8")
@@ -543,10 +534,9 @@ def test_wrapper_cleans_temp_dir_on_failure(monkeypatch: pytest.MonkeyPatch, tmp
 
 
 @_NEEDS_SH
-def test_wrapper_install_failure_tallies_and_stops(tmp_path: Path) -> None:
-    """A failing packaged install appends one tally line and does not relaunch (design Q4/D2)."""
+def test_wrapper_install_failure_reports_and_stops(tmp_path: Path) -> None:
+    """A failing packaged install reports and does not relaunch (design Q4; D2 retired)."""
     relaunched = tmp_path / "relaunched"
-    tally = tmp_path / "update-failures"
     package = _make_fake_package(tmp_path)  # `install` exits 1
     relaunch = f"sh -c 'echo bad > {relaunched}'"
 
@@ -558,7 +548,7 @@ def test_wrapper_install_failure_tallies_and_stops(tmp_path: Path) -> None:
         _cleanup(parent, wrapper)
 
     assert exit_code != 0, "the wrapper surfaces the update failure"
-    assert tally.exists() and len(tally.read_text(encoding="utf-8").strip().splitlines()) == 1
+    assert not (tmp_path / "update-failures").exists(), "a failed install writes no tally (revision 32)"
     assert not relaunched.exists(), "a failure must not relaunch"
 
 
@@ -568,7 +558,6 @@ def test_wrapper_fake_install_skips_the_install_and_marks(monkeypatch: pytest.Mo
     monkeypatch.setenv("AIXCODING_UPDATE_FAKE_INSTALL", "1")
     relaunched = tmp_path / "relaunched"
     done = tmp_path / "done"
-    tally = tmp_path / "update-failures"
     marker = fake_install_marker_path(tmp_path)
     package = _make_fake_package(tmp_path, install_writes=done)
     relaunch = f"sh -c 'echo ok > {relaunched}'"
@@ -584,14 +573,13 @@ def test_wrapper_fake_install_skips_the_install_and_marks(monkeypatch: pytest.Mo
     assert marker.exists() and "9.9.9" in marker.read_text(encoding="utf-8")
     assert not done.exists(), "the packaged install never ran"
     assert relaunched.exists(), "the relaunch still runs — the full chain is rehearsed"
-    assert not tally.exists()
+    assert not (tmp_path / "update-failures").exists()
 
 
 @_NEEDS_SH
-def test_wrapper_missing_package_file_tallies_and_stops(tmp_path: Path) -> None:
+def test_wrapper_missing_package_file_reports_and_stops(tmp_path: Path) -> None:
     """A package path that does not exist is a failure, never a relaunch."""
     relaunched = tmp_path / "relaunched"
-    tally = tmp_path / "update-failures"
     missing = tmp_path / "missing" / "AIxCoding-9.9.9.tar.gz"
     relaunch = f"sh -c 'echo bad > {relaunched}'"
 
@@ -603,7 +591,7 @@ def test_wrapper_missing_package_file_tallies_and_stops(tmp_path: Path) -> None:
         _cleanup(parent, wrapper)
 
     assert exit_code != 0
-    assert tally.exists() and len(tally.read_text(encoding="utf-8").strip().splitlines()) == 1
+    assert not (tmp_path / "update-failures").exists(), "no tally is written (revision 32)"
     assert not relaunched.exists()
 
 

@@ -9,8 +9,9 @@
 | 检测契约（四参数/200/204/304/400/forceUpgrade/garbage） | `test_client.py`（mock server 测试桩真起） | 契约 |
 | tier 与 `[update].base_url` 优先级 | `test_client.py` | 契约 |
 | 15s 总超时不变量 | `test_client.py`（slow 模式 + 时钟断言） | 行为锚定 |
-| 24h 节流 / 同日去重 / 跳过持久化 / 新版本恢复 / 双临时文件读取（计数行数/mtime/标记） | `test_state.py`（时钟注入；`now` 固定本地当天中午，修订十五——避免 00:00–01:00 跨午夜误红） | 单元 |
-| 失败计数闸（计数 ≥3 → 建标记+删计数+通知+跳过；标记今日 → 全天不检查；非今日 → 重置正常弹） | `test_flow.py` | 单元 |
+| 缓存持久化 / 跳过版本持久化（修订 32：D2 双临时文件用例已删） | `test_state.py` | 单元 |
+| 显示判定（新鲜/缓存同一规则：等于运行版本不弹、已跳过不弹、否则弹；残留 D2 文件不拦） | `test_flow.py` | 单元 |
+| 每次检查的主通道日志（请求行 + 结果行；204 也不算失败） | `test_client.py` / `logging_coverage` | 契约 |
 | 弹框三选项 + 强更单选项不可取消（Esc/backdrop） | `test_dialog.py`（Textual pilot） | 行为锚定 |
 | gate 矩阵（开关/CI/serve/pytest/SOURCE） | `test_flow.py` | 单元 |
 | 缓存重显判定与状态迁移 | `test_flow.py` | 单元 |

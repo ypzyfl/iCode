@@ -15,7 +15,9 @@
 > environment）。其余取代点：
 >
 > - **每次启动都真实检查**（24h 间隔闸删除）；`checked_at` 仅观测；
->   §2 状态门第一条作废，skip-today 与失败计数门不变；
+>   ~~skip-today 与失败计数门不变~~（修订 32 已把这两道失败闸整体退役）；
+> - **每次检查两条可见日志**（修订 32）：`更新检查请求：GET …` /
+>   `更新检查响应：HTTP …`；
 > - ~~manifest 可带 `artifact.sha256`~~（修订二十四已退役：真实后端不下发
 >   摘要，客户端不校验、mock 也不再伪造该字段）；下载失败仍通知 + **不计
 >   失败 tally**，下次启动重试；
@@ -58,7 +60,7 @@
 - **降版本测更新**：只改 `METADATA` 的 `Version:` 行，不要动版本目录名（目录名参与
   `chrys install` 的旧版本清理排序）。
 
-## 2. 触发链路与四道门
+## 2. 触发链路与五道门
 
 流程接线：主屏 push 后启动（`app/tui/app.py:1094`）→ `app/aixcoding/update/flow.py::_flow`。
 
@@ -70,11 +72,11 @@
 4. **SOURCE flavor**（仓库 checkout，editable 安装）—— `AIXCODING_UPDATE_FORCE=1` 只豁免这一条
 5. 设置 `update_check` 关闭
 
-通过门之后还有状态门（`~/.chrys/` 下）：
+通过门之后没有失败闸（修订 32：`update-failures` / `update-skip-today` 已退役，
+残留文件不读不删、完全惰性）。唯一的持久状态是 `~/.chrys/aixcoding-update.json`：
 
-- `aixcoding-update.json` 的 `checked_at` 在 24h 内 → 不检查也不弹窗（`CHECK_INTERVAL_SECONDS`）
-- `update-skip-today`（mtime 为今天）→ 当天整个流程关闭，只提示
-- `update-failures` 行数 ≥ 3 且是今天的 → 转 skip-today 并清空计数
+- `checked_at` 仅观测（每次启动都真实检查，不再有任何 24h 间隔闸）
+- `skipped_version` 在弹框前比对：等于当前候选 → 不弹；服务器下发更新版本 → 恢复提示
 
 环境与地址（`service/aixcoding/update/client.py:74-78`）：
 
@@ -115,8 +117,8 @@ GET {base}/api/v2/releases/check?clientType=cli&platform=<win32|darwin|linux>&ar
 ### 3.2 〔已作废〕安装脚本下载
 
 > 旧通道 `GET {mirror_root}/install.sh` / `install.ps1` 已于修订 21 退役，
-> 不再有 wrapper 下载脚本的步骤。安装失败仍计一行 `date +%s` 到
-> `~/.chrys/update-failures`，但不重启；现行实现见 §3.4 / design §3.4。
+> 不再有 wrapper 下载脚本的步骤。安装失败只回显错误、不重启（修订 32 起也不再
+> 写 `~/.chrys/update-failures`）；现行实现见 §3.4 / design §3.4。
 
 ### 3.3 〔已作废〕安装脚本内部再取的镜像文件
 
@@ -140,9 +142,9 @@ POST /debug/reset
 ```bash
 uv run python aixcoding/mock/update/server.py        # :7778，默认 update 模式，候选 999.0.0
 export AIXCODING_ENVIRONMENT=local
-export AIXCODING_UPDATE_FORCE=1                      # 只豁免 SOURCE 门
+export AIXCODING_UPDATE_FORCE=1                      # 只豁免 SOURCE 门（必须显式加，源码运行才自动升级）
 unset CI
-rm -f ~/.chrys/aixcoding-update.json ~/.chrys/update-failures ~/.chrys/update-skip-today
+rm -f ~/.chrys/aixcoding-update.json          # update-failures / update-skip-today 已退役，删不删都无影响
 uv run aixcoding-cli
 ```
 
@@ -205,11 +207,15 @@ curl http://127.0.0.1:7778/debug/requests | python3 -m json.tool
 
 | 文件 | 内容/规则 |
 |---|---|
-| `aixcoding-update.json` | `checked_at` / `latest` / `force_upgrade` / `skipped_version`；原子写；损坏降级为默认 |
-| `update-failures` | wrapper 失败逐行追加 `date +%s`；mtime 非今天整体作废 |
-| `update-skip-today` | 计数达 3 生成；mtime 为今天则全程关闭；**手删即“立即重试”逃生口** |
+| `aixcoding-update.json` | `checked_at`（仅观测）/ `latest` / `force_upgrade` / `skipped_version`；原子写；损坏降级为默认 |
+| ~~`update-failures`~~ | 修订 32 退役：wrapper 不再写，flow 不再读，残留文件惰性 |
+| ~~`update-skip-today`~~ | 修订 32 退役：不再有"当日不检查"的整日关闸 |
 
-`latest=""`（只能来自手改状态文件）：合法但不哑火弹窗；`checked_at` 仍在则当天静默，次日检查自愈。
+`latest` 非空、且不等于运行版本、且不等于 `skipped_version` 时才弹框；`checked_at` 不参与任何判定（每次启动都检查）。
+
+被"跳过此版本"过的版本，**一旦服务端把它标为 `forceUpgrade` 就会重新弹强更框**
+（force 优先于 skip，2026-12-07 更正裁决）：强更框仅"立即更新"、Esc/点击外部不可关，
+`skipped_version` 记录保留但不生效。运行版本等于候选版本时（服务端脏数据）仍不弹。
 
 ## 5. 已知问题（2026-11-19 审查结论，历史记录）
 
@@ -222,9 +228,9 @@ curl http://127.0.0.1:7778/debug/requests | python3 -m json.tool
    风险虽因脚本通道退役而改变形态（不再 `curl|bash`，但解包后仍直接执行），
    设计修订 24/31 已登记，**未闭环**。
 2. ~~Windows wrapper 路径未转义~~（已修复：`_ps_quote`）。
-3. **skip-today 连强更一起压掉**（中）：`forceUpgrade` 也被 D2 门挡一天（未闭环）。
+3. ~~skip-today 连强更一起压掉~~（已闭环：修订 32 退役 D2 门，强更不再被挡）。
 4. ~~代理策略不一致~~（旧 `curl|IRM` 通道退役，已闭环）。
-5. **失败与成功同罚**（低）：`checked_at` 先盖章后检查，一次失败 24h 内不再试（未闭环）。
+5. ~~失败与成功同罚~~（已闭环：修订 21 每次启动都检查、修订 32 退役失败闸）。
 6. 其余：wrapper 等 PID 的复用竞态、`read_state` 的 bool 穿透、`_should_ask` 不比较
    semver（信任服务端）；~~`artifact.url` 死字段~~（已闭环，现为下载地址）。
 
@@ -232,11 +238,11 @@ curl http://127.0.0.1:7778/debug/requests | python3 -m json.tool
 
 | 症状 | 排查 |
 |---|---|
-| 看不到 `releases/check` 请求 | 四道门逐个查（`AIXCODING_UPDATE_FORCE` / `$CI` / 设置 / flavor）；再查 `checked_at`；确认 environment 指向对了服务器 |
+| 看不到 `releases/check` 请求 | 五道门逐个查（`AIXCODING_UPDATE_FORCE` / `$CI` / 设置 / flavor / web driver）；源码 checkout 必须带 `AIXCODING_UPDATE_FORCE=1` 才自动检查。修订 32 起每次真检查必有两条主通道 INFO：`更新检查请求：GET …/releases/check?…` 与 `更新检查响应：HTTP …`（文件卷 `~/.chrys/aixcoding-logs/aixcoding.log` 一定记录；F6 面板的 `aixcoding` 标签需 `[logging] panel = true`，`httpx` 标签一直有） |
 | 弹窗出现但检查请求返回 400 | 检查端点（tier 表）路径未在网关发布——服务端部署问题，非客户端 bug；直接 `curl -sS '<检查 URL>'` 看响应体（不再有 mirror `install.sh` 通道，§4.3 已作废） |
-| 客户端 F6 Log Viewer 看不到更新日志 | 更新诊断日志为 DEBUG 级；`chrys` logger 可能被 OTel setup 钉在 INFO（setup.py:476-478），白名单降级逻辑跳过已钉级别的 logger |
+| 客户端 F6 Log Viewer 看不到更新日志 | 分两种：`aixcoding.*` 记录需要 `[logging] panel = true`（默认 false，只在文件卷），`httpx` 记录一直可见；DETAIL 级追踪（URL 全量/headers/body）只在 `aixcoding.detail.log` |
 | 安装失败，想看完整 install 输出 | 输出已落盘到 `~/.chrys/updates/<version>/install.log`（Windows: `%APPDATA%/.chrys/updates/<version>/install.log`）；失败时终端会回显日志内容并打印该路径。成功时终端静默，日志仍在同路径可查 |
 | 新窗口没出现，但旧终端也静默 | 启动器存在≠能开窗：SSH 到 GNOME / WSL 下 `command -v gnome-terminal` 成功但 D-Bus 不可用，启动噪音已被 `>/dev/null 2>&1` 静音；判据是检查是否有新进程（`pgrep -f aixcoding-cli`）。无窗口时 wrapper 会走手工提示分支（`如未出现命令提示符，请按回车…`） |
 | Windows 报"包格式与平台不符：Windows 仅支持 .zip 离线包" | 后端给 Windows 下发了非 zip 包（契约冻结：Windows = zip、POSIX = tar.gz；design 修订二十八）。核对 `artifact.url` 后缀与发布侧平台映射，不是客户端环境问题——客户端不再尝试 tar.exe |
 | Windows 报"安装日志不可写：…" | **手动冒烟项**（终审建议 3）：把 `%APPDATA%\.chrys\updates\<version>` 设为只读后触发更新，确认 wrapper 明确失败且不误报成功，回显含真实 IO 原因；恢复写权限后重试。CI 只做字符串断言，不覆盖该分支 |
-| 想立即重试 | 删 `~/.chrys/update-skip-today`（及 `aixcoding-update.json`、`update-failures`） |
+| 想立即重试 | 直接重启即可（每次启动都检查）。想清掉缓存/跳过版本再测：删 `~/.chrys/aixcoding-update.json`；`update-skip-today` / `update-failures` 已退役，残留文件可随手删掉 |

@@ -553,6 +553,54 @@
 >
 > 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
 
+> 2026-12-07（三十二）**失败闸整体退役 + 每次检查都有可见日志 + 跳出版本在
+> 新鲜应答上生效**（owner 裁决：①移除"连续失败就不检查"；②每次请求都要能看到
+> 请求日志；③拿到检查结果后先比对是否跳过当前版本，跳过则不弹、否则弹框）。
+>
+> ① **D2 失败闸退役**：`state.py` 删除 `FAILURES_FILE_NAME` /
+> `SKIP_TODAY_FILE_NAME` / `FAILURES_THRESHOLD` 与 `failures_path` /
+> `skip_today_path` / `read_failure_tally` / `drop_failure_tally` /
+> `skip_today_active` / `create_skip_today` / `drop_skip_today` / `is_today` /
+> `_local_date`；`flow.py` 删除两道闸与 `_SKIP_NOTICE` / `_notify_skipped`；
+> `runner.py` 两个 wrapper 去掉 `failures` 入参与 tally 追加（POSIX
+> `date +%s >> …`、Windows `Add-Content -LiteralPath …`）。**语义**：安装失败
+> 仍然打印错误、不自动重启（R-需求④ 不变），但不再影响下一次启动的检查；
+> 失败也不再有任何计数落盘。§3.2「双临时文件」、§3.4 失败计数段、§3.5 第 2 步、
+> §11 风险 1、§1.2 D2 裁决行、§7 `test_flow.py` 行被本条取代（原行不改写）。
+>
+> ② **每次检查都有可见日志**（跨批：logging-coverage 口径放宽）：`client.py`
+> 每次检查在 `aixcoding.update` 主通道**必有**一条 INFO——
+> `更新检查请求：GET <完整 URL（含四参数）>`（发送前即打，超时/断连也有）；
+> 结果行只覆盖 200 / 204 / 304：`更新检查响应：HTTP <status>，候选版本 <v>（当前 <v>）`
+> 或 `HTTP <status>（服务端无更新）`；**失败分支（网络异常 / 400 / 500 / garbage）
+> 只有请求行 + 原 WARNING，没有结果行**。headers 与响应 body 仍只在 detail 卷。
+> **面板前提**：F6 Log Viewer 显示 `aixcoding.*` 记录需要 `[logging] panel = true`
+> （默认 false）；文件卷 `aixcoding-logs/aixcoding.log` 始终记录，`httpx` 自身的
+> INFO 行同样会出现。logging-coverage 批次 design 的"技术细节仅 detail"表述按本条
+> 收窄为"每次检查的请求行上主通道，结果行覆盖成功与无更新"。
+>
+> ③ **统一显示判定（顺带修缺陷）**：`flow.py` 把 `_should_ask(state)` 提前到
+> 新鲜检查之后、弹框之前——新鲜应答与缓存回退共用同一条规则（`latest` 非空、
+> 不等于运行版本、不等于 `skipped_version`）。修复点：此前**新鲜 200 应答不比对
+> `skipped_version`**，服务器持续下发同一版本时每次启动都会重复弹框（与修订九
+> "已跳过的不再提醒"相悖）。**`forceUpgrade` 与 `skipped_version` 的优先级：
+> force 更高**（责任人更正裁决 2026-12-07，取代同日先前的"skip 优先"口径）——
+> 用户在普通弹框点过"跳过此版本"后，服务端把**同一版本**改为 `forceUpgrade`，
+> 强更框照旧弹出（仅"立即更新"、Esc/点击外部不可关），`skipped_version` 记录
+> 保留但不生效；强更框没有"跳过"按钮，所以不会自我重新武装。理由：被标为强更的
+> 恰恰是必须离开的版本，若被跳过压住，最需要升级的那批用户永远看不到提示。
+> 运行版本等于 `latest` 时（服务端脏数据）仍然不弹，强更也不例外。
+> 实现：`_should_ask` 在 `latest` 判定之后 `if state.force_upgrade: return True`；
+> 测试 `test_force_upgrade_overrides_a_skip` + `test_should_ask_rules` 锁定。
+>
+> ④ **测试**：`test_state.py` 删 D2 用例（保留缓存/跳过）；`test_flow.py` 删
+> 5 条闸用例，新增"残留 D2 文件不再拦"、"新鲜应答不重弹已跳版本"、"新鲜应答
+> 等于运行版本不弹"；`test_runner.py` 改为断言无 tally；`test_client.py` 新增
+> 请求/结果 INFO 断言；logging-coverage 的 204 用例改为"零 WARNING"。
+> `manual-testing.md` §2 的失败闸行与 §6 "想立即重试"行同步改写。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
 ## 0. 前置事实
 
 1. **上游检查与本批并存**：上游 `app/update_check.py`（每日一次查 PyPI→GitHub，欢迎页

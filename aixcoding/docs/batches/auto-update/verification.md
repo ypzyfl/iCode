@@ -980,3 +980,67 @@ tally 零追加 → `FAKE_INSTALL=1`：安装跳过、标记文件含版本号�
 
 评审提及的 `ty` 单条诊断（`demo-workflow.py` 的 `chrys.workflows` 导入）
 经复核为评审沙箱环境解析问题，不在本批文件内；本机三平台 `ty` 仍全绿。
+
+### 2026-12-07 修订三十二/三十三处置（去失败闸、统一跳过判定、可见日志）
+
+**范围**：`aixcoding-update.json` 成为唯一状态文件；D2（`update-failures` /
+`update-skip-today` / 阈值门）整体退役，wrapper 不再写任何计数；每次启动必发一次
+真实检查；新鲜应答与缓存回退共用同一条显示判定（`latest` 非空、≠ 运行版本、
+≠ `skipped_version`）——顺带修掉"新鲜 200 应答不比对 `skipped_version`，同一版本
+每次启动重复弹框"的缺陷；每次检查在 `aixcoding.update` 主通道写两条 INFO
+（请求 URL / 结果与候选），headers 与响应 body 仍只在 detail 卷。
+**SOURCE 门按责任人裁决保持不变**：源码 checkout 必须 `AIXCODING_UPDATE_FORCE=1`
+才自动检查/升级（修订三十三被撤回，未落代码）。
+
+**命令与结果（R8）**：
+
+- `uv run ruff check src/ aixcoding/` → All checks passed!
+- `uv run ruff format --check src/ aixcoding/` → 1657 files already formatted
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32} src/chrys`
+  → 三平台均 All checks passed!
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/logging_coverage -n0 -q`
+  → **118 passed**
+- 顺手修掉 logging_coverage 一条陈旧用例：`start_update_and_exit` 自修订二十一
+  起要求 keyword-only 的 `package_path`，该用例一直红，现补传 `package_path`/`version`。
+- `uv run python aixcoding/tools/verify.py --smart --paths <本批 10 个文件>`
+  → 上游 **13794 passed, 9 skipped, 1 failed**；fork **1135 passed, 47 skipped, 6 failed**。
+  两条失败均为环境项、与本批无关：
+  - `tests/app/tui/screens/main/test_diff_preview_counting.py::test_exit_does_not_join_a_running_count`
+    —— 8 并行下子进程探针超 15s 预算；单跑（`-n0`）13.6s 通过；
+  - `aixcoding/tests/telemetry/test_binary_cd.py` 6 个参数化用例 —— 需要 GNU
+    `sha256sum`，本机未安装（`which sha256sum` 为空，报
+    `bash: sha256sum: command not found`）。
+
+### 2026-12-07 评审意见处置（1 边界裁决 + 4 文档准确性）
+
+**边界 1｜`forceUpgrade` 与 `skipped_version` 的优先级**：责任人 2026-12-07 更正
+裁决为 **force 优先**（取代同日先前"skip 优先"的临时口径）——同一版本先被跳过、
+后被服务端标 `forceUpgrade` 时，强更框照旧弹出（仅"立即更新"、不可取消），
+`skipped_version` 保留但不生效；强更框没有"跳过"按钮，不会自我重新武装；运行版本
+等于候选版本（服务端脏数据）时仍不弹。实现：`_should_ask` 在 `latest` 判定后加
+`if state.force_upgrade: return True`。锁定用例：`test_force_upgrade_overrides_a_skip`
+（流程级，断言强更变体再次弹出且 skip 记录保留）与 `test_should_ask_rules`
+（规则级，含"force + skipped → True"与"force + 等于运行版本 → False"）。
+文档同步：design 修订三十二 ③、requirements Q5 补裁、manual-testing §4。
+
+**文档准确性 2/3/4/5**：
+
+- `manual-testing.md` §4 状态规则：改为"`latest` 非空、且 ≠ 运行版本、且
+  ≠ `skipped_version` 时才弹框"（原句逻辑写反）。
+- `design.md` 修订三十二 ②：`[diagnostics.logging] panel = true` →
+  `[logging] panel = true`（真实解析见 `diagnostics/config.py`，与本批
+  `manual-testing.md` §6 口径一致）。
+- `manual-testing.md` §2 标题"四道门"→"五道门"（列表实为 5 条）。
+- `design.md` 修订三十二 ②：收紧为"请求行每次必有；结果行只覆盖 200/204/304，
+  失败分支为请求行 + WARNING、无结果行"，与 `client.py` 实现一致。
+
+**命令与结果（R8）**：
+
+- `uv run ruff check src/ aixcoding/` → All checks passed!
+- `uv run ruff format --check src/ aixcoding/` → 1657 files already formatted
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/logging_coverage -n0 -q`
+  → **119 passed**（+1：`test_force_upgrade_overrides_a_skip`）
+- `uv run python aixcoding/tools/verify.py --custom-full`
+  → **1136 passed, 47 skipped, 6 failed**；6 条失败仍全部是
+  `aixcoding/tests/telemetry/test_binary_cd.py` 需要 GNU `sha256sum`
+  （本机未安装，`bash: sha256sum: command not found`）的环境项，与本批无关。

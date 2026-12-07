@@ -1,19 +1,21 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Startup orchestration for the internal update flow (design §3.5, revision 21).
+"""Startup orchestration for the internal update flow (design §3.5, revisions 21/32).
 
 One asyncio task started next to the upstream update check once the main
 screen is pushed.  Order: the gate (settings/CI/serve/pytest/source — the
-same exemptions the upstream check grants), the D2 failure gates (the
-skip-today marker, then the wrapper's tally), a FRESH check on every start
-(the 24h interval gate is retired — owner decision, revision 21), the
-confirm dialog, and on "update now" the single install path: download the
-manifest's ``artifact.url`` package to ``<config_dir>/updates/<version>/``
-(reused when the same version is already on disk and verifies), then the
-confirm-only ready dialog, then the detached wrapper.  Everything is
-fail-safe: any problem ends the task silently and the TUI starts exactly as
-it would without it.  Download/verify failures notify and stop — they are
-not install failures and never touch the D2 tally.
+same exemptions the upstream check grants), a FRESH check on every start
+(the 24h interval gate is retired — owner decision, revision 21), the one
+display decision (a candidate equal to the running version, or one the user
+already skipped, shows nothing — revisions 9/32), the confirm dialog, and
+on "update now" the single install path: download the manifest's
+``artifact.url`` package to ``<config_dir>/updates/<version>/`` (reused when
+the same version is already on disk and verifies), then the confirm-only
+ready dialog, then the detached wrapper.  Everything is fail-safe: any
+problem ends the task silently and the TUI starts exactly as it would
+without it.  A failed install no longer gates anything (revision 32: the D2
+failure tally and the skip-today marker are retired); download failures
+notify and stop, and the next start simply checks again.
 
 Design: aixcoding/docs/batches/auto-update/design.md
 """
@@ -41,20 +43,10 @@ from chrys.foundation.platform import get_platform
 from chrys.service.aixcoding.update import (
     AppUpdate,
     check_for_update,
-    read_failure_tally,
     read_state,
     write_state,
 )
-from chrys.service.aixcoding.update.state import (
-    FAILURES_THRESHOLD,
-    create_skip_today,
-    drop_failure_tally,
-    drop_skip_today,
-    is_today,
-    mark_skipped,
-    skip_today_active,
-    skip_today_path,
-)
+from chrys.service.aixcoding.update.state import mark_skipped
 
 from .dialog import CONFIRM, SKIP, UpdateConfirmDialog, UpdateReadyDialog
 from .runner import start_update_and_exit
@@ -86,7 +78,6 @@ _POLL_SECONDS = 0.25
 _DOWNLOAD_CONNECT_TIMEOUT = 15.0
 _DOWNLOAD_READ_TIMEOUT = 60.0
 
-_SKIP_NOTICE = "更新今日已连续失败 {threshold} 次，今日跳过、明日自动重试；如需立即重试，删除 {path} 后重启软件。"
 _LAUNCH_FAILED_NOTICE = "自动更新未能启动，请稍后重试或手动更新。"
 _DOWNLOAD_START_NOTICE = "正在下载新版本 v{version}…"
 _DOWNLOAD_FAILED_NOTICE = "新版本下载失败，本次不更新，将在下次启动时重试。"
@@ -151,21 +142,25 @@ def _notify(app: ChrysApp, message: str) -> None:
         app.notify(message, timeout=10)
 
 
-def _notify_skipped(app: ChrysApp, config_dir) -> None:
-    # The marker (not the tally) is the file to delete: at notice time the
-    # tally is already consumed, and the marker is what keeps the day off.
-    _notify(app, _SKIP_NOTICE.format(threshold=FAILURES_THRESHOLD, path=skip_today_path(config_dir)))
-
-
 def _should_ask(state) -> bool:
-    """The cached verdict's display rule (design §3.2, revision 9).
+    """The one display rule, shared by a fresh answer and the cached fallback.
 
     "Remind next time" answers every start again: while a newer candidate
     exists and was not skipped, the dialog shows on each launch — the old
     once-per-calendar-day suppression is gone (owner decision, 2026-11-11).
+    A candidate equal to the running version (a stale or dirty server answer)
+    is not a candidate either, so it never reaches the dialog.
+
+    ``force_upgrade`` outranks the user's skip (owner correction, 2026-12-07):
+    a version the server now marks mandatory is offered even when it was
+    skipped while still optional — otherwise exactly the users who must move
+    would never see it again.  The forced dialog has no skip, so the earlier
+    skip cannot re-arm itself.
     """
     if not state.latest or state.latest == __version__:
         return False
+    if state.force_upgrade:
+        return True
     return state.latest != state.skipped_version
 
 
@@ -250,36 +245,34 @@ async def _flow(app: ChrysApp, screen: MainScreen) -> None:
         return
     config_dir = get_platform().config_dir
 
-    # D2 gate 1: the skip-today marker — off for the whole day, notice only.
-    if skip_today_active(config_dir, now=time.time()):
-        _notify_skipped(app, config_dir)
-        return
-    drop_skip_today(config_dir)
-
-    # D2 gate 2: the wrapper's tally — stale means yesterday's, gone wholesale.
-    count, mtime = read_failure_tally(config_dir)
-    if mtime is not None and not is_today(mtime, now=time.time()):
-        drop_failure_tally(config_dir)
-        count = 0
-    if count >= FAILURES_THRESHOLD:
-        create_skip_today(config_dir, now=time.time())
-        drop_failure_tally(config_dir)
-        _notify_skipped(app, config_dir)
-        return
-
     # A fresh check on EVERY start (revision 21: the 24h interval gate is
-    # retired); a failed check falls back to the cached verdict, whose
-    # dialog still shows on every start until the version is skipped.
+    # retired) and no failure gate at all (revision 32: a failed install no
+    # longer stops the next start from asking the server again).
     state = read_state(config_dir)
     found = await _fetch_in_background()
     if found is not None:
         state = replace(state, checked_at=time.time(), latest=found.version, force_upgrade=found.force_upgrade)
         write_state(config_dir, state)
-        update = found
-    else:
-        if not _should_ask(state):
-            return
-        update = AppUpdate(version=state.latest, download_url="", force_upgrade=state.force_upgrade)
+
+    # One display decision for both paths (revisions 9/32): the answer -- fresh
+    # or cached -- is compared against the running version and the version the
+    # user skipped; only a real, un-skipped candidate reaches the dialog.
+    if not _should_ask(state):
+        _detail_log.log(
+            _DETAIL_LEVEL,
+            "无候选版本需提醒（最新 %r，当前 %r，已跳过 %r）。",
+            state.latest,
+            __version__,
+            state.skipped_version,
+        )
+        return
+    update = (
+        found
+        if found is not None
+        else AppUpdate(version=state.latest, download_url="", force_upgrade=state.force_upgrade)
+    )
+    _log.info("发现新版本 %s（当前 %s），等待确认。", update.version, __version__)
+    _detail_log.log(_DETAIL_LEVEL, "候选版本 %r（force_upgrade=%s），弹确认框。", update.version, update.force_upgrade)
 
     answer = await _ask_confirm(app, update)
     if answer != CONFIRM:
@@ -306,9 +299,10 @@ async def _confirm_update(app: ChrysApp, config_dir, update: AppUpdate) -> Path 
 
     The single install path (design revision 21): a same-version package
     already downloaded is reused; otherwise the manifest URL is downloaded
-    now.  Download failures notify and stop — no dialog, no D2 tally, a
-    retry on the next start.  There is no content-verification step: the
-    frozen contract's ``artifact`` carries no digest (design revision 24).
+    now.  Download failures notify and stop — no dialog, and the next start
+    simply retries (revision 32 retired the failure tally that used to count
+    them).  There is no content-verification step: the frozen contract's
+    ``artifact`` carries no digest (design revision 24).
     """
     package_path = _find_ready_package(config_dir, update)
     if package_path is None:

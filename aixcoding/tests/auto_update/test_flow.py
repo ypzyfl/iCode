@@ -1,12 +1,13 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Flow tests: the gate matrix, the D2 failure gates, and the state transitions.
+"""Flow tests: the gate matrix, the display decision, and the state transitions.
 
 The dialogs and the network fetch are stubbed — their contracts are pinned
 by ``test_dialog.py`` and ``test_client.py``; here the sequencing is the
-object under test (design §3.5, revision 21: a fresh check on every start,
-then the confirm dialog, then the single install path — download or reuse
-the local package, the ready dialog, the wrapper).
+object under test (design §3.5, revisions 21/32: a fresh check on every
+start with no failure gate, one display decision for fresh and cached
+answers, then the confirm dialog, then the single install path — download or
+reuse the local package, the ready dialog, the wrapper).
 
 Design: aixcoding/docs/batches/auto-update/design.md §3.5
 """
@@ -17,7 +18,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,15 +29,8 @@ from chrys import __version__ as CURRENT_VERSION
 from chrys.app.aixcoding.update import flow as flow_module
 from chrys.app.aixcoding.update.dialog import CONFIRM, LATER, SKIP, UpdateConfirmDialog
 from chrys.service.aixcoding.update.client import AppUpdate
-from chrys.service.aixcoding.update.state import (
-    UpdateState,
-    failures_path,
-    read_state,
-    skip_today_path,
-    write_state,
-)
+from chrys.service.aixcoding.update.state import UpdateState, read_state, write_state
 
-DAY = 24 * 60 * 60
 NEW_VERSION = "999.0.0"
 NEWER = NEW_VERSION if CURRENT_VERSION != NEW_VERSION else "999.0.1"
 
@@ -177,71 +170,19 @@ async def test_source_gate_yields_to_the_local_smoke_override(monkeypatch: pytes
     assert flow_module._gated(_FakeApp()) is True, "no other gate is weakened by the override"
 
 
-async def test_skip_today_marker_keeps_the_day_off(board: Any) -> None:
-    now = time.time()
-    marker = board.tmp_path / "update-skip-today"
-    marker.write_text("x\n", encoding="utf-8")
-    os.utime(marker, (now, now))
+async def test_leftover_failure_files_no_longer_gate_the_flow(board: Any) -> None:
+    """Revision 32: the D2 files are inert — an old install failure never skips the check."""
+    (board.tmp_path / "update-failures").write_text("1\n2\n3\n", encoding="utf-8")
+    (board.tmp_path / "update-skip-today").write_text("x\n", encoding="utf-8")
+    board.state["found"] = [AppUpdate(version=NEWER, download_url="http://m/x.tar.gz")]
+    board.state["answers"] = [LATER]
 
     app = _FakeApp()
     await flow_module._flow(app, _FakeScreen())
 
-    assert board.state["shown"] == [], "a live skip-today marker means no dialog at all"
-    assert app.notifications, "the user is told why the day is off"
-    assert str(skip_today_path(board.tmp_path)) in app.notifications[0], (
-        "the notice names the marker — the file whose deletion resumes the check"
-    )
-
-
-async def test_stale_marker_is_dropped_and_flow_continues(board: Any) -> None:
-    write_state(board.tmp_path, UpdateState(latest=NEWER))
-    board.state["found"] = [AppUpdate(version=NEWER, download_url="http://m/x.tar.gz")]
-    board.state["answers"] = [LATER]
-
-    await flow_module._flow(_FakeApp(), _FakeScreen())
-
-    assert not skip_today_path(board.tmp_path).exists(), "a stale marker is removed"
-
-
-async def test_tally_at_threshold_creates_marker_and_drops_tally(board: Any) -> None:
-    tally = failures_path(board.tmp_path)
-    tally.write_text("1\n2\n3\n", encoding="utf-8")
-
-    app = _FakeApp()
-    await flow_module._flow(app, _FakeScreen())
-
-    assert skip_today_path(board.tmp_path).exists(), "three failures turn into the skip-today marker"
-    assert not tally.exists(), "the tally is consumed"
-    assert board.state["shown"] == [], "no dialog that day"
-    assert app.notifications, "the user is told why"
-    assert str(skip_today_path(board.tmp_path)) in app.notifications[0], (
-        "the notice names the marker, never the already-consumed tally"
-    )
-    assert str(failures_path(board.tmp_path)) not in app.notifications[0]
-
-
-async def test_tally_below_threshold_proceeds(board: Any) -> None:
-    failures_path(board.tmp_path).write_text("1\n2\n", encoding="utf-8")
-    board.state["found"] = [AppUpdate(version=NEWER, download_url="http://m/x.tar.gz")]
-    board.state["answers"] = [LATER]
-
-    await flow_module._flow(_FakeApp(), _FakeScreen())
-
-    assert board.state["shown"], "two failures do not gate the dialog"
-
-
-async def test_yesterdays_tally_is_dropped_wholesale(board: Any) -> None:
-    now = time.time()
-    tally = failures_path(board.tmp_path)
-    tally.write_text("1\n2\n3\n", encoding="utf-8")
-    os.utime(tally, (now - 2 * DAY, now - 2 * DAY))
-    board.state["found"] = [AppUpdate(version=NEWER, download_url="http://m/x.tar.gz")]
-    board.state["answers"] = [LATER]
-
-    await flow_module._flow(_FakeApp(), _FakeScreen())
-
-    assert not tally.exists(), "the count does not carry across days"
-    assert board.state["shown"], "yesterday's failures do not gate today"
+    assert board.state["found"] == [], "the fresh check still runs"
+    assert board.state["shown"], "a leftover failure file never hides the dialog"
+    assert app.notifications == [], "no skip notice any more — the failures are not read"
 
 
 def test_safe_url_basename_reserves_the_metadata_file() -> None:
@@ -260,6 +201,9 @@ def test_should_ask_rules() -> None:
     # "Remind next time" suppresses nothing: the dialog shows on every start
     # while a newer candidate exists (design revision 9).
     assert flow_module._should_ask(UpdateState(latest=NEWER, force_upgrade=True)) is True
+    # A forced answer outranks the earlier skip (owner correction 2026-12-07).
+    assert flow_module._should_ask(UpdateState(latest=NEWER, skipped_version=NEWER, force_upgrade=True)) is True
+    assert flow_module._should_ask(UpdateState(latest=CURRENT_VERSION, force_upgrade=True)) is False
 
 
 async def test_fresh_check_happens_on_every_start(board: Any) -> None:
@@ -363,8 +307,8 @@ async def test_ready_dialog_answer_is_the_only_install_trigger(board: Any) -> No
     assert board.state["updates"] == [], "no install without the ready dialog's confirm"
 
 
-async def test_download_failure_notifies_and_never_tallies(board: Any) -> None:
-    """Download/verify failures are not install failures: no D2 tally, no dialog."""
+async def test_download_failure_notifies_and_never_writes_a_failure_file(board: Any) -> None:
+    """Download failures notify and stop; nothing is tallied (revision 32 removed D2)."""
     board.state["found"] = [AppUpdate(version=NEWER, download_url="http://m/x.tar.gz")]
     board.state["answers"] = [CONFIRM]
     board.state["downloads"] = [None]  # the download step fails
@@ -374,7 +318,47 @@ async def test_download_failure_notifies_and_never_tallies(board: Any) -> None:
 
     assert app.notifications, "the user is told the download failed"
     assert board.state["ready_shown"] == [] and board.state["updates"] == []
-    assert not failures_path(board.tmp_path).exists(), "a download failure never counts as a wrapper failure"
+    assert not (board.tmp_path / "update-failures").exists(), "no failure bookkeeping any more"
+
+
+async def test_fresh_check_skips_a_version_the_user_skipped_once(board: Any) -> None:
+    """The skip is compared BEFORE the dialog, on the fresh path too (revision 32).
+
+    A server that keeps advertising the skipped version must not re-ask on
+    every start just because the answer came from the wire instead of the cache.
+    """
+    write_state(board.tmp_path, UpdateState(skipped_version=NEWER))
+    board.state["found"] = [AppUpdate(version=NEWER, download_url="http://m/x.tar.gz")]
+
+    await flow_module._flow(_FakeApp(), _FakeScreen())
+
+    assert board.state["shown"] == [], "a skipped version never reaches the dialog"
+    assert read_state(board.tmp_path).latest == NEWER, "the answer is still cached for the fallback"
+
+
+async def test_force_upgrade_overrides_a_skip(board: Any) -> None:
+    """``forceUpgrade`` outranks the earlier skip for the same version (owner correction, 2026-12-07).
+
+    The user skipped the version while it was optional; the server later marked
+    it mandatory, so the forced dialog must come back (it has no skip button).
+    """
+    write_state(board.tmp_path, UpdateState(skipped_version=NEWER))
+    board.state["found"] = [AppUpdate(version=NEWER, download_url="http://m/x.tar.gz", force_upgrade=True)]
+
+    await flow_module._flow(_FakeApp(), _FakeScreen())
+
+    assert [item.version for item in board.state["shown"]] == [NEWER], "the forced dialog is shown again"
+    assert board.state["shown"][0].force_upgrade is True, "and it is the forced variant"
+    assert read_state(board.tmp_path).skipped_version == NEWER, "the recorded skip is left untouched"
+
+
+async def test_fresh_check_of_the_running_version_shows_nothing(board: Any) -> None:
+    """A 200 answer naming the running version is not a candidate (revision 9/32)."""
+    board.state["found"] = [AppUpdate(version=CURRENT_VERSION, download_url="http://m/x.tar.gz")]
+
+    await flow_module._flow(_FakeApp(), _FakeScreen())
+
+    assert board.state["shown"] == [], "the running version is never offered as an update"
 
 
 async def test_skip_records_the_version(board: Any) -> None:

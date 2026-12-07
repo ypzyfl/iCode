@@ -13,6 +13,7 @@ Design: aixcoding/docs/batches/auto-update/design.md §3.1, §10
 
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 import time
@@ -73,6 +74,39 @@ async def test_update_mode_returns_manifest(monkeypatch: pytest.MonkeyPatch, moc
     assert found.version == "0.36.0"
     assert found.download_url == server.mock_config.artifact_url_for(sys.platform)
     assert found.force_upgrade is False
+
+
+async def test_every_check_logs_its_request_and_the_candidate(
+    monkeypatch: pytest.MonkeyPatch, mock_factory: Callable[..., Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Revision 32: the request and the outcome are visible without DETAIL logging."""
+    server = mock_factory(version="0.36.0")
+
+    with caplog.at_level(logging.INFO, logger="aixcoding.update"):
+        found = await _check(monkeypatch, server)
+
+    assert found is not None
+    messages = [record.getMessage() for record in caplog.records if record.name == "aixcoding.update"]
+    assert any("更新检查请求：GET" in message and "releases/check" in message for message in messages), (
+        "the request line names the endpoint and its query"
+    )
+    assert any("更新检查响应：HTTP 200" in message and "0.36.0" in message for message in messages), (
+        "the result line names the candidate version"
+    )
+
+
+async def test_no_update_outcome_is_logged(
+    monkeypatch: pytest.MonkeyPatch, mock_factory: Callable[..., Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """204 is not a failure, but the operator still sees that the check ran."""
+    server = mock_factory(mode="no_update")
+
+    with caplog.at_level(logging.INFO, logger="aixcoding.update"):
+        found = await _check(monkeypatch, server)
+
+    assert found is None
+    messages = [record.getMessage() for record in caplog.records if record.name == "aixcoding.update"]
+    assert any("HTTP 204" in message for message in messages)
 
 
 async def test_force_upgrade_flag_is_consumed(

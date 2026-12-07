@@ -4,8 +4,7 @@
 
 ``client`` talks to the frozen ``releases/check`` contract (see
 ``aixcoding/mock/update/`` for the wire protocol and its fault drills);
-``state`` owns the daily check cache and the two failure-bookkeeping files
-the detached update wrapper cooperates with.
+``state`` owns the check cache and the skipped-version record.
 
 Design: aixcoding/docs/batches/auto-update/design.md
 """
@@ -18,12 +17,7 @@ from chrys.service.aixcoding.update.client import (
 )
 from chrys.service.aixcoding.update.state import (
     UpdateState,
-    create_skip_today,
-    drop_failure_tally,
-    drop_skip_today,
-    read_failure_tally,
     read_state,
-    skip_today_active,
     write_state,
 )
 
@@ -32,12 +26,7 @@ __all__ = [
     "UpdateState",
     "check_for_update",
     "check_url",
-    "create_skip_today",
-    "drop_failure_tally",
-    "drop_skip_today",
-    "read_failure_tally",
     "read_state",
     "resolve_check_base",
-    "skip_today_active",
     "write_state",
 ]
