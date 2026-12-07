@@ -8,7 +8,9 @@ PowerShell USB 审计与逆向工具、Python 反编译、文件写入白名单�
 
 命中后通过 ``$CHRYS_HOOK_RESULT`` 写 ``{"action": "block", "reason": ...}``
 或 ``{"action": "ask", "reason": ...}``：block 直接拒绝本次调用；ask 弹
-确认框，确认后执行，拒绝 / 无法询问时按 block 兜底。
+确认框，确认后执行，拒绝 / 无法询问时按 block 兜底。决策文件另带私有键
+``_aixcoding_guard``（命中规则明细，供 iCode 写决策台账）；``reason`` 仍是
+只给人看的一句话，不含规则 id。
 
 用法见同目录 ``README.md``；规则与词典在 ``rules.json``。
 """

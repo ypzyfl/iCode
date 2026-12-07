@@ -424,6 +424,11 @@
         ["awaitable", "await self._make_client().fetch_user_info(token)", "unresolved"]
       ]
     },
+    "chrys.kernel.aixcoding.guard.decisions": {
+      "note": [
+        ["thread_pool", "await asyncio.to_thread(_append, decisions_path(), _line(record))", "unresolved"]
+      ]
+    },
     "chrys.kernel.aixcoding.queue_progress": {
       "make_queue_status_publisher.publish": [
         ["awaitable", "await bus.publish(GatewayQueueStatus(session_id=session_id, position=status.position, queue_size=status.queue_size, request_id=status.request_id, rejected=status.rejected, reject_message=status.reject_message, trace_id=status.trace_id, raw=getattr(status, 'raw', None)))", "unresolved"]
@@ -4787,7 +4792,9 @@
       "HookManager._confirm": [
         ["awaitable", "await confirmations.ask(operation, run_id=step.run_id, hook_id=hook.id, hook_source=self._hook_sources.get(id(hook), ''), reason=step.ask or '', trajectory_context=dispatch.trajectory_context, trajectory_provider=self.trajectory_context_provider)", "unresolved"],
         ["wrapper", "await self._report(self._record_confirmation(step.run_id, 'interrupted'))", "unresolved", "chrys.service.hooks.manager.HookManager._report"],
-        ["wrapper", "await self._report(self._record_confirmation(step.run_id, result.outcome))", "unresolved", "chrys.service.hooks.manager.HookManager._report"]
+        ["wrapper", "await _guard_decisions('answered', step.run_id, 'interrupted', 'cancelled')", "unresolved", "chrys.service.hooks.manager._guard_decisions"],
+        ["wrapper", "await self._report(self._record_confirmation(step.run_id, result.outcome))", "unresolved", "chrys.service.hooks.manager.HookManager._report"],
+        ["wrapper", "await _guard_decisions('answered', step.run_id, result.outcome, result.end_reason)", "unresolved", "chrys.service.hooks.manager._guard_decisions"]
       ],
       "HookManager._dispatch": [
         ["wrapper", "await self._run_blocking_passes(blocking, envelope, dispatch)", "unresolved", "chrys.service.hooks.manager.HookManager._run_blocking_passes"],
@@ -4838,7 +4845,8 @@
         ["wrapper", "await self._report(self._finish_run(run, outcome=HookOutcome.CANCELLED))", "unresolved", "chrys.service.hooks.manager.HookManager._report"],
         ["wrapper", "await self._report(self._finish_run(run, outcome=HookOutcome.CANCELLED))", "unresolved", "chrys.service.hooks.manager.HookManager._report"],
         ["wrapper", "await self._report_end(self._finish_run(run, outcome=outcome, result=result), trace, outcome=outcome, exit_code=result.exit_code, timed_out=result.timed_out)", "unresolved", "chrys.service.hooks.manager.HookManager._report_end"],
-        ["wrapper", "await self._report_end(self._finish_run(run, outcome=_hook_outcome(result, blocked=False), result=result, effect=effect, applied=applied), trace, outcome=_hook_outcome(result, blocked=blocked, asked=ask is not None), arguments_modified=arguments_modified, exit_code=result.exit_code, timed_out=result.timed_out)", "unresolved", "chrys.service.hooks.manager.HookManager._report_end"]
+        ["wrapper", "await self._report_end(self._finish_run(run, outcome=_hook_outcome(result, blocked=False), result=result, effect=effect, applied=applied), trace, outcome=_hook_outcome(result, blocked=blocked, asked=ask is not None), arguments_modified=arguments_modified, exit_code=result.exit_code, timed_out=result.timed_out)", "unresolved", "chrys.service.hooks.manager.HookManager._report_end"],
+        ["wrapper", "await _guard_decisions('run_ended', hook, dispatch.operation, envelope, run.run_id, result, effect, applied)", "unresolved", "chrys.service.hooks.manager._guard_decisions"]
       ],
       "HookManager._spawn_nonblocking": [
         ["awaitable", "await trace.started(hook_id=hook.id, hook_event=str(hook.event), execution_mode=hook.execution.mode, detach=hook.execution.detach, delivery=hook.execution.delivery, scope=scope, drain_scope=drain_scope)", "unresolved"],
@@ -4861,6 +4869,9 @@
       ],
       "HookManager.recover_outbox": [
         ["wrapper", "await self._spawn_nonblocking(hook, with_new_names(job.payload), scope='session', session_drain_generation=self._session_drain_generation, existing_job=job)", "unresolved", "chrys.service.hooks.manager.HookManager._spawn_nonblocking"]
+      ],
+      "_guard_decisions": [
+        ["wrapper", "await decisions.note(moment, *facts)", "unresolved", "chrys.kernel.aixcoding.guard.decisions.note"]
       ],
       "check_operation": [
         ["awaitable", "await manager.fire(event, payload(), scope=scope, target_operation_id=target_operation_id, trajectory_context=trajectory_context, origin=origin, operation=operation)", "unresolved"]

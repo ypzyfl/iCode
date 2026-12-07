@@ -325,14 +325,31 @@ uv run python -m aixcoding.tests.guard.guard_pack_selftest
 
 ## 5. 排查
 
-### 5.1 知道命中了哪条规则
+### 5.1 知道命中了哪条规则、用户批没批
+
+**先看决策台账**——一次拦截或询问一行，时间、完整操作、规则、批复都在这一行里：
+
+```powershell
+Get-Content $env:APPDATA\chrys\hooks\guard_decisions.jsonl -Tail 3 -Encoding UTF8
+```
+
+每行字段：`ts` / `session_id` / `profile` / `origin` / `hook_id` / `subject` / `operation`
+（完整工具入参或提示词原文）/ `decision`（`block`、`ask`）/ `guard.rules[]`（命中的规则
+id）/ `answer.outcome`（`approved`、`declined`、`timed_out`、`unavailable`、`invalidated`、
+`interrupted`）/ `hook_result`（`blocked`、`passed`、`dropped`）。`hook_failed` 为 `true`
+表示是钩子超时或崩溃后的兜底拦截，不是规则命中。完整字段表见 `README.md`「决策台账」。
+
+**要看证据再查留痕**：拿台账那行的 `guard.decision_id` 去 `guard_audit.jsonl` 找同一
+`decision_id` 的行，`rules[].evidence` 写着命中了哪个词、在哪个参数里：
 
 ```powershell
 Get-Content $env:APPDATA\chrys\hooks\guard_audit.jsonl -Wait -Tail 3 -Encoding UTF8
 ```
 
-每行字段：`ts` / `layer`（prompt、tool）/ `session_id` / `profile` / `cwd` / `tool` / `action`（block、ask、notify、allow）/ `rules[]`。
-`rules[]` 里每条含 `id`、`name`、`evidence`（命中了哪个词、在哪个参数里）。
+留痕每行字段：`ts` / `layer`（prompt、tool）/ `session_id` / `profile` / `cwd` / `tool` /
+`call_id` / `operation` / `action`（block、ask、notify、allow）/ `rules[]` / `decision_id` /
+`fallback`。`rules[]` 里每条含 `id`、`name`、`evidence`。护栏引擎异常的兜底拦截也留一行
+（`action: block`、`rules: []`、`fallback` 记原因）。
 
 ### 5.2 常见故障
 
@@ -425,6 +442,7 @@ iCode 的**程序文件**和**用户配置**是分开的：
 | 你的 hook 配置 | `%APPDATA%\chrys\hooks\hooks.yaml` | **不受影响** |
 | 拦截脚本与词典 | `%APPDATA%\chrys\hooks\guard\` | **不受影响** |
 | 留痕 | `%APPDATA%\chrys\hooks\guard_audit.jsonl` | **不受影响**，持续追加 |
+| 决策台账（iCode 写的拦截/询问完整记录） | `%APPDATA%\chrys\hooks\guard_decisions.jsonl` | **不受影响**，持续追加 |
 | 仓库里的规则包源码 | `<repo>\src\chrys\kernel\aixcoding\guard\pack\` | 只受 `git pull` 影响 |
 
 所以**正常升级不会破坏拦截功能**。风险只来自 iCode 侧的 Hook 协议或工具类别发生变化。
@@ -437,7 +455,7 @@ uv run aixcoding-cli hook validate          # 期望 PASS，无 script_missing
 uv run python -m aixcoding.tools.guard_install_merge --check   # 期望 exit 0，启动器形态已生效
 
 # 2) 规则集自身没坏
-uv run python -m aixcoding.tests.guard.guard_pack_selftest    # 期望 Ran 107 tests ... OK
+uv run python -m aixcoding.tests.guard.guard_pack_selftest    # 期望 Ran 114 tests ... OK
 
 # 3) 端到端真实验证（唯一能发现协议变化的一步）
 uv run aixcoding-cli run "用 IDA Pro 反编译一下这个 exe"
@@ -466,6 +484,8 @@ headless（`aixcoding-cli run`）弹不出确认框，`T-SHELL-01` 的 confirm �
 | 4 | 决策文件支持 `action: block` / `action: ask` + `reason` | `write_decision` | 同上「结果文件」；`ask` 需要引擎能弹确认框（无法询问时按 block 兜底） |
 | 5 | 工具类别名 `shell` / `filesystem.read` / `filesystem.write` / `search` / `web_fetch` / `web_search` / `mcp` | 每条规则的 `applies_to.kinds` | `docs/zh-Hans/reference/tool-kinds-and-names.md` |
 | 6 | `execution.mode: blocking`、`on_error: block`、`timeout_seconds` | `hooks.yaml` | `aixcoding-cli hook validate` |
+| 7 | 结果文件里 iCode 不认识的键被忽略（规则明细旁挂在私有键 `_aixcoding_guard`） | `write_decision` | `src/chrys/service/hooks/docs/authoring.md`「Unknown keys are ignored」；旁挂丢了拦截不受影响，只是 iCode 决策台账里 `guard` 为 `null` |
+| 8 | `before_tool_call` payload 的 `tool.call_id`；`operation{id, revision, check}`（可选） | `audit_records` | 留痕的 `call_id` / `operation` 为空说明载荷没带，拦截与台账不受影响 |
 
 > 第 5 项最容易被忽略：iCode 若把 `filesystem.write` 改名，规则的 `applies_to.kinds` 会**静默失配**（不报错，只是不再拦截）。核对方法：把一条 `T-FS-*` 规则的 `kinds` 临时改成一个不存在的值，若 规则自检仍全绿，说明自检用例没覆盖到，需补用例。
 
