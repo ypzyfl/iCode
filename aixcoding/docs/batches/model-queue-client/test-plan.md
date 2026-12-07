@@ -57,3 +57,12 @@
 - 取消态（`CancelledError`）下 `finally`：跳过 await 直接返回，避免拖慢中断；用例用 `task.cancel()` 驱动。
 - `base_url` 无法推导（非 http(s)）：tracker 降级为"不追踪"，不发 cancel。
 - `api_key` 为空：不发 cancel（服务端必然 401/403），只记日志。
+
+## 追加：旧新帧形态与 ACP 原样透传（2026-12-04）
+
+| 验收标准 | 测试用例 | 层次 |
+|---|---|---|
+| 旧、新位置帧均能吸收 | 真实 SSE 分别传 `choices: null`、`choices: []`、仅含空 delta；断言回复与 usage 正常 | 端到端（真实 SDK 解析） |
+| 只有无输出 delta 才识别为排队帧 | 单元覆盖 role-only / 空普通字段；空 reasoning 值作为重放标记保留为数据帧，非空文本、推理、工具调用、finish reason 也保持下传 | 单元 + guard 层 |
+| 真实网关扩展字段到达 ACP | 用真实 SSE 帧驱动 `ChatCompletionsClient`，经 observer、publisher、ACP server 后精确断言 QUEUED / RUNNING 的 `model_extra` 网关字段；SDK 声明字段如 `choices` 不属于 raw 透传集合 | 端到端（真实 SDK + ACP publisher） |
+| 排队日志可追溯 | 重复位置在 detail INFO 留痕、主日志只在位置变化时 INFO；放行/拒绝写入主日志 | 日志捕获 |

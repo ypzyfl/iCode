@@ -135,6 +135,9 @@ from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
 from chrys.orchestration.engine.run.attachments import replace_image_mentions_with_paths
 from chrys.orchestration.engine.workspaces import WORKSPACE_REFERENCE_MISSING
 from chrys.orchestration.workdir_migration import MIGRATION_NOTICE
+
+# AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card (verdict source of truth)
+from chrys.service.aixcoding.gateway_status.codes import verdict_for
 from chrys.service.approval.policy import ApprovalMode
 from chrys.service.mutations.types import FileHashDiff
 from chrys.service.profiles.models.schema import DEFAULT_MAX_CONTEXT_TOKENS
@@ -2408,14 +2411,24 @@ class BackendEventHandler:
         )
         s.debug("Retry", f"{event.message} ({event.attempt}/{event.max_attempts})")
 
-    # AIxCoding queue-progress: TUI handler
+    # AIxCoding queue-progress: TUI handler (the event class lives in the customization package)
     async def on_queue_status(self, event: GatewayQueueStatus) -> None:
         """Show the gateway's queue position, and drop it once the queue lets the request through."""
         if (event.session_id or "") != self._ui().chat_session_id():
             return
+        # AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card.
+        # A QUEUE_FULL refusal means the retried request did NOT queue again, and
+        # on_retry re-shows the card with the same gateway message moments later —
+        # dropping it here would flicker. A terminal refusal still yields below.
+        if event.rejected is not None and verdict_for(event.rejected, None).retryable:
+            return
         # A release is still applied when the turn already ended: dropping a note is always safe.
         if event.position >= 0 and (not self.agent_running or self._predates_active_run(event)):
             return
+        # AIxCoding llm-status-code-adaptation: a queue frame ends the retry
+        # wait — the retried request queued again (or was released), so the
+        # retry card yields and the queue note takes over.
+        await self._ui().drop_retry_note()
         self._ui().show_queue_status(event.position, event.queue_size)
 
 

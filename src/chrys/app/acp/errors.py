@@ -79,6 +79,14 @@ def failure_fields(
     of Chrys's own checks, whose ``code`` and ``message`` say it all). A retry
     notice leaves ``retryable`` out: it is being retried whatever the verdict
     (a context overflow is resent once after compacting).
+
+    AIxCoding gateway status: a gateway-sourced failure also carries the
+    desktop wire contract's ``httpStatus`` (the unified numeric status),
+    ``providerCode`` (the gateway's string errCode) and ``requestId`` (its
+    traceId), each omitted when unknown — the desktop reads them as-is. The
+    fields are gateway-scoped: only a failure the gateway adapter translated
+    (whose carrier always names an errCode) emits them, so another provider's
+    HTTP status never shows up here.
     """
     fields: dict[str, Any] = {
         "kind": str(facts.kind) if facts is not None else None,
@@ -86,6 +94,16 @@ def failure_fields(
         "statusCode": facts.status_code if facts is not None else None,
         "hint": english_hint(display_message, display_hint) if facts is not None else None,
     }
+    # AIxCoding gateway status: emit desktop contract fields (src/chrys/service/aixcoding/gateway_status)
+    if facts is not None and facts.err_code:
+        if isinstance(facts.status_code, int) and 100 <= facts.status_code < 600:
+            fields["httpStatus"] = facts.status_code
+        if len(facts.err_code) <= 64:
+            fields["providerCode"] = facts.err_code
+        if isinstance(facts.trace_id, str) and 0 < len(facts.trace_id) <= 128:
+            # Same rule as the errCode: overlong values are dropped, never
+            # truncated into an id the desktop cannot correlate.
+            fields["requestId"] = facts.trace_id
     if not with_retryable:
         del fields["retryable"]
     return fields

@@ -66,6 +66,11 @@ class GatewayQueueStatus(Event):
     rejected: str | None = None
     reject_message: str | None = None
     trace_id: str | None = None
+    raw: dict[str, Any] | None = None
+    """Gateway-owned ``model_extra`` fields survive the SDK parser and are
+    forwarded unchanged to ACP. SDK-declared fields (such as ``choices``) are
+    parsed separately and are not part of this payload; ``None`` means there
+    were no gateway extension fields to forward."""
 
 
 def make_queue_status_publisher(bus: Any, session_id: str | None) -> Callable[[Any], Awaitable[None]]:
@@ -86,6 +91,7 @@ def make_queue_status_publisher(bus: Any, session_id: str | None) -> Callable[[A
                 rejected=status.rejected,
                 reject_message=status.reject_message,
                 trace_id=status.trace_id,
+                raw=getattr(status, "raw", None),
             )
         )
 
