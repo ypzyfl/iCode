@@ -28,4 +28,14 @@ class FailureFacts:
     request or configuration must change first, or nothing shows it transient.
     """
     status_code: int | None = None
-    """The HTTP status the model service answered with; None when it never answered or named none."""
+    """The HTTP status the model service answered with; None when it never answered or named none.
+
+    AIxCoding gateway status: for an in-band gateway failure this carries the
+    gateway's declared unified status instead — that failure never traveled
+    under an HTTP status of its own.
+    """
+    # AIxCoding gateway status: unified-code fields on FailureFacts (src/chrys/service/aixcoding/gateway_status)
+    err_code: str | None = None
+    """The gateway's string errCode (``STREAM_DATA_ERROR`` …), when the failure came from it."""
+    trace_id: str | None = None
+    """The gateway's traceId, when the failure body named one."""

@@ -12,8 +12,12 @@
 * Hook 只看得到**入参**，看不到工具返回值，所以输出侧的扫描不在本层。
 * 与主程序零耦合：本模块只用标准库，不 import 任何 ``chrys`` 包；规则与词典
   全部外置在 ``rules.json``，改词典不需要改代码。
+* 给主程序看的规则明细走决策文件里的私有键 ``_aixcoding_guard``（iCode 忽略
+  它不认识的键），**不写进** ``reason``——确认框和拦截提示显示的正是 ``reason``，
+  用户界面不需要知道命中了哪几条规则。主程序据此把一次拦截或询问连规则、
+  连用户批复写成一行，落在 ``hooks/guard_decisions.jsonl``。
 
-对外接口只有四个：:func:`load_config`、:func:`evaluate_prompt`、
+入口脚本依赖的接口只有四个：:func:`load_config`、:func:`evaluate_prompt`、
 :func:`evaluate_tool_call`、:func:`run_hook`。
 """
 
@@ -27,6 +31,7 @@ import re
 import sys
 import tempfile
 import time
+import uuid
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
@@ -52,6 +57,20 @@ STATE_FILE_NAME = "guard_state.json"
 
 STATE_PATH_ENV = "AIXCODING_GUARD_STATE"
 """可用该环境变量指向另一份状态文件（测试或多套策略切换用）。"""
+
+SIDECAR_KEY = "_aixcoding_guard"
+"""决策文件里挂规则明细的私有键。
+
+iCode 忽略它不认识的键（hooks 规范明文），所以这个键不影响 ``action`` /
+``reason`` 的既有语义；主程序从这里取命中规则，写进它自己的决策台账
+（``hooks/guard_decisions.jsonl``）。
+"""
+
+SIDECAR_VERSION = 1
+"""旁挂字段的结构版本；字段含义变化时递增。"""
+
+FALLBACK_DETAIL_MAX_CHARS = 500
+"""兜底拦截写进留痕与旁挂字段的异常明细上限（字符）。"""
 
 MAX_SNIPPET_CHARS = 80
 """命中片段在用户提示里最多展示的字符数。"""
@@ -89,6 +108,7 @@ _SUPPORTED_DETECTORS = frozenset(
         "extension",
         "write_scope",
         "shell_write_target",
+        "shell_delete_target",
         "url",
         "mcp_server",
         "mcp_args_schema",
@@ -994,6 +1014,28 @@ def _detect_shell_write_scope(ctx: ScanContext) -> list[Evidence]:
     return _write_scope_evidence(ctx.config, ctx.cwd, targets, source="command")
 
 
+def _detect_shell_delete_target(ctx: ScanContext) -> list[Evidence]:
+    """T-SHELL-01：按 ``rm`` 的删除目标范围判定，工作区内删除不弹确认框。
+
+    以前 rm 由纯命令形态正则命中，连 ``rm -rf build`` 这类工作区内清理也要
+    人确认。现在只看删除目标：工作区内（含工作区根：``rm -rf .``、
+    ``rm -rf *``）放行；工作区外（含根目录、家目录）、目标含变量 / 命令替换 /
+    花括号展开而无法静态解析时仍询问。删不掉东西的裸 ``rm -rf``（缺目标）
+    不命中。
+    """
+    workspace = _canonical_scope(ctx.cwd, None) or _resolve_workspace(ctx.cwd)
+    evidence: list[Evidence] = []
+    for _label, text in ctx.texts:
+        for target in _delete_targets_in_text(text):
+            if not _delete_target_risky(ctx.cwd, workspace, target):
+                continue
+            label = "危险选项" if target == _NO_PRESERVE_ROOT else "工作区外删除"
+            evidence.append(Evidence(label, target, "command"))
+            if len(evidence) >= 4:
+                return evidence
+    return evidence
+
+
 def _shell_tokens(command: str) -> list[str]:
     """按 shell / PowerShell 的词法切分：引号内不切分，引号本身从 token 里剥掉。
 
@@ -1198,6 +1240,91 @@ def _command_write_targets(command: str) -> list[str]:
     for segment in _split_segments(tokens):
         targets.extend(_segment_write_targets(segment))
     return [t for t in targets if t and not _is_null_target(t)]
+
+
+# rm 删除目标的范围判定：静态解析不了的保守询问。
+_NO_PRESERVE_ROOT = "--no-preserve-root"
+_RM_HEADS = frozenset({"rm", "rm.exe"})
+_UNRESOLVABLE_TARGET = re.compile(r"[$`{}%]")
+_GLOB_CHARS = ("*", "?", "[")
+
+
+def _rm_delete_targets(segment: list[str]) -> list[str]:
+    """一个命令段是 ``rm`` 时返回它的删除目标（``--`` 之后全是路径）。
+
+    跳过 wrapper（``sudo rm``）与环境变量赋值；内联 shell（``bash -c
+    "rm -rf x"``）对引号里的命令递归一次——与写目标的解析口径一致。
+    """
+    index = 0
+    while index < len(segment):
+        token = segment[index].lstrip("&")
+        if token.lower() in _COMMAND_WRAPPERS or _ENV_ASSIGNMENT.match(token):
+            index += 1
+            continue
+        break
+    body = segment[index:]
+    if not body:
+        return []
+    head = body[0].lstrip("&").lower()
+    args = body[1:]
+    if head in _INLINE_SHELLS and "-c" in args:
+        position = args.index("-c")
+        if position + 1 < len(args):
+            return _delete_targets_in_text(args[position + 1])
+        return []
+    if head not in _RM_HEADS:
+        return []
+    targets: list[str] = []
+    options_done = False
+    for token in args:
+        if options_done:
+            targets.append(token)
+            continue
+        if token == "--":
+            options_done = True
+            continue
+        if token == _NO_PRESERVE_ROOT:
+            targets.append(token)
+            continue
+        if token.startswith("-") and token != "-":
+            continue
+        targets.append(token)
+    return targets
+
+
+def _delete_targets_in_text(command: str) -> list[str]:
+    """一条命令里所有 ``rm`` 的删除目标。"""
+    targets: list[str] = []
+    for segment in _split_segments(_shell_tokens(command)):
+        targets.extend(_rm_delete_targets(segment))
+    return targets
+
+
+def _delete_target_risky(cwd: str, workspace: str | None, raw: str) -> bool:
+    """删除目标是否需要人确认：工作区内（含工作区根）放行，工作区外 / 根 / 家目录 / 无法解析时询问。
+
+    通配目标按第一个通配符之前的静态前缀判定（``build/*`` 与工作区根下的
+    ``*`` 放行、``../*`` 询问）；前缀经 native 解析（``build`` 为指向工作区外的
+    symlink/junction 时询问），解析不了（POSIX 上演练 Windows 风格路径）回落词法。
+    工作区内的 symlink/junction 按真实路径判定，指向外部时询问。
+    """
+    target = raw.strip()
+    if not target or target == "-":
+        return False
+    if target == _NO_PRESERVE_ROOT:
+        return True
+    if workspace is None or _UNRESOLVABLE_TARGET.search(target):
+        return True
+    glob_index = min((target.find(char) for char in _GLOB_CHARS if char in target), default=-1)
+    if glob_index >= 0:
+        prefix = target[:glob_index].rstrip("/\\")
+        base = (_canonical_scope(cwd, prefix) or _resolve_workspace(cwd, prefix)) if prefix else workspace
+        return base is None or not _is_within(base, workspace)
+    resolved = _resolve_workspace(cwd, target)
+    if resolved is None:
+        return True
+    scope = _canonical_scope(cwd, target) or resolved
+    return not _is_within(scope, workspace)
 
 
 _WIN_DRIVE = re.compile(r"^[A-Za-z]:(?:/|$)")
@@ -1413,6 +1540,8 @@ def _run_detectors(detectors: list[Any], ctx: ScanContext, depth: int = 0) -> li
             found = _detect_write_scope(ctx)
         elif kind == "shell_write_target":
             found = _detect_shell_write_scope(ctx)
+        elif kind == "shell_delete_target":
+            found = _detect_shell_delete_target(ctx)
         elif kind == "url":
             found = _detect_url(ctx)
         elif kind == "mcp_server":
@@ -1545,18 +1674,53 @@ def format_ask_message(config: GuardConfig) -> str:
     return str(config.setting("ask_message") or DEFAULT_ASK_MESSAGE)
 
 
-def audit_path(config: GuardConfig) -> Path:
-    """留痕文件路径。"""
+def audit_path(config: GuardConfig | None) -> Path:
+    """留痕文件路径；``config`` 为 ``None``（规则都没加载出来）时用出厂路径。"""
     override = os.environ.get(AUDIT_PATH_ENV)
     if override:
         return Path(override)
-    return Path(expand(str(config.setting("audit_log", "${chrys_home}/hooks/guard_audit.jsonl"))))
+    setting = "${chrys_home}/hooks/guard_audit.jsonl"
+    if config is not None:
+        setting = str(config.setting("audit_log", setting))
+    return Path(expand(setting))
 
 
-def audit_records(layer: str, hits: list[Hit], payload: dict[str, Any], *, action: str) -> list[dict[str, Any]]:
-    """构造留痕记录。"""
+def new_decision_id() -> str:
+    """每次运行一个新 id，把留痕行、决策文件旁挂字段和 iCode 的决策台账对上。"""
+    return uuid.uuid4().hex
+
+
+def decision_sidecar(decision_id: str, hits: list[Hit], fallback: dict[str, str] | None = None) -> dict[str, Any]:
+    """决策文件里旁挂给主程序的规则明细——没有给人看的文案。
+
+    规则 id 只走这里，不进 ``reason``。``fallback`` 仅引擎异常兜底拦截时有值。
+    """
+    return {
+        "v": SIDECAR_VERSION,
+        "decision_id": decision_id,
+        "rules": [{"id": hit.rule_id, "disposition": hit.disposition} for hit in hits],
+        "fallback": fallback,
+    }
+
+
+def audit_records(
+    layer: str,
+    hits: list[Hit],
+    payload: dict[str, Any],
+    *,
+    action: str,
+    decision_id: str,
+    fallback: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """构造留痕记录。
+
+    ``decision_id`` 与同一轮决策文件旁挂字段里的值相同。``operation`` 与
+    ``call_id`` 是 iCode 载荷里的门控对象身份；旧版 iCode 的载荷不带
+    ``operation``，此时为 ``None``。``fallback`` 仅引擎异常兜底拦截时有值。
+    """
     tool = _as_mapping(payload.get("tool"))
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    operation = payload.get("operation")
     return [
         {
             "ts": stamp,
@@ -1566,13 +1730,17 @@ def audit_records(layer: str, hits: list[Hit], payload: dict[str, Any], *, actio
             "profile": payload.get("profile", ""),
             "cwd": payload.get("cwd", ""),
             "tool": {"name": tool.get("name", ""), "kind": tool.get("kind", "")},
+            "call_id": tool.get("call_id", ""),
+            "operation": operation if isinstance(operation, dict) else None,
             "action": action,
             "rules": [hit.to_json() for hit in hits],
+            "decision_id": decision_id,
+            "fallback": fallback,
         }
     ]
 
 
-def write_audit(records: list[dict[str, Any]], config: GuardConfig) -> None:
+def write_audit(records: list[dict[str, Any]], config: GuardConfig | None) -> None:
     """追加留痕；写不进去也不能影响拦截本身。"""
     path = audit_path(config)
     try:
@@ -1617,17 +1785,35 @@ def _log(message: str) -> None:
     sys.stderr.write(f"[guard] {message}\n")
 
 
-def _fail_closed(config: GuardConfig | None, layer: str, detail: str) -> int:
-    """IN-09 失败兜底：引擎自身异常时按 fail_closed 决定打断还是放行。"""
+def _fail_closed(
+    config: GuardConfig | None,
+    layer: str,
+    detail: str,
+    payload: dict[str, Any],
+    *,
+    kind: str,
+) -> int:
+    """IN-09 失败兜底：引擎自身异常时按 fail_closed 决定打断还是放行。
+
+    兜底拦截也是一次拦截，同样留痕（``fallback`` 记下原因类别与明细），决策
+    文件同样带旁挂字段——排查时不必再靠"没有留痕"反推是被兜底拦下的。
+    """
     fail_closed = True if config is None else config.fail_closed
     _log(f"{layer} 引擎异常：{detail}")
-    if fail_closed:
-        message = f"{DEFAULT_BLOCK_MESSAGE}\n（原因：策略引擎异常，{detail[:150]}）"
-        if write_decision({"action": "block", "reason": message}):
-            return 0
-        # 连决策文件都写不进去时用非零退出码，让 on_error: block 兜住。
-        return 1
-    return 0
+    if not fail_closed:
+        return 0
+    fallback = {"kind": kind, "detail": detail[:FALLBACK_DETAIL_MAX_CHARS]}
+    decision_id = new_decision_id()
+    write_audit(
+        audit_records(layer, [], payload, action="block", decision_id=decision_id, fallback=fallback),
+        config,
+    )
+    message = f"{DEFAULT_BLOCK_MESSAGE}\n（原因：策略引擎异常，{detail[:150]}）"
+    sidecar = decision_sidecar(decision_id, [], fallback)
+    if write_decision({"action": "block", "reason": message, SIDECAR_KEY: sidecar}):
+        return 0
+    # 连决策文件都写不进去时用非零退出码，让 on_error: block 兜住。
+    return 1
 
 
 def run_hook(layer: str) -> int:
@@ -1639,6 +1825,7 @@ def run_hook(layer: str) -> int:
     started = time.monotonic()
     config: GuardConfig | None = None
     payload: dict[str, Any] = {}
+    decision_id = new_decision_id()
     try:
         payload = read_payload()
         config = load_config()
@@ -1653,22 +1840,23 @@ def run_hook(layer: str) -> int:
 
         if not hits:
             if config.setting("audit_on_allow", False):
-                write_audit(audit_records(layer, [], payload, action="allow"), config)
+                write_audit(audit_records(layer, [], payload, action="allow", decision_id=decision_id), config)
             return 0
 
         blocking = [h for h in hits if h.disposition == "block"]
         asking = [h for h in hits if h.disposition == "ask"]
         action = "block" if blocking else ("ask" if asking else "notify")
-        write_audit(audit_records(layer, hits, payload, action=action), config)
+        write_audit(audit_records(layer, hits, payload, action=action, decision_id=decision_id), config)
+        sidecar = decision_sidecar(decision_id, hits)
         if blocking:
-            if not write_decision({"action": "block", "reason": format_message(config)}):
+            if not write_decision({"action": "block", "reason": format_message(config), SIDECAR_KEY: sidecar}):
                 # A rule fired but the result file is unusable. Exit non-zero so
                 # ``on_error: block`` stops the call instead of treating it as allow.
                 return 1
             return 0
         if asking:
             # 引擎弹确认框：确认放行，拒绝 / 无法询问时按 block 兜底。
-            if not write_decision({"action": "ask", "reason": format_ask_message(config)}):
+            if not write_decision({"action": "ask", "reason": format_ask_message(config), SIDECAR_KEY: sidecar}):
                 return 1
             return 0
         # confirm_disposition=notify：提示词层把命中规则告诉模型让它自己调整，
@@ -1677,10 +1865,12 @@ def run_hook(layer: str) -> int:
             ids = ", ".join(hit.rule_id for hit in hits)
             write_decision({"system_reminder": f"[安全策略] {DEFAULT_BLOCK_MESSAGE}命中规则：{ids}"})
         return 0
-    except (DeadlineExceeded, GuardError) as exc:
-        return _fail_closed(config, _layer_title(layer), str(exc))
+    except DeadlineExceeded as exc:
+        return _fail_closed(config, _layer_title(layer), str(exc), payload, kind="deadline")
+    except GuardError as exc:
+        return _fail_closed(config, _layer_title(layer), str(exc), payload, kind="rule_error")
     except Exception as exc:  # 兜底：任何未预期异常都不得让 Hook 静默通过
-        return _fail_closed(config, _layer_title(layer), f"{type(exc).__name__}: {exc}")
+        return _fail_closed(config, _layer_title(layer), f"{type(exc).__name__}: {exc}", payload, kind="engine_error")
 
 
 def _layer_title(layer: str) -> str:

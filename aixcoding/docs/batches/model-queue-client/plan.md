@@ -62,3 +62,12 @@ v1.6 cancel 传输同源（verify/代理旁路，PR #154 评审 M1）。逐单�
 - design 重签完成前不进入实现（R10）。
 - 联调前需用真实 profile 核对 `base_url` 形态能否推导出 cancel 地址（design 假设 3，最大外部依赖）。
 - 2026-11-25：progress 批 v1.4 复用本批 `QueueRequestTracker.request_id` 透传 ACP `requestId`（tracker 转发时回填 `QueueStatus.request_id`），本批代码无改动；见 `../model-queue-progress/design.md` 变更单 v1.4。
+
+## 变更单：旧新排队帧兼容与 ACP 原样透传（2026-12-04）
+
+- [x] `queue_position` 同时接受 `choices: null`、空数组与仅含空 delta 的位置帧；带实际模型输出（包括作为重放标记的空 reasoning）的 chunk 保持下传。
+- [x] 排队位置变化、放行、拒绝写入主日志；每个吸收帧以 INFO 写入 detail 日志，重复位置在模块日志保持 DEBUG。
+- [x] 用真实 SSE / SDK 解析覆盖 QUEUED 与 RUNNING 帧体经 observer、事件总线到 ACP 的透传。
+- [x] 调整 `test_model_queue_frames.py` 的旧行为断言并补新帧形态测试。
+- [x] 完成本轮验证并追加 `verification.md` 证据。
+- 版本仍为 `0.38.0`；不移植 `0.35.5` 的 release bump。

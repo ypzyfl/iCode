@@ -1,0 +1,45 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+"""Client-side adaptation of the gateway's unified status codes (spec: llm-telemetry-status).
+
+The C-side LLM gateway reports every failed request with one unified numeric
+status plus a string errCode, both on the wire (``stream_error`` frames, queue
+rejections) and in its Chinese client-facing copy. Nothing upstream knows that
+vocabulary, so this package owns it: it recognises a gateway failure carried by
+a bare ``openai.APIError`` and translates it into a
+:class:`~chrys.foundation.errors.ProviderResponseError` whose kind and retry
+decision the classifier, the frontends and the ACP wire already understand.
+
+Out-of-band failures (a real 4xx/5xx HTTP answer carrying the gateway's JSON
+contract) are out of that translation's reach; :mod:`.outband` observes them
+for the detail log without touching the response.
+
+Design and evidence: ``aixcoding/docs/batches/llm-status-code-adaptation/design.md``.
+"""
+
+from __future__ import annotations
+
+from .carrier import CARRIER_ATTRIBUTE, GatewayFailure, read
+from .outband import OutbandGatewayObserver
+from .translate import translate_gateway_failure
+
+__all__ = [
+    "CARRIER_ATTRIBUTE",
+    "GatewayFailure",
+    "OutbandGatewayObserver",
+    "read",
+    "translate_gateway_failure",
+]
+
+
+def install_outband_observer() -> None:
+    """Register the out-of-band observer as the process-wide HTTP policy.
+
+    The interception framework holds a single policy slot and wraps the HTTP
+    client factory idempotently, so re-registering is harmless. No other
+    consumer registers a policy today; if one appears, registration must move
+    to a composite policy instead of overwriting it.
+    """
+    from chrys.service.aixcoding.llm_call_interception import set_http_policy
+
+    set_http_policy(OutbandGatewayObserver())

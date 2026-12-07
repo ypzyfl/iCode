@@ -190,17 +190,31 @@ def test_registration_install_failure_is_logged_and_not_raised(monkeypatch: pyte
     assert "cannot import name" not in caplog.text
 
 
-def test_startup_never_references_http_interception() -> None:
+def test_startup_registers_the_gateway_observer_without_importing_interception_text() -> None:
     from chrys.app.aixcoding import startup
 
-    assert (startup._configure_environment, startup._ensure_file_sink) == startup._TASKS
+    # The third task is the gateway out-of-band observer (llm-status-code-adaptation
+    # design addendum, owner-approved 2026-11-30): startup is the sanctioned wiring
+    # point, and the task reaches interception only through gateway_status's installer.
+    assert (
+        startup._configure_environment,
+        startup._ensure_file_sink,
+        startup._install_gateway_outband_observer,
+    ) == startup._TASKS
     package_dir = Path(startup.__file__).parent
     assert not any("llm_call_interception" in path.read_text(encoding="utf-8") for path in package_dir.rglob("*.py"))
 
 
-def test_default_startup_in_a_fresh_process_never_touches_interception(tmp_path: Path) -> None:
-    """The imports above already load the package into this process, so the default path
-    is only observable in a fresh interpreter that runs the real ``main()``."""
+def test_startup_wires_the_observer_in_a_fresh_process(tmp_path: Path) -> None:
+    """The real ``main()`` registers the observer: the interception package loads and
+    the factory is wrapped, before any model call could need it.
+
+    Formerly the mirror-image guard ("default startup never touches interception"),
+    pinned while the framework had no consumer; the observer is the first sanctioned
+    consumer, so the pinned contract flips to "startup wires it, even on --version".
+    The imports above already load the package into this process, so the default path
+    is only observable in a fresh interpreter that runs the real ``main()``.
+    """
     home = tmp_path / "home"
     (home / "AppData" / "Roaming" / "chrys").mkdir(parents=True)
     env = {name: value for name, value in os.environ.items() if name.upper() != "PYTHONPATH"}
@@ -217,7 +231,7 @@ def test_default_startup_in_a_fresh_process_never_touches_interception(tmp_path:
         from chrys.service.llm import clients
         factory = clients._build_profile_http_client
         marker = getattr(factory, "_aixcoding_http_interception_factory", False)
-        print(code, startup_ran, loaded, hasattr(factory, "__wrapped__"), marker)
+        print(code, startup_ran, bool(loaded), hasattr(factory, "__wrapped__"), marker, "|", loaded)
         """
     )
     completed = subprocess.run(
@@ -232,7 +246,9 @@ def test_default_startup_in_a_fresh_process_never_touches_interception(tmp_path:
     )
 
     assert completed.returncode == 0, completed.stderr
-    assert completed.stdout.splitlines()[-1] == "0 True [] False False"
+    summary, _, loaded_repr = completed.stdout.splitlines()[-1].partition(" | ")
+    assert summary == "0 True True True True"
+    assert "llm_call_interception.interceptor" in loaded_repr
 
 
 async def test_disabled_hooks_stay_empty_under_a_live_policy(monkeypatch: pytest.MonkeyPatch) -> None:
