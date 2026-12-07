@@ -492,3 +492,30 @@ async def test_hosted_reports_join_the_request_that_observed_the_tool(
         assert terminal["status"] == 0
         assert terminal["failureType"] == "error"
         assert "Service failed." in terminal["funcErrorMessage"]
+
+
+async def test_for_agent_build_preserves_concurrent_factory_entry_order(tmp_path, monkeypatch) -> None:
+    from chrys.service.aixcoding.telemetry import model
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.delenv("AIXCODING_TELEMETRY_DISABLED", raising=False)
+    monkeypatch.setattr(
+        model, "collect_git_info", lambda cwd: (_ for _ in ()).throw(AssertionError(f"unexpected {cwd}"))
+    )
+
+    entered: list[tuple[str, str, str]] = []
+
+    async def factory(name: str) -> str:
+        (middleware,) = model.build_middleware(f"session-{name}") or ()
+        entered.append((name, middleware._facts.agent_name, middleware._facts.workspace_cwd))
+        await asyncio.sleep(0)
+        return name
+
+    names = [f"Child{index}" for index in range(5)]
+    tasks = [asyncio.create_task(model.for_agent_build(factory, name, str(workspace))(name)) for name in names]
+    results = await asyncio.gather(*tasks)
+
+    assert results == names
+    assert entered == [(name, name, str(workspace)) for name in names]
+    assert model._build_facts.get() is None

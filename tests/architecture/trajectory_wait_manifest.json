@@ -4513,7 +4513,6 @@
         ["awaitable", "await call_next()", "unresolved"]
       ],
       "for_agent_build.create": [
-        ["thread_pool", "await asyncio.to_thread(collect_git_info, workspace_cwd)", "unresolved"],
         ["awaitable", "await factory(*args, **kwargs)", "unresolved"]
       ]
     },

@@ -60,8 +60,6 @@ def for_agent_build[**P, T](
         facts = None
         try:
             if load_settings().enabled:
-                if workspace_cwd:
-                    await asyncio.to_thread(collect_git_info, workspace_cwd)
                 facts = _BuildFacts(agent_name, workspace_cwd)
         except Exception:
             logger.debug("Telemetry build context unavailable.")
