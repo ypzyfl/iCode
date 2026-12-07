@@ -277,6 +277,68 @@ async def test_observer_sees_the_attempt_header_id() -> None:
     assert "".join(update.text or "" for update in updates) == "hi"
 
 
+async def test_gateway_extra_fields_from_real_frames_reach_acp_verbatim() -> None:
+    """SDK-recognized choices and gateway extensions take their intended paths."""
+    from chrys.app.acp.server import ChrysAcpServer
+    from chrys.kernel import Message
+    from chrys.kernel.aixcoding.queue_progress import make_queue_status_publisher
+    from chrys.service.llm.observer import WireCallObserver
+
+    class _Bus:
+        def __init__(self) -> None:
+            self.events: list[Any] = []
+
+        async def publish(self, event: Any) -> None:
+            self.events.append(event)
+
+    class _Client:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, dict[str, Any]]] = []
+
+        async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+            self.sent.append((method, params))
+
+    body = _sse(
+        'event:queue_status\ndata:{"choices":[],"type":"queue_status","status":"QUEUED","position":2,'
+        '"queueSize":5,"traceId":"trace-1"}',
+        'event:queue_status\ndata:{"type":"queue_status","status":"RUNNING","traceId":"trace-1"}',
+        CHUNK % "hi",
+        "data: [DONE]",
+    )
+    bus = _Bus()
+    publisher = make_queue_status_publisher(bus, "s1")
+    client = await _client(body, observer=WireCallObserver(on_queue_status=publisher))
+    try:
+        stream = client._open_stream(messages=[Message("user", ["hi"])], options={})
+        _ = [update async for update in stream]
+    finally:
+        await client.aclose()
+
+    acp_client = _Client()
+    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server.on_connect(acp_client)  # type: ignore[arg-type]
+    for event in bus.events:
+        await server._handle_turn_event("fallback", event, None)  # type: ignore[arg-type]
+
+    assert acp_client.sent == [
+        (
+            "queue_status",
+            {
+                "sessionId": "s1",
+                "type": "queue_status",
+                "status": "QUEUED",
+                "position": 2,
+                "queueSize": 5,
+                "traceId": "trace-1",
+            },
+        ),
+        (
+            "queue_status",
+            {"sessionId": "s1", "type": "queue_status", "status": "RUNNING", "traceId": "trace-1"},
+        ),
+    ]
+
+
 class _RecordingWriter:
     def __init__(self) -> None:
         self.lines: list[tuple[Any, ...]] = []
