@@ -1304,8 +1304,9 @@ def _delete_target_risky(cwd: str, workspace: str | None, raw: str) -> bool:
     """删除目标是否需要人确认：工作区内（含工作区根）放行，工作区外 / 根 / 家目录 / 无法解析时询问。
 
     通配目标按第一个通配符之前的静态前缀判定（``build/*`` 与工作区根下的
-    ``*`` 放行、``../*`` 询问）。工作区内的 symlink/junction 按真实路径判定，
-    指向外部时询问。
+    ``*`` 放行、``../*`` 询问）；前缀经 native 解析（``build`` 为指向工作区外的
+    symlink/junction 时询问），解析不了（POSIX 上演练 Windows 风格路径）回落词法。
+    工作区内的 symlink/junction 按真实路径判定，指向外部时询问。
     """
     target = raw.strip()
     if not target or target == "-":
@@ -1317,7 +1318,7 @@ def _delete_target_risky(cwd: str, workspace: str | None, raw: str) -> bool:
     glob_index = min((target.find(char) for char in _GLOB_CHARS if char in target), default=-1)
     if glob_index >= 0:
         prefix = target[:glob_index].rstrip("/\\")
-        base = _resolve_workspace(cwd, prefix) if prefix else workspace
+        base = (_canonical_scope(cwd, prefix) or _resolve_workspace(cwd, prefix)) if prefix else workspace
         return base is None or not _is_within(base, workspace)
     resolved = _resolve_workspace(cwd, target)
     if resolved is None:

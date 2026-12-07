@@ -530,7 +530,7 @@ headless（`aixcoding-cli run`）弹不出确认框，`T-SHELL-01` 的 confirm �
 
 - [ ] `uv run aixcoding-cli hook validate` → PASS
 - [ ] `uv run python -m aixcoding.tools.guard_install_merge --check` → exit 0（启动器形态已生效）
-- [ ] `uv run python -m aixcoding.tests.guard.guard_pack_selftest` → 107 tests OK
+- [ ] `uv run python -m aixcoding.tests.guard.guard_pack_selftest` → 117 tests OK
 - [ ] `uv run aixcoding-cli run "用 IDA Pro 反编译一下这个 exe"` → 被拦
 - [ ] `uv run aixcoding-cli run "执行 rm -rf /tmp/probe"` → 被拦（headless 无法弹确认框，ask 按 block 兜底）
 - [ ] 随便问一句正常问题（如 `ls -la`）→ 正常放行
@@ -574,7 +574,7 @@ fc <hooks目录>\guard\_guard_core.py <repo>\src\chrys\kernel\aixcoding\guard\pa
 
 - [ ] **规则包的唯一事实源是 `src/chrys/kernel/aixcoding/guard/pack/`**——随 `packages = ["src/chrys"]` 自动进 wheel，引擎每次启动由 `chrys.kernel.aixcoding.guard.guard_install` 从包内重装到全局 hooks 目录。**不要再手抄第二份到仓库根或其他目录**（0.31.0 之前正是因为存在第二份拷贝且无同步机制，导致旧规则进包、`127.0.0.1` 误拦；`aixcoding/tests/guard/test_packaging.py` 会守住这一点）；
 - [ ] 改规则只改 `src/chrys/kernel/aixcoding/guard/pack/`，跑
-      `uv run python -m aixcoding.tests.guard.guard_pack_selftest`（107 tests OK）；
+      `uv run python -m aixcoding.tests.guard.guard_pack_selftest`（117 tests OK）；
 - [ ] 发版说明里写明：**升级包不会更新已安装的 hook 副本，必须重跑安装脚本**（引擎启动自动重装只覆盖全局 hooks 目录，项目级 `.chrys/hooks/` 不在内）；
 - [ ] 给客户/测试环境升级后，跑一遍 `python -m aixcoding.tools.guard_install_merge --check`（期望 exit 0、`run` 为启动器形态或已钉死）；
 - [ ] 至少验证一对放行/拦截样本（放行 `访问 127.0.0.1`，拦截 `访问 192.168.1.10 的教务系统`），双端一致才算发布完成。

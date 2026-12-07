@@ -146,3 +146,21 @@ origin/main_aixcoding_cli...HEAD` 的 6 个文件全部为定制路径（`src/ch
 未跑（如实标注）：`scripts/chrys_test.py` 全量/智能套件、`uv build` 与 wheel 隔离安装冒烟、
 `verify_guard_deployed.py` 端到端部署验证——本次未改规则包资产形态、未改安装器与 wire 契约，
 仅规则判定与文档。CI 结论以 PR checks 为准。
+
+### 2026-12-07 第二 AI 评审修复（F1/F2/F3）
+
+第二 AI 评审（GLM，见 `self-review.md` 同日记录）发现 blocker 1（`rm -rf build/*` 的
+glob 前缀未走 native 解析，junction 指向工作区外时被词法误放行）+ suggestion 2，责任人
+拍板一并修复：
+
+| # | 命令 | 结果 |
+|---|---|---|
+| 1 | `uv run python -m aixcoding.tests.guard.guard_pack_selftest` | `Ran 117 tests in 5.8s` / `OK (skipped=1)`（POSIX 词法回落路径无回归） |
+| 2 | `uv run python -m pytest aixcoding/tests/guard -n0 -q`（新增 junction+glob 用例与工作区内对照） | `94 passed, 2 skipped in 17.78s` |
+| 3 | `uv run ruff check --no-fix` + `ruff format --check`（改动路径） | `All checks passed!` / `13 files already formatted` |
+| 4 | `uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` | 三平台均 `All checks passed!` |
+| 5 | `uv run python aixcoding/tools/gen_customizations.py --strict` | `check OK — 146 registration row(s) / 0 warning(s)` |
+| 6 | `uv run python aixcoding/tools/check_docs.py` | `OK` |
+
+修复前新用例红（junction 指向工作区外、`rm -rf link/*` 被词法放行），修复后绿；
+工作区内对照用例锁住通配删除未一刀切回询问。
