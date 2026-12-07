@@ -455,7 +455,11 @@ async def test_the_ledger_is_created_owner_only(ledger: _Ledger) -> None:
     assert (ledger.path.stat().st_mode & 0o777) == 0o600
 
 
-async def test_threads_writing_at_once_leave_every_line_whole(ledger: _Ledger) -> None:
+async def test_threads_writing_at_once_leave_every_line_whole(ledger: _Ledger, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 这例赌的是"行不丢、不被切碎"，不是"等不到 2 秒就放弃一行"：并行负载下 4 个写者
+    # 抢同一把锁，生产的两秒预算会被吃光，属设计内的放弃策略，不该让本例如实报告成失败。
+    monkeypatch.setattr(decisions, "LOCK_TIMEOUT_SECONDS", 60.0)
+
     def write(thread: int) -> None:
         for index in range(LINES_PER_WRITER):
             decisions._append(ledger.path, json.dumps({"thread": thread, "index": index}))
@@ -475,6 +479,7 @@ async def test_processes_writing_at_once_leave_every_line_whole(ledger: _Ledger)
         "import json, sys\n"
         "from pathlib import Path\n"
         "from chrys.kernel.aixcoding.guard import decisions\n"
+        "decisions.LOCK_TIMEOUT_SECONDS = 60.0  # 子进程同样只赌行完整，不与两秒放弃策略赛跑\n"
         "target = Path(sys.argv[1])\n"
         "for index in range(int(sys.argv[2])):\n"
         "    decisions._append(target, json.dumps({'process': sys.argv[3], 'index': index}))\n"
@@ -500,6 +505,54 @@ async def test_processes_writing_at_once_leave_every_line_whole(ledger: _Ledger)
     assert sorted((int(line["process"]), line["index"]) for line in lines) == [
         (process, index) for process in range(WRITERS) for index in range(LINES_PER_WRITER)
     ]
+
+
+async def test_a_lock_file_that_refuses_to_open_is_tried_again(
+    ledger: _Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows 上别的进程创建/关闭那个 .lock 时，os.open 会瞬时 PermissionError；它发生在
+    # FileLock 自己的超时循环之前，白等一场也等不到，所以要重试而不是丢行。
+    real = decisions.FileLock
+    refusals = 2
+    attempts: list[int] = []
+
+    class _Flaky:
+        def __init__(self, path: Path, *, timeout: float) -> None:
+            attempts.append(1)
+            if len(attempts) <= refusals:
+                raise PermissionError(13, "Permission denied", str(path))
+            self._lock = real(path, timeout=timeout)
+
+        def __enter__(self) -> _Flaky:
+            self._lock.__enter__()
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            self._lock.__exit__(*exc)
+
+    monkeypatch.setattr(decisions, "FileLock", _Flaky)
+    monkeypatch.setattr(decisions, "LOCK_OPEN_RETRY_SECONDS", 0.0)
+
+    await _run_ended("blocked", _result({"action": "block"}), operation=_tool_operation())
+
+    assert len(attempts) == refusals + 1
+    (line,) = ledger.lines()
+    assert line["decision"] == "block"
+
+
+async def test_a_lock_file_that_never_opens_loses_the_line_without_raising(
+    ledger: _Ledger, monkeypatch: pytest.MonkeyPatch, detail_log: _Capture
+) -> None:
+    def refuse(path: Path, *, timeout: float) -> None:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(decisions, "FileLock", refuse)
+    monkeypatch.setattr(decisions, "LOCK_OPEN_RETRY_SECONDS", 0.0)
+
+    await _run_ended("blocked", _result({"action": "block"}), operation=_tool_operation())  # 不抛
+
+    assert ledger.lines() == []
+    assert [record.levelno for record in detail_log.records] == [logging.WARNING]
 
 
 @pytest.mark.parametrize("obstacle", ["ledger_is_a_directory", "parent_is_a_file"])

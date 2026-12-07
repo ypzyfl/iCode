@@ -36,6 +36,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -71,6 +72,18 @@ TEXT_MAX_BYTES = 256 * 1024
 
 LOCK_TIMEOUT_SECONDS = 2.0
 """How long a writer waits for the ledger's lock; past it the line is given up, never the turn."""
+
+LOCK_OPEN_ATTEMPTS = 5
+"""How many times a lock file that refuses to open for a moment is tried before the line is given up.
+
+``FileLock`` opens the ``.lock`` file *before* its timeout applies, so an instant
+``PermissionError`` there (Windows denies the open now and then while another process
+creates or releases that file) would end the line without any waiting. Too rare to show
+up in a probe, common enough across many iCode processes to matter for a ledger.
+"""
+
+LOCK_OPEN_RETRY_SECONDS = 0.02
+"""Between those tries: long enough for the other process's create or close to land."""
 
 _KEPT_ASKS_MAX = 64
 """Asks kept until their answer; the oldest go first past it."""
@@ -218,7 +231,13 @@ def _keep(run_id: str, record: dict[str, Any]) -> None:
 
 
 def _operation_content(operation: HookOperation | None) -> dict[str, Any] | None:
-    """What the hooks checked — the prompt in full, or a tool call's arguments — within the text cap."""
+    """What the hooks checked — the prompt in full, or a tool call's arguments — within the text cap.
+
+    A tool call's arguments are the version the hook that blocked or asked actually
+    checked: a hook earlier in the same pass may have rewritten them, and
+    ``HookOperation`` takes each new version on as the pass goes
+    (``HookManager._run_blocking_passes``), so the two agree by the time a run ends.
+    """
     if operation is None:
         return None
     if operation.subject == "input":
@@ -341,11 +360,28 @@ def _append(path: Path, text: str) -> None:
     data = (text + "\n").encode("utf-8", "backslashreplace")
     if not path.parent.is_dir():
         ensure_owner_only_directory(path.parent)
-    with FileLock(path.with_name(path.name + ".lock"), timeout=LOCK_TIMEOUT_SECONDS):
-        handle = secure_open_owner_only_append(path)
+    _append_locked(path, data)
+
+
+def _append_locked(path: Path, data: bytes) -> None:
+    """*data* appended under the ledger's lock, retrying a lock file that refuses to open for a moment.
+
+    Past :data:`LOCK_OPEN_ATTEMPTS` tries the failure goes out as it came: ``note`` reports the
+    lost line on the detail log, as it does for any other reason the line cannot be written.
+    """
+    lock = path.with_name(path.name + ".lock")
+    for attempt in range(LOCK_OPEN_ATTEMPTS):
         try:
-            view = memoryview(data)
-            while view:
-                view = view[os.write(handle.fd, view) :]
-        finally:
-            os.close(handle.fd)
+            with FileLock(lock, timeout=LOCK_TIMEOUT_SECONDS):
+                handle = secure_open_owner_only_append(path)
+                try:
+                    view = memoryview(data)
+                    while view:
+                        view = view[os.write(handle.fd, view) :]
+                finally:
+                    os.close(handle.fd)
+            return
+        except PermissionError:
+            if attempt + 1 == LOCK_OPEN_ATTEMPTS:
+                raise
+            time.sleep(LOCK_OPEN_RETRY_SECONDS)
