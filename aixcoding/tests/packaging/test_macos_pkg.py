@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Check macOS package staging and real CD scripts; never build/install locally."""
+"""Check macOS package staging and release-installer workflow checks; never build/install locally."""
 
 from __future__ import annotations
 

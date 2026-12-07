@@ -40,3 +40,16 @@
 已快进到远端 f6a2d2d1，保留责任人本人填写的签认。远端已修正路径比较；本地只补 Windows 测试中的 POSIX 权限模拟，覆盖 chmod、复制与符号链接能力，生产权限检查不变。增加 0644 反例；模拟 Windows 权限丢失和无元数据复制先失败后通过。独立增量复核无 blocker。
 
 最新验证：packaging 142 passed；完整定制 1267 passed/47 skipped；文档闭环、Ruff 检查和格式检查通过。实际 Windows CI 需提交推送后确认；尚未运行真实安装包流水线。
+
+## 2026-12-07 PR #159 Peer Review 修复验证
+
+针对 PR #159 Peer Review 的 B1/B2/C2/C4/C6 修复：
+- B1 差异说明：此前 `test_release_installers.py` 的 `_shell()` 硬编码 `parents[1] / "bin/bash.exe"`，在标准 `Git\cmd\git.exe` 布局的 CI runner 上 142 项全绿，但在 `Git\ucrt64\bin\git.exe` 等非标准布局的 Windows 主机上会导致 36 项 `test_actual_*` 真实 shell 测试因 `WinError 2` 失败（106 passed + 36 failed = 142）。现改为 `_find_windows_bash()` 逐级探测 `bin/bash.exe` / `usr/bin/bash.exe` 并在排除 WSL `System32\bash.exe` 后回退 `shutil.which("bash")`，同时新增 4 项 Windows Git 布局单元测试覆盖 `Git\cmd`、`Git\ucrt64`（`bin`/`usr/bin`）、自定义 PATH 与 WSL shim 排除场景。
+- 本机（macOS）在独立 worktree（基线 `a0529a56`，HEAD `04c529b2`）实际执行：
+  - `PYTHONPATH=src pytest aixcoding/tests/packaging -n0 -q`：`146 passed in 3.44s`（原 142 + 新增 4 项布局测试）。
+  - `ruff check --no-fix` & `ruff format --check`（3 个修改测试文件）：`All checks passed! 3 files already formatted`。
+  - `python aixcoding/tools/check_docs.py --closure`：`OK`（33 ADR / 54 design / 53 self-review）。
+  - `python aixcoding/tools/gen_customizations.py --strict`：`OK`（131 registration / 206 marker / 0 warning）。
+  - `python aixcoding/tools/check_r2_diff.py --base a0529a56`：`OK`（changed=20, upstream_changed=1）。
+  - `python aixcoding/tools/check_r3_markers.py --base a0529a56`：`OK`（upstream_changed=1, marker_checked=1）。
+- 未在本机执行：真实 Windows 宿主运行与 GitHub Actions `windows-latest` / `windows-11-arm` 实跑（推送后由 PR CI 与合并后手动触发 `v0.35.4` 验证）。

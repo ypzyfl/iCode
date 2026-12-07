@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Exercise DEB bytes and CD's actual shell blocks without executing payloads."""
+"""Exercise DEB packaging bytes and release-installer workflow checks without executing payloads."""
 
 from __future__ import annotations
 

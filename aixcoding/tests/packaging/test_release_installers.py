@@ -243,10 +243,26 @@ def test_main_cd_stays_unchanged_and_separate_flow_is_read_only():
             assert step["with"]["if-no-files-found"] == "error"
 
 
+def _find_windows_bash(which=shutil.which):
+    candidates = []
+    git = which("git")
+    if git:
+        for parent in Path(git).resolve().parents:
+            candidates.append(parent / "bin/bash.exe")
+            candidates.append(parent / "usr/bin/bash.exe")
+    bash = which("bash")
+    if bash:
+        bash_path = Path(bash).resolve()
+        if not (bash_path.parent.name.lower() == "system32" and bash_path.parent.parent.name.lower() == "windows"):
+            candidates.append(bash_path)
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    raise FileNotFoundError("Unable to locate Git Bash (bash.exe) on Windows")
+
+
 def _shell(script, root, env):
-    bash = "bash"
-    if os.name == "nt":
-        bash = str(Path(shutil.which("git")).resolve().parents[1] / "bin/bash.exe")
+    bash = _find_windows_bash() if os.name == "nt" else "bash"
     return subprocess.run(
         [bash, "-eo", "pipefail", "-c", script],
         cwd=root,
@@ -434,3 +450,36 @@ def test_cli_rejects_nonobject_metadata_without_traceback(tmp_path, metadata_val
     assert result.returncode == 1
     assert "JSON object" in result.stderr and "Traceback" not in result.stderr
     assert not (tmp_path / "outputs").exists()
+
+
+@pytest.mark.parametrize(
+    "git_rel,bash_rel",
+    [
+        ("Git/cmd/git.exe", "Git/bin/bash.exe"),
+        ("Git/ucrt64/bin/git.exe", "Git/bin/bash.exe"),
+        ("Git/ucrt64/bin/git.exe", "Git/usr/bin/bash.exe"),
+    ],
+)
+def test_find_windows_bash_handles_standard_and_ucrt64_git_layouts(tmp_path, git_rel, bash_rel):
+    git_exe = tmp_path / git_rel
+    bash_exe = tmp_path / bash_rel
+    git_exe.parent.mkdir(parents=True)
+    bash_exe.parent.mkdir(parents=True)
+    git_exe.write_bytes(b"")
+    bash_exe.write_bytes(b"")
+    resolved = _find_windows_bash(which=lambda name: str(git_exe) if name == "git" else None)
+    assert Path(resolved) == bash_exe.resolve()
+
+
+def test_find_windows_bash_falls_back_to_path_and_skips_wsl_shim(tmp_path):
+    custom_bash = tmp_path / "tools/bash.exe"
+    custom_bash.parent.mkdir(parents=True)
+    custom_bash.write_bytes(b"")
+    resolved = _find_windows_bash(which=lambda name: str(custom_bash) if name == "bash" else None)
+    assert Path(resolved) == custom_bash.resolve()
+
+    wsl_bash = tmp_path / "Windows/System32/bash.exe"
+    wsl_bash.parent.mkdir(parents=True)
+    wsl_bash.write_bytes(b"")
+    with pytest.raises(FileNotFoundError, match="Git Bash"):
+        _find_windows_bash(which=lambda name: str(wsl_bash) if name == "bash" else None)

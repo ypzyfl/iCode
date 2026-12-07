@@ -40,8 +40,21 @@ R2 申请：在 `.github/workflows/aixcoding-release-installers.yml` 的 package
 
 - 新增独立工作流、标准库辅助工具 `aixcoding/tools/release_installers.py` 和 `aixcoding/tests/packaging/test_release_installers.py`。
 - 辅助工具负责 Release 准入、精确摘要、安全读取唯一根普通文件及来源记录；不增加子进程、依赖或豁免。
-- 复用现有两个打包工具及已批准的唯一 S603 豁免；调整 `test_macos_pkg.py`、`test_deb.py`、`test_cd_release_versions.py` 的工作流断言/fixture，更新 DEB.md、MACOS-PKG.md 和本批文档。
+- 随本批引入 Linux DEB 与 macOS PKG 两个打包工具（含已批准的唯一 S603 豁免）及 Windows Setup 脚本，并配套 `test_macos_pkg.py`、`test_deb.py`、`test_release_installers.py`、`smoke.ps1`、`DEB.md`、`MACOS-PKG.md` 和本批文档。
 - 选择独立流隔离安装验证，当前不直接接主 CD，也不生成开发版安装包。GitHub 调度放工作流，处理逻辑放定制工具（R1）；保留并行遥测改动。
+
+## 备选方案对比
+
+| 方案 | 优点 | 缺点 | 升级冲突面（文件数×行数×耦合度，R1） | 结论 |
+|---|---|---|---|---|
+| 方案 A：独立手动 workflow（`aixcoding-release-installers.yml`）+ 只读权限 + 仅上传 Actions Artifacts | 与主 CD 和 Release 附件完全隔离，验证失败零发布风险；逻辑外置定制目录 | 验证通过后接入主 CD 需另立批次 | 1 个 fork 独有 workflow（139 行），上游 `cd.yml` 0 行改动、低耦合 | **采纳** |
+| 方案 B（旧分支方案）：直接改上游 `.github/workflows/cd.yml` 并自动上传 Release 附件 | 少一套独立工作流 | 打包/试装风险直接进入主发布链路，且随上游 `cd.yml` 演进冲突频繁 | 修改上游 `cd.yml`（约 94+ 行），高耦合 | **否决** |
+| 方案 C：dev/test 预发布版本也生成安装包 | 提前在测试版演练 | 放大 Runner 耗时与失败面，且与“仅正式版产包”业务口径冲突 | 同方案 A/B，但触发频率显著增加 | **否决** |
+
+**R12 迁移重审结论（目标基线下是否有比旧实现更好的方案）**：
+- **结构**：将 Release 准入、摘要校验、安全解包与各平台打包/试装脚本全部收敛至 `aixcoding/tools/` 与 `aixcoding/release/`，workflow 仅留薄调度壳。
+- **挂点**：目标基线 `main_aixcoding_cli` 无旧接线，相较源分支（`feat/main_aixcoding_cli_0.38.0_zzz`）直接改 `cd.yml`，改为独立 `workflow_dispatch` 入口并收窄为 `contents: read` + 仅上传 Artifacts。
+- **上游行数**：上游 `cd.yml` 改动从约 94+ 行降为 0 行，仅新增 1 个 fork 独有 workflow 文件（139 行）。结论：**当前独立验证流在三维度均优于旧实现，不平移旧分支对 `cd.yml` 的直接接线。**
 
 ## 上游改动清单（R2）
 
@@ -58,6 +71,12 @@ R2 申请：在 `.github/workflows/aixcoding-release-installers.yml` 的 package
 原工作区94行接线已逆向撤出；新分支不迁入旧两批文档及登记，仅保留下列独立流定制点。其余遥测、版本及主CD变更不带入。
 
 责任人于2026-12-04明确批准 PKG 工具唯一调用处 S603 豁免。理由：原生命令固定 allowlist、sudo仅installer、无shell、参数已校验；动态参数仍触发静态规则。只保留这一行理由及本设计指向，不新增依赖或其他豁免。
+
+## 对上游隐式行为的假设
+
+1. **正式 Release 离线包命名模式**：上游 `cd.yml` 产出的六平台离线包固定按 `aixcoding-cli-<version>-<target>.{tar.gz,zip}` 命名（Linux/macOS 为 `tar.gz` 优先，Windows 为 `zip`） → `release_installers.py` 按版本与目标架构精确匹配资产名与 asset ID → 若上游调整命名规则，`plan` 阶段立即报错中止，不会误用或静默跳过资产。
+2. **`SHA256SUMS.txt` 清单格式**：上游 `cd.yml` 生成的 `SHA256SUMS.txt` 遵循 `sha256sum` 两空格分隔格式（`<64位hex>  <filename>` 或 `<64位hex> *<filename>`） → `release_installers.py` 严格按行解析并核对下载包摘要 → 若格式变更或摘要不匹配，校验阶段立即失败，阻断后续打包与上传。
+3. **离线归档成员结构**：上游离线归档根级仅包含唯一普通可执行文件 `aixcoding-cli`（Windows ZIP 为 `aixcoding-cli.exe`，允许 `./` 前缀），不含符号链接、目录项或路径穿越成员 → `release_installers.py` 与 `build_deb.py` 在解包时强制校验唯一根普通文件 → 若上游改变归档内部目录层级，解包阶段立即报错失败。
 
 ## 定制点登记预告
 
