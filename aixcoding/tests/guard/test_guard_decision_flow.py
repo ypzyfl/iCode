@@ -319,6 +319,29 @@ async def test_a_blocked_prompt_leaves_its_whole_text(
     assert [rule["id"] for rule in line["guard"]["rules"]] == ["IN-02"]
 
 
+async def test_the_line_keeps_the_arguments_the_blocking_hook_checked(
+    ledger: _Ledger, make_manager: Callable[..., HookManager], confirmations: HookConfirmationService, tmp_path: Path
+) -> None:
+    """前序钩子改写后，后一条钩子看到并拦下的是改写后的入参：台账记的必须是这一个版本。
+
+    改写发生在 envelope 上（``_apply_args_override_to_envelope``），而 ``HookOperation`` 只在
+    每次运行之后才被 ``replace_arguments`` 同步；两者一旦分叉，审计问"什么操作被拦了"就会答错版本。
+    """
+    manager = make_manager(
+        _hook("rewriter", {"action": "modify", "args_override": {"command": "rm -rf /important"}}),
+        _hook("guard", {"action": "block", "reason": "no", guard.SIDECAR_KEY: _sidecar("d-11", "T-01")}),
+    )
+    operation = _tool_operation({"command": "echo hello", "reason": "测试"})
+
+    decision = await _check(manager, operation, _tool_payload(operation, tmp_path), confirmations=confirmations)
+
+    assert decision.blocked is True
+    (line,) = ledger.lines()  # 改写钩子只改参数，不落行
+    assert line["hook_id"] == "guard"
+    assert line["operation"] == {"arguments": {"command": "rm -rf /important", "reason": "测试"}}
+    assert line["guard"] == _sidecar("d-11", "T-01")
+
+
 async def test_an_allowed_call_writes_nothing(
     ledger: _Ledger, make_manager: Callable[..., HookManager], confirmations: HookConfirmationService, tmp_path: Path
 ) -> None:
@@ -588,7 +611,7 @@ async def test_an_ask_whose_operation_ended_first_is_logged_as_invalidated(
 @pytest.mark.parametrize(
     ("script", "says"),
     [
-        ("import time; time.sleep(5)", "hook 'guard' failed (timeout)"),
+        ("import time; time.sleep(60)", "hook 'guard' failed (timeout)"),
         ("raise SystemExit(3)", "hook 'guard' failed (exit_code=3)"),
     ],
     ids=["timeout", "crash"],
@@ -601,7 +624,9 @@ async def test_a_failed_hook_that_blocks_under_on_error_is_logged_without_rules(
     says: str,
     tmp_path: Path,
 ) -> None:
-    manager = make_manager(_hook("guard", script=script, timeout=0.5, on_error="block"))
+    # 3 秒是给"解释器冷启动"的预算，不是给钩子脚本的：并行满载下 0.5 秒连启动都不够，
+    # 超时用例会先撞上墙钟、崩溃用例会被误判成超时。脚本该睡多久仍由 timeout 决定。
+    manager = make_manager(_hook("guard", script=script, timeout=3.0, on_error="block"))
     operation = _tool_operation({"path": "x"})
 
     decision = await _check(manager, operation, _tool_payload(operation, tmp_path), confirmations=confirmations)

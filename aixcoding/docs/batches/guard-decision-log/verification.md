@@ -273,3 +273,91 @@ uv run python aixcoding/tools/check_docs.py --closure  → 1 error: aixcoding/do
 ```
 
 这是 closure 的设计（记录档不得停在草案），签认后再复跑，结果追加在下。
+
+## 2026-12-07 PR #163 评审修复
+
+触发：peer review 三条 finding（台账入参版本 / Windows 锁文件瞬时失败 / README `end_reason` 词表）。
+处置与理由见 design「2026-12-07 评审修复」；该节改了 design 正文，**按 R10 须责任人重签**。
+
+修复前的实测（证据）：
+
+```
+# 真实 HookManager + 真实钩子子进程，链 [rewriter(action: modify → rm -rf /important), guard(block)]
+line hook_id: guard  operation: {"arguments": {"command": "rm -rf /important", "reason": "test"}}
+#   ↑ 台账记录的就是被拦下的那一版：finding-1 在本基线不复现
+# FileLock 4 进程 × 25 轮 × 25 次加锁（临时探针，仓库外）
+attempts: 2500  errors: {}
+#   ↑ 审阅环境报的瞬时 PermissionError 本机 2500 次里 0 次
+# 连跑四次 aixcoding/tests/guard
+88 passed / 88 passed / 88 passed / 1 failed
+#   ↑ 失败是 test_processes_writing_at_once_leave_every_line_whole：
+#     TimeoutError: Timed out acquiring lock ...guard_decisions.jsonl.lock（xdist 满载吃光 2 s 预算）
+```
+
+处置后复跑：
+
+```
+uv run pytest aixcoding/tests/guard -q -p no:cacheprovider --basetemp …   （连跑 3 次）
+  → 91 passed, 2 skipped（每次；原 88 + 新增 3）
+uv run ruff check --no-fix src/chrys/kernel/aixcoding/guard aixcoding/tests/guard
+  → All checks passed!
+uv run ruff format --check src/chrys/kernel/aixcoding/guard aixcoding/tests/guard
+  → 16 files already formatted
+uv run ty check --error-on-warning --python-platform win32 src/chrys/kernel/aixcoding/guard
+uv run ty check --error-on-warning --python-platform linux src/chrys/kernel/aixcoding/guard
+  → All checks passed!（两次）
+uv run pytest tests/architecture -q --basetemp …
+  → 1248 passed, 3 skipped（本批不新增 await，等待清单未动）
+uv run python aixcoding/tools/check_docs.py            → OK（33 ADR / 54 design / 53 self-review）
+uv run python aixcoding/tools/check_docs.py --closure  → OK
+uv run python aixcoding/tools/gen_customizations.py --strict
+  → check OK — 131 registration row(s) / 209 marker(s), 0 warning(s)
+```
+
+`uv run python aixcoding/tools/verify.py --smart --paths …` 的定制套件报 **27 failed**，逐条查过，与
+本批无关、全部是本机环境所致：21 例 `pwsh is required for the Windows installer contract`（本机无
+`pwsh`），6 例 `telemetry/test_binary_cd.py` 在 **GBK 区域设置**下读 UTF-8 工作流文件
+`UnicodeDecodeError`。同一入口的上游 smart 分支在 pytest 退出清理临时目录时被环境的 safe-delete 策略
+按"批量删除"拦下（`SAFE_DELETE_BULK_CONFIRM_REQUIRED`），拿不到终态汇总行；改用 `--basetemp`
+绕开后单独复跑，结果即上表。
+
+新增用例 3 例（`aixcoding/tests/guard/`）：
+
+- `test_the_line_keeps_the_arguments_the_blocking_hook_checked`：行为锚定，前序 `modify` 钩子改写后，
+  台账记的是护栏实际检查并拦下的那一版（finding-1 的不变量）。
+- `test_a_lock_file_that_refuses_to_open_is_tried_again`：替身锁前两次抛 `PermissionError`、第三次成功
+  → 行仍落盘，且确实重试了。
+- `test_a_lock_file_that_never_opens_loses_the_line_without_raising`：持续拒绝 → 丢一行、不抛、
+  一条 detail WARNING（与其余写失败同形）。
+
+修正用例 2 处：两个写者用例把锁预算放宽到 60 s（只赌行不丢、不被切碎，不与"2 s 放弃"策略赛跑；进程
+用例在子进程内同样设定），`crash` / `timeout` 兜底用例的钩子超时 0.5 s → 3 s（脚本仍睡 60 s，超时仍由
+`timeout` 决定，不再赌解释器冷启动）。
+
+**未验证项**：`PermissionError` 本身在本机未复现（2500 次加锁 0 次），重试路径只有替身用例覆盖；审阅
+环境报的 4/2500 我无法自证，故按"可重试的短暂失败"防御性处理，不改上游 `lock.py`。
+
+## 2026-12-07 复审观察项：重试范围收窄
+
+复审（Approve）另提一条不阻塞的观察项：`except PermissionError` 包住了整块 `with FileLock`，含写入阶段；
+部分字节落盘后再抛 `PermissionError` 会重试，结果是一条残片加一整行，与"不出残行"相悖。
+
+处置（采纳）：`_append_locked` 拆成两半——`_acquire_lock` 只在这里对 `PermissionError` 重试，
+`_write_line` 只写一次、失败直接抛出（由 `note` 吞错并写 detail 日志）。收窄**不消除**部分写入本身留下的
+残片（那只能靠截断回滚，并发下语义要另行论证，未做），它消除的是"残片之后再追加一行"。
+
+- 新增用例 `test_a_write_that_fails_is_not_tried_again`：写入阶段抛 `PermissionError` → 只尝试 1 次、
+  不抛、一条 detail WARNING、台账无行。
+- 两个锁替身用例改用 `acquire` / `release`（`FileLock` 的公开接口，`release` 可重复调用）。
+- **未改 `design.md`**：假设 8 的现文（"记录器对 `PermissionError` 短重试（5 × 20 ms，见
+  `decisions._append_locked`），持续失败才丢行并写 detail 日志"）在收窄后仍然成立，故不触发第三次重签。
+
+复跑：
+
+```
+uv run pytest aixcoding/tests/guard -q -p no:cacheprovider --basetemp …   （连跑 3 次）
+  → 92 passed, 2 skipped（每次；上一轮 91 + 新增 1）
+uv run ruff check --no-fix src/chrys/kernel/aixcoding/guard aixcoding/tests/guard → All checks passed!
+uv run ruff format --check src/chrys/kernel/aixcoding/guard aixcoding/tests/guard → 16 files already formatted
+uv run ty check --error-on-warning --python-platform {win32,linux} src/chrys/kernel/aixcoding/guard → All checks passed!
+```

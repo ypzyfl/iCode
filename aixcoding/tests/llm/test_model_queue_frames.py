@@ -380,6 +380,31 @@ async def test_queue_status_lines_carry_reception_timestamp(detail_records: list
     assert stamped == {"网关排队：position=", "网关排队心跳：position=", "网关已放行排队请求（request_id="}
 
 
+async def test_guard_lines_stamp_the_first_frame_and_release(detail_records: list[logging.LogRecord]) -> None:
+    """Without a tracker the guard's own first-frame and release lines still name the moment (v1.9).
+
+    The tracker's stamped lines only exist once a request armed it; a surface that
+    never installs the tracking hooks must still satisfy "每帧一行显式本地时间".
+    """
+    from datetime import datetime
+
+    from chrys.service.aixcoding.llm_queue import guard_queue_frames
+
+    async def chunks() -> AsyncIterator[Any]:
+        yield _queue_chunk(2, 5)
+        yield _release_chunk()
+        yield _data_chunk("hi")
+
+    _ = [chunk async for chunk in guard_queue_frames(chunks())]
+
+    messages = [record.getMessage() for record in detail_records]
+    for marker in ("网关排队帧（解析后）：", "网关放行帧（解析后）："):
+        line = next(message for message in messages if marker in message)
+        assert "接收时间=" in line
+        stamp = line.split("接收时间=")[1].split("）")[0]
+        assert datetime.fromisoformat(stamp).utcoffset() is not None
+
+
 async def test_rejection_line_carries_reception_timestamp(detail_records: list[logging.LogRecord]) -> None:
     """The tracker's rejection line names the moment the refusal arrived (v1.9)."""
     from datetime import datetime

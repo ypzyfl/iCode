@@ -100,3 +100,38 @@ async def test_release_frame_also_retires_the_retry_card() -> None:
     handler, calls = await _order_recording_handler()
     await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1))
     assert calls == ["drop", ("show", -1, 0)]
+
+
+# --- layer 2: refusal verdicts (PR #162 F1) -----------------------------------------------------
+
+
+async def test_unknown_refusal_retires_the_card_instead_of_keeping_it() -> None:
+    """An errCode the mapping table does not know falls through to the usual drop.
+
+    The refusal event carries no numeric status, so an unknown code must not read
+    as retryable: the classifier ends that turn (an unknown 408 stays final, owner
+    ruling 2026-12-02) and a kept banner would hang with no later frame to clear it.
+    """
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    handler, calls = await _order_recording_handler()
+    await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="FUTURE_QUEUE_CODE"))
+    assert calls == ["drop", ("show", -1, 0)]
+
+
+async def test_queue_full_refusal_keeps_the_card_for_the_upcoming_retry() -> None:
+    """A table-retryable refusal (QUEUE_FULL) leaves the card to the upcoming on_retry."""
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    handler, calls = await _order_recording_handler()
+    await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_FULL"))
+    assert calls == []
+
+
+async def test_terminal_refusal_keeps_the_existing_handover() -> None:
+    """A terminal table row (QUEUE_TIMEOUT) still retires the card and the banner."""
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    handler, calls = await _order_recording_handler()
+    await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_TIMEOUT"))
+    assert calls == ["drop", ("show", -1, 0)]

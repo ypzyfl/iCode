@@ -7,7 +7,7 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-03
+- 确认日期：2026-12-07
 - 确认意见：无特殊意见
 
 ## 方案概述
@@ -86,7 +86,7 @@ $CHRYS_HOOK_RESULT ← { action,                      HookManager._run_one_block
 | `session_id` / `profile` / `origin` | 哪个会话、哪个智能体档位、主回合还是子智能体/工作流节点 |
 | `hook_id` / `hook_event` | 哪条钩子、哪个事件（`security-prompt-guard` / `security-tool-guard`） |
 | `subject` / `operation_id` / `revision` / `tool_call_id` | 门控对象的身份（`tool` 或 `input`） |
-| `operation` | **完整操作**：工具入参 `arguments` 或提示词原文 `text`，附 `truncated` 与原字节数 |
+| `operation` | **完整操作**：工具入参 `arguments` 或提示词原文 `text`，附 `truncated` 与原字节数。入参是这条钩子**实际检查的那一版**（前序钩子改写过时为改写后的版本，见下「2026-12-07 评审修复」） |
 | `decision` | `block` 或 `ask` |
 | `hook_failed` / `block_reason` | 是否钩子失败兜底 / iCode 实际使用的拦截原因全文 |
 | `guard` | 旁挂字段原文：`decision_id`（＝`guard_audit.jsonl` 同名键）、`rules`、`fallback`；无旁挂为 `null` |
@@ -237,7 +237,10 @@ async def _guard_decisions(moment: str, /, *facts: Any) -> None:
    可用 `AIXCODING_GUARD_DECISIONS` 覆盖）。anchor＝`service/hooks/runner.py`（`chrys_home`）、
    `foundation/platform::get_platform().config_dir`。
 8. **`foundation/util/lock.py::FileLock` 提供跨进程 advisory 锁**（Windows 上多进程追加不原子，台账不能
-   靠运气）→ 并发追加串行 → 失效表现：导入/ty 错误（显性）。
+   靠运气）→ 并发追加串行 → 失效表现：导入/ty 错误（显性）；另一条失效路径是 `FileLock` 打开 `.lock`
+   文件本身：它在自己的超时循环**之前** `os.open`，Windows 上别的进程创建/关闭同名文件时会瞬时
+   `PermissionError`，超时预算对它不生效 → 记录器对 `PermissionError` 短重试（5 × 20 ms，见
+   `decisions._append_locked`），持续失败才丢行并写 detail 日志。
 9. **（实施期补充）上游 architecture 守护要求 `src/chrys` 下每个被 `await` 的等待点都登记在
    `tests/architecture/trajectory_wait_manifest.json`**（`tests/support/trajectory_wait_inventory.py::
    manifest_errors`；新增或移动 `await` 即须用该工具的 `main()` 重新生成）→ 上游 `tests/architecture` 套件
@@ -249,6 +252,20 @@ import `chrys.foundation`），与今日等价，台账不改变它；② 护栏
 （`策略引擎异常，{detail}`），明细里可能出现规则 id（如"规则 IN-05 的 disposition 非法"）——那是配置损坏
 时的报错详情而非命中规则，今日已如此显示，按裁决 3 不动；③ `confirm_disposition: notify` 的
 `system_reminder` 带规则 id，只给模型，不显示给用户。
+
+### 2026-12-07 评审修复（正文改动，按 R10 须责任人重签）
+
+PR #163 peer review 的三条 finding 的处置（不改上游文件，R2 表与 4 处标记不变）：
+
+| finding | 处置 | 落点 |
+|---|---|---|
+| 1（应修）台账在多钩子场景记录**错误**的操作内容 | **不复现**：本基线上台账记录的就是被拦下的那一版。证据：真实 `HookManager` + 真实钩子子进程，链 `[rewriter(action: modify → rm -rf /important), guard(block)]`，台账 `operation.arguments.command == "rm -rf /important"`、`guard` 旁挂有值。根因侧的结构保证是 `_run_blocking_passes` 每跑完一条改写入参的钩子就 `operation.replace_arguments(_tool_args(envelope))`，于是后一条钩子看到的 envelope 版本与 `HookOperation` 版本恒等；评审建议的"改取 `envelope["tool"]["args"]`"在本基线上是等价改写，且会把台账字段绑到 envelope 里那个**仍会被后续钩子原地改写**的 dict 上——故不改取值来源 | 新增行为锚定用例 `test_the_line_keeps_the_arguments_the_blocking_hook_checked` 锁住不变量；`decisions._operation_content` 只补 docstring 说明"入参取的是被检查的那一版" |
+| 2（应修）Windows 下 `FileLock` 瞬时失败导致静默丢行 | 采纳：`_append` 对锁文件 `os.open` 的 `PermissionError` 短重试 5 × 20 ms（不动上游 `lock.py`，R1）；仍失败则照旧放弃一行并写 detail 日志。**本机追加探针未复现 `PermissionError`**（2500 次加锁 0 次），但审阅环境 4/2500、且本地复跑 `aixcoding/tests/guard` 抓到的是另一条**真实**失败：4 进程 × 25 行在 xdist 满载下吃光 2 s 锁预算 → `TimeoutError` → 丢行 | `decisions._append_locked` + 两个常量；用例预算放宽到 60 s；新增两例（重试后成功 / 重试耗尽丢行不抛） |
+| 2（附）`crash` 用例在满载下把启动耗时误判成超时 | 采纳：钩子超时 0.5 s → 3 s（脚本仍睡 60 s，超时仍由 timeout 决定） | `test_guard_decision_flow.py` |
+| 3（nit）README `end_reason` 词表不全 | 采纳：补 `closed` / `error` / `revision_changed` / `user` / `dismissed` / `cancelled` 与操作自身结束原因，并写明"读取方须容忍未知值" | `guard-hooks/rule-pack/README.md` |
+
+未采纳项的理由如上（finding-1）；若审阅方能给出与本基线不符的复现步骤，再按"取 envelope 版本"改，
+但那需要在 `_within_cap` 侧改为快照，以免记录持有 envelope 里会被后续钩子改写的同一个 dict。
 
 ## 定制点登记预告
 
@@ -275,7 +292,11 @@ R2 表第 2 行的 `tests/architecture/trajectory_wait_manifest.json` 是生成�
   询问，单行上限约 256 KiB，典型几 KB；按日均几十次估，年增长在几十 MB 以内。若责任人要求封顶，可在
   同一把锁内加"超 N MiB 轮转保留 1 份"（约 10 行），请签认时表态。
 - **并发**：多个 iCode 进程同时写同一文件。Windows 的追加不是原子操作，故每次写入持 `FileLock`
-  （超时 2 s）；持锁失败即放弃本行并写 detail 日志（宁缺一行，不卡回合、不出残行）。
+  （超时 2 s）；持锁失败即放弃本行并写 detail 日志（宁缺一行，不卡回合、不出残行）。另有两类
+  可**重试**的短暂失败：锁文件 `os.open` 被瞬时拒绝（`PermissionError`，Windows 特有，见假设 8）
+  → 5 × 20 ms 短重试；锁本身的 2 s 超时是设计内的放弃路径，**不**重试（重试会把卡顿带进回合）。
+  并发测试不与这条放弃策略赛跑：`aixcoding/tests/guard` 的写者用例把预算放宽到 60 s，只赌
+  行不丢、不被切碎。
 - **进程在询问中途硬崩溃**：暂存的 `asked` 记录随进程丢失，无终态行（与轨迹同况；正常关闭、会话切换、
   中断都会走到接线点 2/3，有记录）。
 - **旁挂可被伪造**：其它钩子若也写 `_aixcoding_guard` 可在台账里冒充规则 id。台账同时记录 `hook_id`，

@@ -66,6 +66,10 @@ design.md 的 v1.8 增补节与新 ADR 已备好，**待责任人重签后才开
       存量环境族（Windows 路径分隔符守卫 ×7、缺 pwsh ~30、Git Bash 路径/zip ×10）与 xdist 并行偶发 ×2
       （单跑复绿），与本批零交集；本批直接证据全绿（59 passed / 清单守卫 57 passed / ruff / ty 三平台）
 - [ ] **v1.9** 提交并推送（git 写操作逐条授权）
+- [x] **PR #162 评审整改（方案 B：只修文档与登记表，代码层 finding 挂后续）**——B1 登记表
+      `tui-keep-retry-card-on-retryable-rejection` 预期计数 1→2（twin group：`:139` import 载体行
+      + `:2419` 守卫块，`--strict` 复跑 0 error）；B3 统一 v1.9 签认表述（本节标题、requirements:84）
+      并给 design §A1「严格识别」加口径变更注（现契约在 model-queue-client 2026-12-04 假设 6）
 
 ## 挂起与备忘
 
@@ -91,3 +95,22 @@ design.md 的 v1.8 增补节与新 ADR 已备好，**待责任人重签后才开
   另上游守卫 `test_screen_wait_guard_rejects_a_type_only_wait`（7 例）在 Windows 因报错信息用 `\` 而正则
   期望 `/` 恒红（合成 tmp 文件，2026-12-03 单跑复现）；`test_entrypoints` 的 restore/fork 遥测两例在
   xdist 满载下偶发红、单跑复绿（观察记录，未设隔离）。verify.py 经管道调用时 tail 会吃掉真实退出码，以 Summary 为准。
+
+## 待办（PR #162 评审挂起项）
+
+- **B2 待责任人追认（R10 本人落盘）**：`0861c2cb` 在 v1.9 签认落盘前已改上游 `event_handlers.py`
+  （A3 守卫 + import）；确认日期 2026-12-03 随 `dd993001` 落盘，属事后签认。剩余动作 = 责任人在
+  design.md「确认意见」补一句对 v1.9/A3 上游改动的追认，并在 PR 评论明确追认（AI 不得代填签认字段）。
+- [x] **F1（中）已修·横幅悬挂**（2026-12-07 责任人裁决本 PR 修）：守卫加 `event.rejected in
+  KNOWN_ERR_CODES` 前置条件——只有映射表已知可重试的码才保留卡片，未知码走既有撤卡/撤横幅路径。
+  可达性核实：拒绝事件仅由 `QUEUE_TIMEOUT`/`QUEUE_FULL` 分支与 `TERMINAL_QUEUE_CODES` 产生，
+  均在表内，故本次为防御性收紧（未来新增生产者不再误判）；测试见
+  `test_queue_status_retry_card_chain.py` 三例（未知码撤 / QUEUE_FULL 保留 / QUEUE_TIMEOUT 撤）。
+- [x] **F2（中）已修·时间戳覆盖**（2026-12-07 同裁决）：guard 侧首帧行与 RUNNING 放行帧行追加
+  `（接收时间=<ISO>）`（原括号文案前缀不变，满足追加式义务）；新增未武装 tracker 链路的用例
+  `test_guard_lines_stamp_the_first_frame_and_release`。说明：评审"v1.9 用例全走未武装链路"与代码
+  不符——`test_queue_status_lines_carry_reception_timestamp` 与拒绝行用例均已用
+  `tracker.observing(None)` 武装，tracker 三类行有断言；本次补的是 guard 自身行。
+- **F3（低）已发生待知会**：`0861c2cb` 改了 model-queue-progress 批次登记的 marker 文本
+  （`event_handlers.py:133`/`:2414` 追加括号说明）；`--strict` 已随本次整改复跑，归属批次知会另行确认。
+- **F4（低）**：`verdict_for` 对"表内码 + 不一致数值码"取表内 `retryable` 的优先级无测试锁定。

@@ -434,7 +434,7 @@ async def guard_queue_frames(
                     waited = time.monotonic() - queued_at
                     _detail_logger.info("网关排队等待 %.1f 秒后放行（RUNNING 帧）", waited)
                     _main_logger.info("模型排队已放行，等待 %.1f 秒", waited)
-                _detail_logger.info("网关放行帧（解析后）：%s", _chunk_summary(chunk))
+                _detail_logger.info("网关放行帧（解析后）：%s（接收时间=%s）", _chunk_summary(chunk), queue_timestamp())
                 report_wire_progress()
                 await _notify(on_status, status)
             else:
@@ -442,7 +442,7 @@ async def guard_queue_frames(
             continue
         if absorbed == 1:
             queued_at = time.monotonic()
-            _detail_logger.info("网关排队帧（解析后）：%s", _chunk_summary(chunk))
+            _detail_logger.info("网关排队帧（解析后）：%s（接收时间=%s）", _chunk_summary(chunk), queue_timestamp())
         else:
             # Keep each heartbeat at INFO so the wait can be reconstructed from the file.
             _detail_logger.info(
