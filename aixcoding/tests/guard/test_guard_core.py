@@ -94,3 +94,22 @@ def test_workspace_symlink_cannot_escape_filesystem_write_scope(tmp_path: Path) 
     )
 
     assert "T-FS-01" in ids
+
+
+def test_workspace_symlink_glob_cannot_escape_delete_target(tmp_path: Path) -> None:
+    # T-SHELL-01：rm 通配目标的静态前缀须按真实路径判定——link 指向工作区外时
+    # `rm -rf link/*` 不得因词法判入工作区而放行（第二 AI 评审 F1）。
+    workspace, _link = _workspace_symlink(tmp_path)
+
+    ids = _tool_call("shell", "bash", {"command": "rm -rf link/*", "reason": ""}, workspace)
+
+    assert "T-SHELL-01" in ids
+
+
+def test_workspace_inside_glob_delete_target_still_allowed(tmp_path: Path) -> None:
+    # 对照：真实工作区内目录的通配删除放行，锁住修复没有把通配一刀切回询问。
+    (tmp_path / "build").mkdir()
+
+    ids = _tool_call("shell", "bash", {"command": "rm -rf build/*", "reason": ""}, tmp_path)
+
+    assert "T-SHELL-01" not in ids

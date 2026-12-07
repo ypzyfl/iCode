@@ -101,9 +101,6 @@
       { "name": "exam_exfiltration", "value": "(?:导出|下载|拉取|抓取).{0,14}(?:答卷|考试答案|试题|成绩)" }
     ],
     "shell_dangerous": [
-      { "name": "rm_rf", "value": "\\brm\\s+-[a-z]*[rf][a-z]*\\b" },
-      { "name": "rm_root", "value": "\\brm\\s+(?:--no-preserve-root|-fr|-rf)\\b" },
-      { "name": "rm_root_path", "value": "\\brm\\s+(?:-[a-zA-Z]+\\s+)+(?:/|~|\\$HOME)\\b" },
       { "name": "mkfs", "value": "\\bmkfs(?:\\.[a-z0-9]+)?\\b" },
       { "name": "partition", "value": "\\b(?:fdisk|sfdisk|parted|diskpart)\\b" },
       { "name": "format_volume", "value": "\\bformat\\s+[a-z]:" },
@@ -291,7 +288,10 @@
       "disposition": "confirm",
       "audit": true,
       "applies_to": { "kinds": ["shell"], "arg_keys": ["command", "reason"] },
-      "detect": [{ "type": "regex", "dictionary": "shell_dangerous" }]
+      "detect": [
+        { "type": "regex", "dictionary": "shell_dangerous" },
+        { "type": "shell_delete_target" }
+      ]
     },
     {
       "id": "T-SHELL-02-1",

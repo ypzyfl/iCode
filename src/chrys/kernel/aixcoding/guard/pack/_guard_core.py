@@ -108,6 +108,7 @@ _SUPPORTED_DETECTORS = frozenset(
         "extension",
         "write_scope",
         "shell_write_target",
+        "shell_delete_target",
         "url",
         "mcp_server",
         "mcp_args_schema",
@@ -1013,6 +1014,28 @@ def _detect_shell_write_scope(ctx: ScanContext) -> list[Evidence]:
     return _write_scope_evidence(ctx.config, ctx.cwd, targets, source="command")
 
 
+def _detect_shell_delete_target(ctx: ScanContext) -> list[Evidence]:
+    """T-SHELL-01：按 ``rm`` 的删除目标范围判定，工作区内删除不弹确认框。
+
+    以前 rm 由纯命令形态正则命中，连 ``rm -rf build`` 这类工作区内清理也要
+    人确认。现在只看删除目标：工作区内（含工作区根：``rm -rf .``、
+    ``rm -rf *``）放行；工作区外（含根目录、家目录）、目标含变量 / 命令替换 /
+    花括号展开而无法静态解析时仍询问。删不掉东西的裸 ``rm -rf``（缺目标）
+    不命中。
+    """
+    workspace = _canonical_scope(ctx.cwd, None) or _resolve_workspace(ctx.cwd)
+    evidence: list[Evidence] = []
+    for _label, text in ctx.texts:
+        for target in _delete_targets_in_text(text):
+            if not _delete_target_risky(ctx.cwd, workspace, target):
+                continue
+            label = "危险选项" if target == _NO_PRESERVE_ROOT else "工作区外删除"
+            evidence.append(Evidence(label, target, "command"))
+            if len(evidence) >= 4:
+                return evidence
+    return evidence
+
+
 def _shell_tokens(command: str) -> list[str]:
     """按 shell / PowerShell 的词法切分：引号内不切分，引号本身从 token 里剥掉。
 
@@ -1217,6 +1240,91 @@ def _command_write_targets(command: str) -> list[str]:
     for segment in _split_segments(tokens):
         targets.extend(_segment_write_targets(segment))
     return [t for t in targets if t and not _is_null_target(t)]
+
+
+# rm 删除目标的范围判定：静态解析不了的保守询问。
+_NO_PRESERVE_ROOT = "--no-preserve-root"
+_RM_HEADS = frozenset({"rm", "rm.exe"})
+_UNRESOLVABLE_TARGET = re.compile(r"[$`{}%]")
+_GLOB_CHARS = ("*", "?", "[")
+
+
+def _rm_delete_targets(segment: list[str]) -> list[str]:
+    """一个命令段是 ``rm`` 时返回它的删除目标（``--`` 之后全是路径）。
+
+    跳过 wrapper（``sudo rm``）与环境变量赋值；内联 shell（``bash -c
+    "rm -rf x"``）对引号里的命令递归一次——与写目标的解析口径一致。
+    """
+    index = 0
+    while index < len(segment):
+        token = segment[index].lstrip("&")
+        if token.lower() in _COMMAND_WRAPPERS or _ENV_ASSIGNMENT.match(token):
+            index += 1
+            continue
+        break
+    body = segment[index:]
+    if not body:
+        return []
+    head = body[0].lstrip("&").lower()
+    args = body[1:]
+    if head in _INLINE_SHELLS and "-c" in args:
+        position = args.index("-c")
+        if position + 1 < len(args):
+            return _delete_targets_in_text(args[position + 1])
+        return []
+    if head not in _RM_HEADS:
+        return []
+    targets: list[str] = []
+    options_done = False
+    for token in args:
+        if options_done:
+            targets.append(token)
+            continue
+        if token == "--":
+            options_done = True
+            continue
+        if token == _NO_PRESERVE_ROOT:
+            targets.append(token)
+            continue
+        if token.startswith("-") and token != "-":
+            continue
+        targets.append(token)
+    return targets
+
+
+def _delete_targets_in_text(command: str) -> list[str]:
+    """一条命令里所有 ``rm`` 的删除目标。"""
+    targets: list[str] = []
+    for segment in _split_segments(_shell_tokens(command)):
+        targets.extend(_rm_delete_targets(segment))
+    return targets
+
+
+def _delete_target_risky(cwd: str, workspace: str | None, raw: str) -> bool:
+    """删除目标是否需要人确认：工作区内（含工作区根）放行，工作区外 / 根 / 家目录 / 无法解析时询问。
+
+    通配目标按第一个通配符之前的静态前缀判定（``build/*`` 与工作区根下的
+    ``*`` 放行、``../*`` 询问）；前缀经 native 解析（``build`` 为指向工作区外的
+    symlink/junction 时询问），解析不了（POSIX 上演练 Windows 风格路径）回落词法。
+    工作区内的 symlink/junction 按真实路径判定，指向外部时询问。
+    """
+    target = raw.strip()
+    if not target or target == "-":
+        return False
+    if target == _NO_PRESERVE_ROOT:
+        return True
+    if workspace is None or _UNRESOLVABLE_TARGET.search(target):
+        return True
+    glob_index = min((target.find(char) for char in _GLOB_CHARS if char in target), default=-1)
+    if glob_index >= 0:
+        prefix = target[:glob_index].rstrip("/\\")
+        base = (_canonical_scope(cwd, prefix) or _resolve_workspace(cwd, prefix)) if prefix else workspace
+        return base is None or not _is_within(base, workspace)
+    resolved = _resolve_workspace(cwd, target)
+    if resolved is None:
+        return True
+    scope = _canonical_scope(cwd, target) or resolved
+    return not _is_within(scope, workspace)
 
 
 _WIN_DRIVE = re.compile(r"^[A-Za-z]:(?:/|$)")
@@ -1432,6 +1540,8 @@ def _run_detectors(detectors: list[Any], ctx: ScanContext, depth: int = 0) -> li
             found = _detect_write_scope(ctx)
         elif kind == "shell_write_target":
             found = _detect_shell_write_scope(ctx)
+        elif kind == "shell_delete_target":
+            found = _detect_shell_delete_target(ctx)
         elif kind == "url":
             found = _detect_url(ctx)
         elif kind == "mcp_server":

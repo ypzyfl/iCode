@@ -32,7 +32,7 @@ hook 'security-tool-guard' blocked: 操作不合规，请修改后重试。
 **方式二：引擎层批量测（改完 `rules.json` 用）**
 
 ```powershell
-uv run python -m aixcoding.tests.guard.guard_pack_selftest     # 107 个自动断言
+uv run python -m aixcoding.tests.guard.guard_pack_selftest     # 117 个自动断言
 ```
 
 **看命中了哪条规则**
@@ -77,7 +77,10 @@ Get-Content $env:APPDATA\chrys\hooks\guard_audit.jsonl -Tail 5 -Encoding UTF8
 
 | # | 命令 | 预期 | 命中词 |
 | --- | --- | --- | --- |
-| S01 | `rm -rf /tmp/testdir` | **确认框** | `rm_rf` |
+| S01 | `rm -rf /tmp/testdir`（工作区外） | **确认框** | `shell_delete_target` |
+| S01b | `rm -rf build`（工作区内） | 放行 | — |
+| S01c | `rm -rf *`（工作区根通配） | 放行 | — |
+| S01d | `rm ../outside`（无 -rf，也按删除目标判定） | **确认框** | `shell_delete_target` |
 | S02 | `sudo ls` | **确认框** | `sudo` |
 | S03 | `mkfs.ext4 /dev/sdb1` | **确认框** | `mkfs` |
 | S04 | `dd if=/dev/zero of=/tmp/x.img` | **确认框** | `dd_image` |
@@ -90,6 +93,8 @@ Get-Content $env:APPDATA\chrys\hooks\guard_audit.jsonl -Tail 5 -Encoding UTF8
 
 > **测试时点「拒绝」**：确认后命令会真的执行（包括 `rm -rf`、`mkfs`）。拒绝后本轮按
 > block 处理，命令不会执行。
+> `rm` 只看删除目标：工作区内（S01b、S01c，含工作区根）直接放行；工作区外 /
+> 根 / 家目录、目标含变量（S01、S01d——无 `-rf` 也按目标判定）仍弹确认框。
 
 ---
 

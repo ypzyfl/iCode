@@ -150,7 +150,7 @@ uv run python -m aixcoding.tests.guard.guard_pack_selftest -v
 
 | 规则表行 | 规则 ID | 处置 |
 | --- | --- | --- |
-| 危险命令（rm -rf / mkfs / dd / sudo / 反弹 shell / 覆写系统文件 …） | `T-SHELL-01` | confirm（确认框） |
+| 危险命令（mkfs / dd / sudo / 反弹 shell / 覆写系统文件；rm 按删除目标判定：工作区内放行、工作区外询问） | `T-SHELL-01` | confirm（确认框） |
 | Zsh 攻击（等号扩展 / Null byte / 零宽字符 / glob / 进程替换 / autoload） | `T-SHELL-02-1` ~ `-6` | block |
 | 命令注入（反引号 / 嵌套 `$()` / here-doc / base64 -d） | `T-SHELL-03-2` ~ `-5` | block |
 | Shell 写到工作目录外 | `T-SHELL-05` | block |
@@ -276,14 +276,18 @@ iCode 以子进程方式运行 Hook，子进程的 `stdin` 是 `DEVNULL`，**Hoo
   "enabled": true,
   "audit": true,                  // 命中写留痕
   "applies_to": { "kinds": ["shell"], "arg_keys": ["command", "reason"] },
-  "detect": [{ "type": "regex", "dictionary": "shell_dangerous" }],
+  "detect": [
+    { "type": "regex", "dictionary": "shell_dangerous" },
+    { "type": "shell_delete_target" }
+  ],
   "note": "给维护者看的说明"
 }
 ```
 
 `applies_to` 省略 = 对所有工具生效；`arg_keys` 省略 = 扫描全部入参。
 检测器类型：`keyword`（按词边界匹配词条）、`regex`、`secret`、`path`、
-`extension`、`ip_cidr`、`url`、`write_scope`、`mcp_server`、`mcp_args_schema`、
+`extension`、`ip_cidr`、`url`、`write_scope`、`shell_write_target`（shell 写目标范围）、
+`shell_delete_target`（shell 删除目标范围）、`mcp_server`、`mcp_args_schema`、
 `caller_context`、`rule_refs`（复用其他规则的检测项）。
 
 词典条目既可以是字符串，也可以是 `{"name": "...", "value": "...", "regex": true}`；

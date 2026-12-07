@@ -117,3 +117,50 @@
 
 CI 侧已远端复跑确认（2026-11-06 复审实测，head `40e1dfba`）：Guard hooks 三平台、
 Custom tests（ubuntu）、quality gate 全部 success，AIxCoding Tests 与 Upstream CI 双绿。
+
+## 2026-12-07 `rm` 按删除目标判定（commit 2f8a11ff，T-SHELL-01）
+
+环境：Windows 本机，`uv run` 直调本仓锁版本工具。改动面＝`git diff --name-only
+origin/main_aixcoding_cli...HEAD` 的 6 个文件全部为定制路径（`src/chrys/kernel/aixcoding/guard/pack/`、
+`aixcoding/tests/guard/`、`aixcoding/docs/batches/guard-hooks/rule-pack/`），**零上游文件**（R2 无新增项）。
+
+判定口径：`T-SHELL-01` 摘掉 `shell_dangerous` 里三条 `rm` 命令形态正则（`rm_rf`/`rm_root`/
+`rm_root_path`），改挂 `shell_delete_target` 检测器——工作区内（含工作区根、工作区根通配）放行；
+工作区外 / `/` / `~` / `--no-preserve-root` / 目标含变量·命令替换·花括号展开仍确认。
+
+| # | 命令 | 结果 |
+|---|---|---|
+| 1 | `uv run python -m aixcoding.tests.guard.guard_pack_selftest` | `Ran 117 tests in 7.4s` / `OK (skipped=1)` |
+| 2 | `uv run python -m pytest aixcoding/tests/guard -n0 -q`（含新增 hook 端到端“工作区内放行不写决策”用例） | `92 passed, 2 skipped in 21.06s` |
+| 3 | `uv run ruff check --no-fix src/chrys/kernel/aixcoding/guard/pack aixcoding/tests/guard/guard_pack_selftest.py` | `All checks passed!` |
+| 4 | `uv run ruff format --check`（同路径） | `6 files already formatted` |
+| 5 | `uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` | 三平台均 `All checks passed!` |
+| 6 | `uv run python aixcoding/tools/gen_customizations.py --strict` | `check OK — 146 registration row(s) / 225 marker(s) across 26 design(s), 0 warning(s)`（注册点未变，C140/C141 不动） |
+| 7 | `uv run python aixcoding/tools/check_docs.py` | `OK`（35 ADR / 57 design / 56 self-review） |
+
+定向正反例（第 1 项内）：工作区内放行 `rm -rf build`、`rm -rf .`、`rm -rf *`、
+`bash -c 'rm -rf build'`；仍确认 `rm -rf /tmp/testdir`、`rm -rf ../outside`、`rm -rf ~`、
+`rm -rf /`、`rm -rf $HOME/cache`、`rm -rf {a,../b}`、`rm --preserve-root --no-preserve-root /`、
+`bash -c 'rm -rf /tmp/x'`。
+
+未跑（如实标注）：`scripts/chrys_test.py` 全量/智能套件、`uv build` 与 wheel 隔离安装冒烟、
+`verify_guard_deployed.py` 端到端部署验证——本次未改规则包资产形态、未改安装器与 wire 契约，
+仅规则判定与文档。CI 结论以 PR checks 为准。
+
+### 2026-12-07 第二 AI 评审修复（F1/F2/F3）
+
+第二 AI 评审（GLM，见 `self-review.md` 同日记录）发现 blocker 1（`rm -rf build/*` 的
+glob 前缀未走 native 解析，junction 指向工作区外时被词法误放行）+ suggestion 2，责任人
+拍板一并修复：
+
+| # | 命令 | 结果 |
+|---|---|---|
+| 1 | `uv run python -m aixcoding.tests.guard.guard_pack_selftest` | `Ran 117 tests in 5.8s` / `OK (skipped=1)`（POSIX 词法回落路径无回归） |
+| 2 | `uv run python -m pytest aixcoding/tests/guard -n0 -q`（新增 junction+glob 用例与工作区内对照） | `94 passed, 2 skipped in 17.78s` |
+| 3 | `uv run ruff check --no-fix` + `ruff format --check`（改动路径） | `All checks passed!` / `13 files already formatted` |
+| 4 | `uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` | 三平台均 `All checks passed!` |
+| 5 | `uv run python aixcoding/tools/gen_customizations.py --strict` | `check OK — 146 registration row(s) / 0 warning(s)` |
+| 6 | `uv run python aixcoding/tools/check_docs.py` | `OK` |
+
+修复前新用例红（junction 指向工作区外、`rm -rf link/*` 被词法放行），修复后绿；
+工作区内对照用例锁住通配删除未一刀切回询问。

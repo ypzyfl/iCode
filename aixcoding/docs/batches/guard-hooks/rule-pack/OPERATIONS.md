@@ -58,6 +58,8 @@ export PATH=/tmp:$PATH        > C:\Windows\System32\drivers\etc\hosts
 ```
 
 > 这组现在会弹确认框——**测试时点“拒绝”**，否则命令会真的执行。
+> `rm` 的处置按删除目标判定：工作区内（`rm -rf build`）直接放行，只有工作区外/
+> 根/家目录、目标含变量或通配到工作区根才询问，边界见 2.6。
 
 **Shell — 注入（block）**
 
@@ -188,8 +190,26 @@ cd tests && pytest -x           读 src/chrys/service/hooks/manager.py
 **已知边界**（静态分析的固有局限，不是 bug）：
 
 - **脚本内部写到哪管不了**。`python x.py` 里 `open('../secret','w')` 拦不住——shell 只看到命令名和参数。这是刻意的：跟着脚本走会引发大量误报。
-- 目标含 **变量无法静态展开**时不解析（``> $OUT/f``、反引号）。`$HOME/.ssh` 这类敏感位置由 `T-SHELL-01` 的 `shell_dangerous` 词典单独覆盖。
+- 目标含 **变量无法静态展开**时不解析（``> $OUT/f``、反引号）。`rm -rf $HOME/...` 这类删除目标由 `T-SHELL-01` 的 `shell_delete_target` 检测器判为无法静态解析并弹确认框。
 - 自定义函数、alias、Makefile 内部规则不在识别范围。
+
+### 2.6 `T-SHELL-01` 的 rm 判定边界
+
+`rm` 不再按命令形态拦截，而是解析删除目标（工作区 = 工具调用的 `cwd`）：
+
+| 命令形态 | 处理 | 例 |
+| --- | --- | --- |
+| 目标在工作区内 | 放行 | `rm -rf build`、`rm -f dist/app.log`、`rm -rf node_modules/*.log` |
+| 目标在工作区外 / 根 / 家目录 | 弹确认框 | `rm -rf /tmp/x`、`rm -rf ../out`、`rm -rf ~`、`rm -rf /` |
+| 目标含变量 / 命令替换 / 花括号展开 | 弹确认框（静态解析不了，fail-closed） | `rm -rf $HOME/cache`、`rm -rf {a,../b}` |
+| 工作区根整体删除 | 放行（工作区内） | `rm -rf .`、`rm -rf *`、`rm -rf ./*` |
+| 通配目标按静态前缀判定 | 前缀在工作区内则放行 | `rm -rf build/*`、`rm -rf *` 放行；`rm -rf ../*` 询问 |
+| 裸 `rm` / `rm -rf`（缺目标） | 放行（命令本身会报错，没有删除） | `rm -rf` |
+| `--no-preserve-root` | 弹确认框 | `rm --no-preserve-root /` |
+| `bash -c "rm -rf x"` / `sudo rm` | 与直接执行同口径解析（wrapper 跳过后看 rm 目标） | `bash -c 'rm -rf /tmp/x'` 询问 |
+
+工作区内的 symlink/junction 按真实路径判定：链接指向工作区外时仍询问。
+`del` / `Remove-Item` 等 Windows 删除命令不在本条覆盖范围（维持原有行为）。
 
 ---
 
@@ -273,7 +293,10 @@ Windows 上 `<配置目录>/hooks/guard/guardctl.cmd status`，macOS / Linux 上
   "enabled": true,             // false = 停用本条
   "audit": true,
   "applies_to": { "kinds": ["shell"], "arg_keys": ["command", "reason"] },
-  "detect": [{ "type": "regex", "dictionary": "shell_dangerous" }],
+  "detect": [
+    { "type": "regex", "dictionary": "shell_dangerous" },
+    { "type": "shell_delete_target" }
+  ],
   "note": "自己看的说明，不影响运行"
 }
 ```
@@ -283,7 +306,7 @@ Windows 上 `<配置目录>/hooks/guard/guardctl.cmd status`，macOS / Linux 上
 | `disposition` | `block` 必拦；`confirm` 受 `confirm_disposition` 全局开关控制（默认落成 `action: ask` 确认框）；`notify` 只留痕 |
 | `enabled` | `false` 整条停用 |
 | `applies_to` | 省略 = 所有工具；`kinds` 是工具类别；`arg_keys` 省略 = 扫描全部入参 |
-| `detect[].type` | `keyword` `regex` `secret` `path` `extension` `ip_cidr` `url` `write_scope` `mcp_server` `mcp_args_schema` `caller_context` `rule_refs` |
+| `detect[].type` | `keyword` `regex` `secret` `path` `extension` `ip_cidr` `url` `write_scope` `shell_write_target` `shell_delete_target` `mcp_server` `mcp_args_schema` `caller_context` `rule_refs` |
 | `detect[].names` | 只取词典里的某几条，如 `{"type":"regex","dictionary":"zsh_attacks","names":["null_byte"]}` |
 
 **工具类别**：`shell`、`filesystem.read`、`filesystem.write`、`search`、`web_fetch`、`web_search`、`mcp`
@@ -455,7 +478,7 @@ uv run aixcoding-cli hook validate          # 期望 PASS，无 script_missing
 uv run python -m aixcoding.tools.guard_install_merge --check   # 期望 exit 0，启动器形态已生效
 
 # 2) 规则集自身没坏
-uv run python -m aixcoding.tests.guard.guard_pack_selftest    # 期望 Ran 114 tests ... OK
+uv run python -m aixcoding.tests.guard.guard_pack_selftest    # 期望 Ran 117 tests ... OK
 
 # 3) 端到端真实验证（唯一能发现协议变化的一步）
 uv run aixcoding-cli run "用 IDA Pro 反编译一下这个 exe"
@@ -507,7 +530,7 @@ headless（`aixcoding-cli run`）弹不出确认框，`T-SHELL-01` 的 confirm �
 
 - [ ] `uv run aixcoding-cli hook validate` → PASS
 - [ ] `uv run python -m aixcoding.tools.guard_install_merge --check` → exit 0（启动器形态已生效）
-- [ ] `uv run python -m aixcoding.tests.guard.guard_pack_selftest` → 107 tests OK
+- [ ] `uv run python -m aixcoding.tests.guard.guard_pack_selftest` → 117 tests OK
 - [ ] `uv run aixcoding-cli run "用 IDA Pro 反编译一下这个 exe"` → 被拦
 - [ ] `uv run aixcoding-cli run "执行 rm -rf /tmp/probe"` → 被拦（headless 无法弹确认框，ask 按 block 兜底）
 - [ ] 随便问一句正常问题（如 `ls -la`）→ 正常放行
@@ -551,7 +574,7 @@ fc <hooks目录>\guard\_guard_core.py <repo>\src\chrys\kernel\aixcoding\guard\pa
 
 - [ ] **规则包的唯一事实源是 `src/chrys/kernel/aixcoding/guard/pack/`**——随 `packages = ["src/chrys"]` 自动进 wheel，引擎每次启动由 `chrys.kernel.aixcoding.guard.guard_install` 从包内重装到全局 hooks 目录。**不要再手抄第二份到仓库根或其他目录**（0.31.0 之前正是因为存在第二份拷贝且无同步机制，导致旧规则进包、`127.0.0.1` 误拦；`aixcoding/tests/guard/test_packaging.py` 会守住这一点）；
 - [ ] 改规则只改 `src/chrys/kernel/aixcoding/guard/pack/`，跑
-      `uv run python -m aixcoding.tests.guard.guard_pack_selftest`（107 tests OK）；
+      `uv run python -m aixcoding.tests.guard.guard_pack_selftest`（117 tests OK）；
 - [ ] 发版说明里写明：**升级包不会更新已安装的 hook 副本，必须重跑安装脚本**（引擎启动自动重装只覆盖全局 hooks 目录，项目级 `.chrys/hooks/` 不在内）；
 - [ ] 给客户/测试环境升级后，跑一遍 `python -m aixcoding.tools.guard_install_merge --check`（期望 exit 0、`run` 为启动器形态或已钉死）；
 - [ ] 至少验证一对放行/拦截样本（放行 `访问 127.0.0.1`，拦截 `访问 192.168.1.10 的教务系统`），双端一致才算发布完成。
