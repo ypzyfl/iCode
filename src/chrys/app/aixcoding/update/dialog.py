@@ -188,7 +188,11 @@ class UpdateConfirmDialog(BaseDialog[str]):
 
 
 _READY_TITLE = "新版本已就绪"
-_READY_BODY = "新版本已下载完成。\n确认后将退出当前应用并安装，安装完成后会自动打开新窗口。"
+_READY_BODY = (
+    "新版本已下载完成。\n"
+    "确认后将退出当前应用并启动安装程序，请在向导中完成安装（可能提示管理员权限或未知发布者），"
+    "安装完成后重新打开 AIxCoding。"
+)
 _READY_CONFIRM = "退出并安装"
 
 

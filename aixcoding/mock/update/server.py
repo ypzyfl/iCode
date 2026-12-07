@@ -54,11 +54,14 @@ client's parse-failure and structure-mismatch silent paths respectively.
 
 Since design revision 21 the manifest's ``artifact.url`` is the update's
 single install path, so this mock also SERVES a package: any
-``GET /mock-attachments/<name>`` answers a deterministic fake archive
-(``aixcoding-cli`` + ``aixcoding-cli.exe`` stub entries; tar.gz or zip by
-name).  No digest is advertised — the frozen contract's ``artifact`` has
-none (design revision 24) — and ``download_url`` may point anywhere (404
-drills for the download-failure path).
+``GET /mock-attachments/<name>`` answers deterministic fake bytes.  Revision
+34 froze the shape to "a zip around the platform's native installer"
+(``release-installers-<platform>-v<version>.zip`` holding
+``AIxCoding-<version>.exe/.pkg/.deb`` with the matching header), so the default
+URL always ends in ``.zip``; the legacy ``aixcoding-cli`` tar.gz/zip bytes stay
+available by name for drills on the retired shape.  No digest is advertised —
+the frozen contract's ``artifact`` has none (design revision 24) — and
+``download_url`` may point anywhere (404 drills for the download-failure path).
 
 Run it from the repository root::
 
@@ -90,6 +93,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from dataclasses import fields as dataclass_fields
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -120,7 +124,7 @@ INVALID_QUERY_BODY = {"error": "invalid_app_release_query"}
 # (mirrors the client-side validation).
 # Final contract: four params — distribution/channel were dropped, and win64
 # merged back into win32 (bitness lives solely in ``architecture``).
-_ALLOWED_CLIENT_TYPES = ("desktop", "cli")
+_ALLOWED_CLIENT_TYPES = ("desktop", "cli", "cli_v2")
 _ALLOWED_PLATFORMS = ("win32", "darwin", "linux")
 _ALLOWED_ARCHITECTURES = ("arm64", "x64")
 _VERSION_MIN_LENGTH, _VERSION_MAX_LENGTH = 1, 64
@@ -129,6 +133,10 @@ _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$
 # v2 artifact.platform uses the friendly OS spelling; the query's platform
 # domain maps 1:1 (win32→windows, darwin→macos, linux stays linux).
 _FRIENDLY_PLATFORM = {"win32": "windows", "darwin": "macos", "linux": "linux"}
+
+#: The native installer extension per contract platform (revisions 33/34: the
+#: installer sits INSIDE the platform's release zip, the URL itself is ``.zip``).
+_PACKAGE_EXTENSIONS = {"win32": "exe", "darwin": "pkg", "linux": "deb"}
 
 
 @dataclass
@@ -154,13 +162,15 @@ class MockUpdateConfig:
     def artifact_url_for(self, platform: str) -> str:
         """The download URL handed out in the manifest for this platform.
 
-        POSIX candidates get a tar.gz (the POSIX wrapper extracts both, but
-        ``unzip`` is not always present), Windows a zip (Expand-Archive).
+        Revision 34: EVERY platform is handed a zip that carries its native
+        installer (``.exe`` win32 / ``.pkg`` darwin / ``.deb`` linux), named
+        like the real release (``release-installers-<platform>-v<version>.zip``).
+        The fake bytes below answer with a valid zip, installer header included,
+        so the client's validation and unzip step pass.
         """
         if self.download_url:
             return self.download_url
-        extension = "zip" if platform == "win32" else "tar.gz"
-        return f"{self.base_url}{ATTACHMENTS_ROUTE}AIxCoding-{self.version}.{extension}"
+        return f"{self.base_url}{ATTACHMENTS_ROUTE}release-installers-{platform}-v{self.version}.zip"
 
     def artifact_url(self) -> str:
         """The download URL handed out in the manifest (platform-neutral snapshot view)."""
@@ -407,21 +417,70 @@ _FAKE_CLI_SCRIPT = (
 )
 
 
+def _fake_installer_bytes(name: str) -> bytes | None:
+    """Fake NATIVE INSTALLER bytes for ``name``, or None for an archive name.
+
+    The client validates the release zip and launches the installer it unpacks
+    (design revisions 33/34), so each of the three installer shapes answers with
+    a real header prefix even when it sits inside the fake zip.
+    """
+    header = {
+        ".exe": b"MZ\x90\x00",  # PE/DOS header prefix
+        ".pkg": b"xar!",  # Apple flat package container
+        ".deb": b"!<arch>\ndebian-binary   ",  # ar archive, dpkg
+    }.get(Path(name).suffix.lower())
+    if header is None:
+        return None
+    return header + b"\x00" * 4096 + f"AIxCoding mock installer {name}".encode()
+
+
+def _fake_platform_from_name(name: str) -> str:
+    """The contract platform a release-zip name advertises (default darwin)."""
+    lowered = name.lower()
+    for platform in ("win32", "darwin", "linux"):
+        if f"-{platform}-" in lowered:
+            return platform
+    return "darwin"
+
+
+def _fake_release_zip(name: str, version: str) -> bytes:
+    """A deterministic zip carrying the platform's native installer (revision 34).
+
+    The member is named like the real artifact (``AIxCoding-<version>.<ext>``)
+    and carries that installer's header, so a client download + unzip drill
+    exercises exactly the production shape.
+    """
+    extension = _PACKAGE_EXTENSIONS[_fake_platform_from_name(name)]
+    member = f"AIxCoding-{version}.{extension}"
+    payload = _fake_installer_bytes(member) or b""
+    buffer = io.BytesIO()
+    # STORED on purpose: the payload is mostly zeros, which deflate would shrink
+    # below the client's minimum-package-size check (1024 bytes, revision 34).
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        info = zipfile.ZipInfo(member, date_time=(2026, 1, 1, 0, 0, 0))
+        info.external_attr = 0o644 << 16
+        info.compress_type = zipfile.ZIP_STORED
+        archive.writestr(info, payload)
+    return buffer.getvalue()
+
+
 def _fake_package_bytes(name: str, version: str) -> bytes:
-    """Build the fake package archive for ``name`` — deterministic bytes."""
+    """Build the fake package for ``name`` — deterministic bytes.
+
+    A plain installer name answers with installer bytes; a ``.zip`` answers with
+    the release zip around the platform's installer (revision 34); the tar.gz
+    branch stays for drills on the retired archive shape.
+    """
+    installer = _fake_installer_bytes(name)
+    if installer is not None:
+        return installer
+    if name.endswith(".zip"):
+        return _fake_release_zip(name, version)
     buffer = io.BytesIO()
     entries = (
         ("aixcoding-cli", 0o755),
         ("aixcoding-cli.exe", 0o755),
     )
-    if name.endswith(".zip"):
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-            for entry, _mode in entries:
-                info = zipfile.ZipInfo(entry, date_time=(2026, 1, 1, 0, 0, 0))
-                info.external_attr = 0o755 << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
-                archive.writestr(info, _FAKE_CLI_SCRIPT)
-        return buffer.getvalue()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
         payload = _FAKE_CLI_SCRIPT.encode("utf-8")
         for entry, mode in entries:
@@ -682,7 +741,7 @@ def main(argv: list[str] | None = None) -> int:
     base = server.mock_config.base_url  # type: ignore[attr-defined]
     _LOGGER.info("mock update-detection server on %s (update mode, candidate 999.0.0)", base)
     _LOGGER.info("  GET  %s%s", base, RELEASE_ROUTE)
-    _LOGGER.info("  GET  %s<name>  # fake update package (tar.gz/zip by name)", base + ATTACHMENTS_ROUTE)
+    _LOGGER.info("  GET  %s<name>  # fake update package (zip around the installer)", base + ATTACHMENTS_ROUTE)
     _LOGGER.info("  GET  %s%s", base, DEBUG_REQUESTS_ROUTE)
     _LOGGER.info("  POST %s%s  # steer every knob at runtime", base, DEBUG_CONFIG_ROUTE)
     try:

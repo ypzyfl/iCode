@@ -55,7 +55,24 @@ RELEASE_CHECK_URL_PATH = "api/v2/releases/check"
 _TIMEOUT_SECONDS = 15.0
 
 # clientType: the TUI is the CLI-shaped client (the desktop app is "desktop").
-_CLIENT_TYPE = "cli"
+# Revision 33 split the channel: releases that ship the native-installer flow
+# identify as "cli_v2" so the server can keep answering the old "cli" callers
+# with the legacy archive package — the two client generations never share a
+# package shape.
+_CLIENT_TYPE = "cli_v2"
+
+# The artifact spellings accepted per local platform / architecture (tolerant
+# aliases: a missing or unknown field never blocks a check, a KNOWN mismatch
+# does — it would mean the server handed out a package for another machine).
+_ARTIFACT_PLATFORMS = {
+    "win32": frozenset({"windows", "win64", "win32"}),
+    "darwin": frozenset({"macos", "darwin", "osx"}),
+    "linux": frozenset({"linux"}),
+}
+_ARTIFACT_ARCHITECTURES = {
+    "arm64": frozenset({"arm64", "aarch64"}),
+    "x64": frozenset({"x64", "amd64", "x86_64"}),
+}
 
 # platform domain: sys.platform values the contract accepts (win64 folded
 # into win32; the word size rides on architecture).  Outside it (e.g.
@@ -164,6 +181,35 @@ def _body_preview(response: httpx.Response) -> str:
     return text
 
 
+def _expected_artifact() -> tuple[str, str] | None:
+    """``(platform, architecture)`` this client needs, or None when out of contract."""
+    architecture = _ARCH_MAP.get(get_platform().arch)
+    if sys.platform not in _PLATFORMS or architecture is None:
+        return None
+    return sys.platform, architecture
+
+
+def _artifact_mismatch(artifact: dict[str, object]) -> str | None:
+    """Why the advertised artifact is for another machine, or None when it fits.
+
+    A missing or unrecognized value is accepted (older servers may omit it, and
+    the server already filters by platform); only a KNOWN mismatch blocks — that
+    is the "macOS arm64 handed an x64 .pkg" case the client must refuse rather
+    than launch.
+    """
+    expected = _expected_artifact()
+    if expected is None:
+        return None
+    want_platform, want_architecture = expected
+    platform = artifact.get("platform")
+    if isinstance(platform, str) and platform.strip().lower() not in _ARTIFACT_PLATFORMS[want_platform]:
+        return f"artifact.platform={platform!r} 与本地 {want_platform!r} 不符"
+    architecture = artifact.get("architecture")
+    if isinstance(architecture, str) and architecture.strip().lower() not in _ARTIFACT_ARCHITECTURES[want_architecture]:
+        return f"artifact.architecture={architecture!r} 与本地 {want_architecture!r} 不符"
+    return None
+
+
 def _parse_response(response: httpx.Response) -> AppUpdate | None:
     """200 takes version + artifact.url (+forceUpgrade); 204/304 mean no update;
     the rest fail silently.
@@ -191,17 +237,31 @@ def _parse_response(response: httpx.Response) -> AppUpdate | None:
                 _body_preview(response),
             )
             return None
+        artifact = payload["artifact"]
+        mismatch = _artifact_mismatch(artifact) if isinstance(artifact, dict) else None
         if (
             isinstance(version, str)
             and _is_strict_semver(version)
             and isinstance(download_url, str)
             and _is_http_url(download_url)
+            and mismatch is None
         ):
             return AppUpdate(
                 version=version,
                 download_url=download_url,
                 force_upgrade=payload.get("forceUpgrade") is True,
             )
+        if mismatch is not None:
+            _log.warning("自动更新检查失败，本次跳过。")
+            _detail_log.log(_DETAIL_LEVEL, "自动更新检查失败，本次跳过。")
+            _detail_log.log(
+                _DETAIL_LEVEL,
+                "更新检查应答的 artifact 与本机不符：%s（artifact=%r，body=%s）",
+                mismatch,
+                artifact,
+                _body_preview(response),
+            )
+            return None
         _log.warning("自动更新检查失败，本次跳过。")
         _detail_log.log(_DETAIL_LEVEL, "自动更新检查失败，本次跳过。")
         _detail_log.log(

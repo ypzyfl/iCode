@@ -166,6 +166,43 @@ async def test_silent_branches_return_none(
     assert await _check(monkeypatch, server) is None
 
 
+async def test_artifact_for_another_platform_is_refused(
+    monkeypatch: pytest.MonkeyPatch, mock_factory: Callable[..., Any]
+) -> None:
+    """A macOS arm64 client handed a package for another OS must not launch it."""
+    foreign = "macos" if sys.platform != "darwin" else "linux"
+    server = mock_factory(
+        version="0.36.0",
+        raw_body=('{"version": "0.36.0", "artifact": {"url": "http://m/x.pkg", "platform": "' + foreign + '"}}'),
+    )
+
+    assert await _check(monkeypatch, server) is None, "a known platform mismatch is a silent skip"
+
+
+async def test_artifact_for_another_architecture_is_refused(
+    monkeypatch: pytest.MonkeyPatch, mock_factory: Callable[..., Any]
+) -> None:
+    expected = client_module._expected_artifact()
+    assert expected is not None, "the test host must be inside the contract"
+    _platform, architecture = expected
+    foreign = "x64" if architecture == "arm64" else "arm64"
+    server = mock_factory(
+        version="0.36.0",
+        raw_body=('{"version": "0.36.0", "artifact": {"url": "http://m/x.pkg", "architecture": "' + foreign + '"}}'),
+    )
+
+    assert await _check(monkeypatch, server) is None
+
+
+async def test_artifact_without_platform_fields_is_accepted(
+    monkeypatch: pytest.MonkeyPatch, mock_factory: Callable[..., Any]
+) -> None:
+    """An older server may omit artifact.platform/architecture — no known mismatch."""
+    server = mock_factory(version="0.36.0")
+
+    assert await _check(monkeypatch, server) is not None, "the mock mirrors the local platform/architecture"
+
+
 async def test_invalid_current_version_makes_no_request(
     monkeypatch: pytest.MonkeyPatch, mock_factory: Callable[..., Any]
 ) -> None:
@@ -183,7 +220,7 @@ async def test_query_params_reach_the_wire(monkeypatch: pytest.MonkeyPatch, mock
 
     (request,) = server.mock_state.requests()
     query = request["query"]
-    assert query["clientType"] == "cli"
+    assert query["clientType"] == "cli_v2", "revision 33: the native-installer generation identifies itself"
     assert query["currentVersion"] == CURRENT
     assert query["platform"] and query["architecture"], "the platform/arch mapping must fill both"
 

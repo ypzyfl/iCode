@@ -981,7 +981,11 @@ tally 零追加 → `FAKE_INSTALL=1`：安装跳过、标记文件含版本号�
 评审提及的 `ty` 单条诊断（`demo-workflow.py` 的 `chrys.workflows` 导入）
 经复核为评审沙箱环境解析问题，不在本批文件内；本机三平台 `ty` 仍全绿。
 
-### 2026-12-07 修订三十二/三十三处置（去失败闸、统一跳过判定、可见日志）
+### 2026-12-07 修订三十二处置（去失败闸、统一跳过判定、可见日志）
+
+> 标题原写作「修订三十二/三十三处置」，是把同期一处**已撤回的临时方案**误记成了
+> 修订三十三；修订三十三是随后的原生安装器改造（见本节之后的「修订三十三处置」），
+> 与失败闸/跳过判定无关。此处按实际内容更正标题。
 
 **范围**：`aixcoding-update.json` 成为唯一状态文件；D2（`update-failures` /
 `update-skip-today` / 阈值门）整体退役，wrapper 不再写任何计数；每次启动必发一次
@@ -990,7 +994,11 @@ tally 零追加 → `FAKE_INSTALL=1`：安装跳过、标记文件含版本号�
 每次启动重复弹框"的缺陷；每次检查在 `aixcoding.update` 主通道写两条 INFO
 （请求 URL / 结果与候选），headers 与响应 body 仍只在 detail 卷。
 **SOURCE 门按责任人裁决保持不变**：源码 checkout 必须 `AIXCODING_UPDATE_FORCE=1`
-才自动检查/升级（修订三十三被撤回，未落代码）。
+才自动检查/升级。
+> 2026-12-07 更正（编号口径）：本节末段原写「修订三十三被撤回，未落代码」，
+> 指的是**同期提出过、后被撤回的"放开/去掉 SOURCE 门"临时方案**（该方案未获
+> 修订号、未落任何代码）；**修订三十三是随后的原生安装器改造，已实现并落地**
+> （见下节「修订三十三处置」），与 SOURCE 门无关。两事不要混读。
 
 **命令与结果（R8）**：
 
@@ -1044,3 +1052,60 @@ tally 零追加 → `FAKE_INSTALL=1`：安装跳过、标记文件含版本号�
   → **1136 passed, 47 skipped, 6 failed**；6 条失败仍全部是
   `aixcoding/tests/telemetry/test_binary_cd.py` 需要 GNU `sha256sum`
   （本机未安装，`bash: sha256sum: command not found`）的环境项，与本批无关。
+
+### 2026-12-07 修订三十三处置（更新包改为原生安装程序）
+
+**范围**：真实制品改为平台原生安装包（`.exe`/`.pkg`/`.deb`），包内不再有
+`aixcoding-cli` 入口与 `install` 子命令；OS 安装器自身要求安装时无运行中实例。
+wrapper 由"解压 → 包内 install → 新窗口重启"改为"等父进程退出 → **模拟双击**
+启动安装程序"，`relaunch_argv`/`install_log_path`/`-s` 会话恢复/失败 tally
+全部删除；`clientType` 改 `cli_v2` 并加 artifact 平台/架构不符拦截；就绪弹框
+文案改为"启动安装程序，向导可能提示管理员权限或未知发布者，安装完成后重新
+打开 AIxCoding"。
+
+**命令与结果（R8）**：
+
+- `uv run pytest aixcoding/tests/auto_update -n0 -q` → **85 passed**
+  （`test_runner.py` 按新契约整体重写；旧文件对 `install_log_path`/
+  `relaunch_argv` 的引用已无法导入）
+- `uv run pytest aixcoding/tests/mock -n0 -q` → **87 passed, 2 skipped**
+- `uv run ruff check` / `uv run ruff format --check`（本批改动面）→ 全绿
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32} src/chrys`
+  → 三平台全绿
+- `uv run python scripts/chrys_test.py --smart --paths <本批 9 个文件>` →
+  **tests 13795 passed / 9 skipped、architecture 325 passed**（PASSED）
+
+### 2026-12-07 修订三十四处置（所有平台统一 zip，客户端解压后启动）
+
+**范围**：后端 200 应答的 `artifact.url` 在所有平台都返回 zip（示例
+`release-installers-linux-aarch64-v0.35.4.zip`），平台安装程序在包内。客户端
+新增：`_package_problem`（只收 `.zip`、≥1024 字节、`PK\x03\x04`、包内至少含一个
+`.exe`/`.msi`/`.pkg`/`.deb`/`.rpm` 成员，显式排除 `aixcoding-cli.exe`）、
+`_unpack_installer`（下载线程内解压到 `unpacked/`，拒绝 `..`/盘符/symlink 成员，
+返回最浅安装程序）、复用再校验（每次启动重跑校验并核对 `installer`，失败删
+zip + `package.json` + `unpacked/` 后重新下载）。`package.json` 新增 `installer`
+字段（`as_posix()` 相对路径）。wrapper 不变：仍是等待 → 模拟双击。
+
+**评审处置（两轮）**：必修 1＝`logging_coverage` 用例按新签名调用
+`start_update_and_exit(config_dir, exit_app, *, package_path=…, version=…)`；
+必修 2＝缓存复用绕过校验（上段已堵）；第三轮必修＝mock 默认假包用
+`ZIP_DEFLATED` 把 4 KiB 零字节压成 219 字节、被 1024 字节下限拒收 —— 改
+`ZIP_STORED`，并新增跨模块断言（`server._fake_release_zip` 的字节直接喂
+`_package_problem` 为 `None`、`_unpack_installer` 解出 `.deb`）。低优先项：
+`_safe_url_basename` 注释措辞、Windows fake-install 补 `CreateDirectory`、
+元数据 `installer` 改用规范化成员拼接、design.md 重复句删除。
+
+**命令与结果（R8）**：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock aixcoding/tests/logging_coverage -n0 -q`
+  → **208 passed, 2 skipped**（auto_update 92；mock + logging_coverage 116）
+- `uv run ruff check` / `uv run ruff format --check`（21 个文件）→ All checks
+  passed! / already formatted
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32} src/chrys`
+  → 三平台 All checks passed!
+- `uv run python aixcoding/tools/check_docs.py` → OK
+- `uv run python scripts/chrys_test.py --smart --paths <本批 11 个文件>` →
+  **tests 13795 passed / 9 skipped、architecture 325 passed**（PASSED）
+- 残余风险不变：明文 HTTP + 无内容摘要校验（责任人明示接受，修订二十四）；
+  真实性依赖平台签名（Authenticode / Developer ID / dpkg）。未知
+  `artifact.platform`/`architecture` 值仍放行（记录于 design 修订三十四⑪）。

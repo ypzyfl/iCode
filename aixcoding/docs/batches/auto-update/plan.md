@@ -153,6 +153,30 @@ finding-B 在 Windows wrapper 锚定安装脚本 `throw` 约定、finding-D
       version/url 严格校验保留；残余风险（明文下载、零内容校验）已登记为
       责任人明示接受。auto_update + mock 174 passed 2 skipped、门禁全绿、
       本地全链路演示实跑通过。
+- [x] **更新包改为原生安装器（design 修订三十三，2026-12-07）**：wrapper 由
+      "解压 → 包内 `aixcoding-cli install` → 新窗口重启"改为"等父进程退出 →
+      模拟双击启动安装程序"（macOS `open` / Linux `xdg-open` / Windows
+      `Start-Process`）；`relaunch_argv`/`install_log_path`/终端探测/`-s` 会话
+      恢复整体退役；`clientType` 改 `cli_v2`、artifact 平台/架构不符静默跳过；
+      就绪弹框文案改"启动安装程序 + 完成后自行重开"；下载后新增结构性校验。
+      `test_runner.py` 按新契约整体重写。门禁：auto_update 85 passed、mock
+      87 passed 2 skipped、ruff/format、ty 三平台、Smart Test PASSED。
+      零上游、R2 清单未变、零登记号、零新增豁免、不重签。
+- [x] **所有平台统一 zip（design 修订三十四，2026-12-07）**：后端 `artifact.url`
+      各平台都返回 zip、安装程序在包内。客户端：`_package_problem`（`.zip` +
+      ≥1 KiB + `PK\x03\x04` + 包内含 `.exe`/`.msi`/`.pkg`/`.deb`/`.rpm`，排除
+      `aixcoding-cli.exe`）、`_unpack_installer`（下载线程解压到 `unpacked/`，
+      拒 `..`/盘符/symlink）、复用每次启动再校验（坏缓存连同元数据删除后重下）；
+      `package.json` 增 `installer` 字段。评审必修项（logging_coverage 签名、
+      缓存绕过校验）与第三轮必修（mock 假包 STORED + 跨模块断言）同轮关闭。
+      门禁：208 passed 2 skipped、ruff/format、ty 三平台、`--strict`、
+      `check_docs --closure`、Smart Test PASSED。零上游、零登记号、不重签。
+- [x] **六件文档同步修订 33/34（2026-12-07）**：requirements（目标/场景/验收/
+      Q2-Q4 口径）、test-plan（矩阵 18/19 行重写、夹具与冒烟 3-5 作废）、
+      manual-testing（导览、§3.1/§3.3/§4.3/§6 全面改口径）、verification
+      （新增两节处置 + 更正「修订三十三被撤回」编号口径）、self-review
+      （32/33/34 自查补记）、plan（本条与上两条）。此前仅 design.md 与 mock
+      README，系责任人当轮指示，非漏改。
 
 ## 挂起与备忘
 
@@ -167,11 +191,15 @@ finding-B 在 Windows wrapper 锚定安装脚本 `throw` 约定、finding-D
   aixcoding`；`[update].base_url` 覆盖时两端整体移动）；catalog 同构，含 drift test；
 - 后端就绪状态不可从开发环境验证（本机非生产环境，责任人 2026-11-11 澄清）；
   上线后真实链路验证随后端就绪补充 verification.md；
-- `artifact.url` 解析保留不消费（design §3.1）——直装通道留后续批次；
+- `artifact.url` 解析保留不消费（design §3.1）——**〔已被取代〕** 直装通道留后续
+  批次的原始备忘；
   > 2026-12-03 补记（修订二十一）：该行已被取代——`artifact.url` 现在是
   > 更新的**唯一安装路径**（下载 → 本地包安装），镜像脚本通道整体退役；
+  > 2026-12-07 补记（修订三十四）：包形态改为"所有平台统一 zip，安装程序在
+  > 包内"，客户端解压后启动安装程序。
 - 会话 id 公共访问通道实施时核对（design §9 假设 2），不可得则 relaunch 降级不带 `-s`。
-- 会话 id 公共访问通道实施时核对（design §9 假设 2），不可得则 relaunch 降级不带 `-s`。
+  **〔已退役 2026-12-07（修订 33）〕** relaunch 与会话恢复整体取消，该核对项作废
+  （原重复行已删）。
 - 2026-11-19 内网实测修复轮：联调手册 `manual-testing.md` 已入库（触发方法、
   接口清单、状态文件、排障速查），实机冒烟与内网复验以该文档为入口；
   证据见 verification.md「2026-11-19 内网实测修复轮」。

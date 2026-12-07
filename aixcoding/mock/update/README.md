@@ -29,8 +29,9 @@ curl -X POST http://127.0.0.1:7778/debug/reset  # 一键恢复默认配置并清
 curl http://127.0.0.1:7778/debug/requests  # 查看每次检测请求的参数与状态码
 ```
 
-产品端接线状态：当前版本尚未迁入内部 update 消费方，本 mock 仅用于契约测试与独立接口演练；
-不得继续使用 0.28 的全局扩展地址环境变量。产品端配置由后续 update 批次按 ADR-0022 接线。
+产品端接线状态：内部 update 流程（`src/chrys/app/aixcoding/update/`）已接入本契约，
+以 `clientType=cli_v2` 标识原生安装包世代；`desktop` 与旧 `cli` 客户端仍在允许列表内。
+不得继续使用 0.28 的全局扩展地址环境变量，产品端配置按 ADR-0022 接线。
 
 作为 Python 模块（测试桩）：
 
@@ -62,9 +63,16 @@ server = create_server(MockUpdateConfig(mode="no_update"), host="127.0.0.1", por
 | `garbage` | `200` 但 body 非 JSON | 解析失败静默 |
 
 非法请求在任何模式下都回契约的 `400`。manifest（v2 结构）的 `kind` 反射
-`clientType`、artifact 的 `platform`/`architecture` 反射请求参数
-（`artifact.platform` 由 platform 推导友好命名：darwin→macos、win32→windows），
-`version`、下载地址与 `forceUpgrade` 可配置，任意客户端形态发起都能拿到自洽的应答。
+`clientType`（`desktop` / `cli` / `cli_v2`）、artifact 的 `platform`/`architecture`
+反射请求参数（`artifact.platform` 由 platform 推导友好命名：darwin→macos、
+win32→windows），`version`、下载地址与 `forceUpgrade` 可配置，任意客户端形态发起
+都能拿到自洽的应答。
+
+`/mock-attachments/<name>` 提供的假包：默认 URL 为
+`release-installers-<platform>-v<version>.zip`（revision 34：所有平台都是 zip），
+zip 内是平台的安装程序（`AIxCoding-<version>.exe/.pkg/.deb`，字节带各自 magic
+`MZ` / `xar!` / ar 头），客户端下载后解压即可启动；旧 `cli` 世代的
+`.zip` / `.tar.gz`（内含 `aixcoding-cli`）仍可按名请求，用于归档形态对比演练。
 
 响应格式错误演练参数组（仅作用于 200 应答，经 `/debug/config` 切换）：
 

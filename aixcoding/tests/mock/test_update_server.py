@@ -12,10 +12,12 @@ gets from its ``direct_route`` fixture without importing any test fixtures.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import threading
 import urllib.error
 import urllib.request
+import zipfile
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -112,6 +114,23 @@ def test_valid_query_returns_manifest(mock_factory: Callable[..., Any]) -> None:
     assert set(manifest["artifact"]) == {"platform", "architecture", "url"}
     # The contract's ETag is the SHA-256 of the manifest body.
     assert headers["ETag"] == hashlib.sha256(body).hexdigest()
+
+
+def test_artifact_url_serves_a_release_zip_with_the_installer(mock_factory: Callable[..., Any]) -> None:
+    """Revision 34: every platform's artifact is a zip ≥ 1 KiB holding its installer."""
+    server = mock_factory()
+    status, _headers, body = _request(_release(server))
+    assert status == 200
+    url = json.loads(body)["artifact"]["url"]
+    assert url.endswith(".zip"), "the backend wraps the installer in a zip for every platform"
+
+    status, _headers, payload = _request(url)
+    assert status == 200
+    assert len(payload) >= 1024, "below the client's floor the download would be rejected"
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        names = archive.namelist()
+    assert any(name.endswith(".pkg") for name in names), "the darwin installer sits inside the zip"
+    assert not any(name.endswith("aixcoding-cli.exe") for name in names), "not the retired archive shape"
 
 
 def test_windows_query_is_valid(mock_factory: Callable[..., Any]) -> None:

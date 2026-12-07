@@ -176,7 +176,7 @@ def test_wrapper_start_failure_error_double_write(
 
     with _spy("aixcoding.update") as public:
         started = runner_module.start_update_and_exit(
-            "s", tmp_path, exited.append, package_path=tmp_path / "AIxCoding-9.9.9.tar.gz", version="9.9.9"
+            tmp_path, exited.append, package_path=tmp_path / "AIxCoding-9.9.9.zip", version="9.9.9"
         )
 
     assert started is False and exited == []

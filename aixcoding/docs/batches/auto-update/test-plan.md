@@ -132,6 +132,42 @@
 > （`package.json`/`.`/`..`/无文件名 → 固定名）。门禁实测：auto_update +
 > mock **176 passed, 2 skipped**。
 
+> 2026-12-07 补记（design 修订 32/33/34，更新流程再改造；上表 18/19 行与
+> 「关键夹具」「手工冒烟」的旧口径作废，以本条为准）：
+> - **矩阵 18 行退役重写**：「wrapper 命令 per-OS 构造（等待前缀/失败追加序/
+>   零删除操作/relaunch）」→ `test_runner.py` 现覆盖**原生安装器启动语义**：
+>   `posix_installer_snippet`/`windows_installer_snippet`（`open`/`xdg-open`/
+>   `Start-Process -ErrorAction Stop`）、`build_wrapper` 按平台选启动器、等待
+>   父进程退出（`kill -0`/`Get-Process`）、fake-install 演练（含 Windows
+>   `CreateDirectory`）、缺包与启动失败两条报错路径、"归档机制已消失"反向断言、
+>   `sh -n` 语法回归；`start_update_and_exit` 的"spawn 成功才退出 / 失败不退出"
+>   两分支，以及 `spawn_wrapper` 分离；
+> - **矩阵 19 行退役**：「等待-执行-**重启**序」不再存在（修订 33 取消 `-s`
+>   会话恢复与重启）。等价项＝「等待父进程 → 启动安装器」的 e2e
+>   （`test_wrapper_launches_the_package_after_the_parent_exits`、
+>   `test_wrapper_reports_a_missing_package`、
+>   `test_wrapper_reports_a_launch_failure`、fake-install 两条），Windows
+>   真实 console 仍属手工冒烟 8；
+> - **新增矩阵项（修订 34）**：zip 形态校验（`_package_problem`：扩展名 /
+>   ≥1024 字节 / `PK\x03\x04` / 包内含安装程序成员 / 排除
+>   `aixcoding-cli.exe`）、解压（`_unpack_installer`：最浅安装程序、
+>   `..`/盘符/symlink 拒绝且不留残迹）、复用再校验（归档缓存被删、截断 zip
+>   失效、反斜杠元数据归一）、下载后返回解压出的安装程序、artifact
+>   平台/架构不符静默跳过、mock 假包契约（≥1 KiB、内含安装程序、喂给
+>   `_package_problem` 为 None）；
+> - **关键夹具**：`file://` 假安装脚本（144-145 行）**删除**——wrapper 不再
+>   执行包内 install；e2e 改用"假启动器写标记文件"（`sh -c 'echo ok > …'`）与
+>   直接给定的安装程序路径；
+> - **手工冒烟**：3 改为「下载 → 就绪弹框 → 退出并安装 → 安装器向导出现
+>   （`AIXCODING_UPDATE_FAKE_INSTALL=1` 时写 `update-fake-install-ok` 且不启动
+>   安装器）」；4 改为「校验失败（HTML 冒充 zip / 截断 zip）→ 通知且不弹框、
+>   坏包被删」；5（旧失败计数/skip-today）**删除**（修订 32 已退役）；
+>   8 改为「Windows 实机同 3（安装器弹出）与 4」；
+> - 门禁实测 2026-12-07：auto_update **92 passed**；auto_update + mock +
+>   logging_coverage **208 passed, 2 skipped**；ruff check/format、ty 三平台、
+>   `--strict`、`check_docs --closure`、Smart Test（改动路径）全过——
+>   tests 13795 passed / 9 skipped、architecture 325 passed。
+
 ## 关键夹具
 
 - **mock server 桩**：`from aixcoding.mock.update.server import MockUpdateConfig,
@@ -141,8 +177,11 @@
   `state._now` 时钟注入；
 - **gate 注入**：`monkeypatch.setenv/delenv`（CI / PYTEST_CURRENT_TEST /
   AIXCODING_ENVIRONMENT）+ flavor stub；
-- **假更新命令**（修订八形态）：`file://` 假安装脚本（成功 `echo ok` / 脚本
-  `exit 1` / 下载目标不存在三条路径），断言执行顺序与失败计数。
+- ~~**假更新命令**（修订八形态）：`file://` 假安装脚本（成功 `echo ok` / 脚本
+  `exit 1` / 下载目标不存在三条路径），断言执行顺序与失败计数。~~
+  **〔已作废 2026-12-07（修订 33）〕** wrapper 不再执行包内 install、也不再记
+  失败计数；e2e 现用"假启动器写标记文件"与直接给定的安装程序路径（见上方 12-07
+  补记「关键夹具」）。
 
 ## 平台豁免（R13）
 
@@ -162,15 +201,19 @@
 1. local tier + mock `{"version": "999.0.0"}` → 启动弹框 → 三选项逐项；**已做**
    （2026-11-11，含"下次提醒"下次启动再弹、"跳过此版本"持久化实测）；
 2. `force_upgrade=true` → 单选项，Esc/点击外部不关；**已做**（单选项实测）；
-3. 假更新命令替身 → 立即更新 → 观察退出-执行-relaunch（含 `-s` 恢复会话）；
-   **失败路径已做**（退出→wrapper→失败提示→不重启→计数，debug.log 实测
-   0.3s 自动退出）；成功 relaunch 由 file:// e2e 覆盖（真实镜像 404 下不可达）；
-4. 假命令 `exit 1` → 失败提示且不重启，失败计数文件追加一行；**已做**（含
-   修订十条件式提示行实测）；
-5. 连续 3 次失败后启动 → 创建 skip-today 标记、删除计数文件、通知"今日跳过、
-   明日再试"，当日后续启动全天无检查；删除标记重启 → 立即恢复；**已做**（含
-   通知路径指向 skip-today 的修复实测）；
+3. ~~假更新命令替身 → 立即更新 → 观察退出-执行-relaunch（含 `-s` 恢复会话）~~
+   **〔已作废 2026-12-07（修订 33）〕**；现行：下载 → 就绪弹框 → 退出并安装 →
+   安装器向导出现（macOS `open` / Linux `xdg-open` / Windows UAC）；未做；
+4. ~~假命令 `exit 1` → 失败提示且不重启，失败计数文件追加一行~~
+   **〔已作废 2026-12-07（修订 33）〕**；现行（修订 34）：HTML 冒充 zip /
+   截断 zip / 包内无安装程序 → 通知且不弹就绪框、坏包被删；安装器**启动**失败
+   → 终端三行错误（无法启动安装程序 / 安装包：路径 / 条件式提示）；未做；
+5. ~~连续 3 次失败后启动 → 创建 skip-today 标记、删除计数文件、通知"今日跳过、
+   明日再试"，当日后续启动全天无检查；删除标记重启 → 立即恢复~~
+   **〔已作废 2026-12-07（修订 32）〕** 失败闸已整体退役；
 6. 弹框键盘：Tab/方向键切换 + 聚焦实心高亮随焦点移动；**已做**（修订十二
    终审通过，2026-11-11）；
 7. 弹框时机：引擎构建完成后立即出现（修订十三两阶段等待）；**已做**；
 8. Windows 实机同 1-5。**待做**（命令串断言由 CI 覆盖）。
+   〔2026-12-07 更正〕3-5 已按上方新口径替换，Windows 实机现同 3（安装器弹出）
+   与 4（校验失败删包），不再有 relaunch / 失败计数项。
