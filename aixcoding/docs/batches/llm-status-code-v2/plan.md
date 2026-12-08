@@ -18,7 +18,7 @@ R2 清单已批准：6 个点（3 处复用既有标记块 + 3 个新点）+ i18
 - [x] `design.md`（签认，2026-12-08）
 - [x] `test-plan.md`（覆盖矩阵）
 - [ ] 实施 D1：定制核心 —— `gateway_status/codes.py` 两层码表 + `carrier.py` 增 `unified_code`
-- [ ] 实施 D2：`translate.py` 三种拼写（`error_code` / `llm_code` / `err_code`）+ 日志带码
+- [ ] 实施 D2：`translate.py` 支持 `error_code` / `err_code` / 旧式 `code`（`llm_code` 按裁决视为笔误不兼容）+ 日志带码
 - [ ] 实施 D3：`outband.py` 读 `x-csas-status-code`（兼容拼写）与契约 A 的 `error.code`
 - [ ] 实施 D4：新增 `gateway_status/attach.py`（带外 carrier 挂载）+ 上游 `observer.py` 一处导入钩子（R2 新点）
 - [ ] 实施 D5：展示 —— `display.py` msg + 优先分支（R2 新点）；`event_handlers.py` 去重（R2 新点）
