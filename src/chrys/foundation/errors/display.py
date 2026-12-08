@@ -123,6 +123,22 @@ _CONTENT_FILTERED = msg(
     "error.kind.content_filtered", fallback="The model service's content filter blocked this request."
 )
 _STREAM_TRUNCATED = msg("error.kind.stream_truncated", fallback="The model's response was cut off.")
+# AIxCoding gateway status v2: the service's own text outranks the kind template (src/chrys/service/aixcoding/gateway_status)
+_PROVIDER_TEXT = msg("error.kind.provider_text", fallback="{message}")
+"""The model service's own wording, shown verbatim when it supplied one."""
+
+_MAX_PROVIDER_TEXT = 500
+"""Upper bound for that wording in a one-line UI; longer text keeps its head."""
+
+_PROVIDER_TEXT_KEEPS_TEMPLATE = frozenset(
+    {ErrorKind.CONTEXT_OVERFLOW, ErrorKind.CONTENT_FILTERED, ErrorKind.STREAM_TRUNCATED}
+)
+"""Kinds whose template says something the service's wording cannot (owner ruling 2026-12-08).
+
+An overflow template names the window size to set, a filter template explains
+the block in the user's language while the raw verdict stays as evidence, and a
+truncation template reports what iCode itself did to the stream.
+"""
 _STREAM_STALLED = msg("retry.stream_stalled", fallback="Stream stalled")
 _CONTEXT_OVERFLOW_RESEND = msg(
     "retry.context_overflow", fallback="The context window is full. Compacting the context before one retry."
@@ -179,6 +195,27 @@ _HOSTLESS_MESSAGES: dict[ErrorKind, MessageDef] = {
     ErrorKind.CONTENT_FILTERED: _CONTENT_FILTERED,
     ErrorKind.STREAM_TRUNCATED: _STREAM_TRUNCATED,
 }
+
+
+# AIxCoding gateway status v2: keep the verdict template behind the service's own wording (src/chrys/service/aixcoding/gateway_status)
+def hint_ref(display_message: MessageRef, kind: ErrorKind | None) -> MessageRef:
+    """The reference that says what a failure means, for a surface whose message may be the service's own wording.
+
+    ACP reports the wording as the failure's message, so its hint keeps the kind
+    template, which says what that wording means. Every other display message —
+    a template, a custom producer ref — is its own hint, as before. Kinds whose
+    template stays first anyway (``_PROVIDER_TEXT_KEEPS_TEMPLATE``) and the ones
+    an earlier branch words for its own scene (a stall, a blank response) have
+    nothing better to add.
+    """
+    if kind is None or display_message.definition is not _PROVIDER_TEXT:
+        return display_message
+    if kind is ErrorKind.STREAM_STALLED or kind in _PROVIDER_TEXT_KEEPS_TEMPLATE:
+        return display_message
+    definition = _HOSTLESS_MESSAGES.get(kind)
+    return definition.bind() if definition is not None else display_message
+
+
 # Failures an offline machine produces; refused, unreachable and no-route
 # already name their cause.
 _PROBED_KINDS = frozenset({ErrorKind.DNS_FAILED, ErrorKind.CONNECT_TIMEOUT, ErrorKind.CONNECTION_FAILED})
@@ -238,6 +275,18 @@ def _describe_network(result: ErrorClassification, route_probe: Callable[[], boo
     return ErrorDescription(kind, definition.bind(host=host), hint)
 
 
+def _provider_text(result: ErrorClassification) -> str | None:
+    """The model service's own failure wording, trimmed and capped; None when it gave none."""
+    signal = result.signal
+    text = signal.message if signal is not None else None
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    if not text:
+        return None
+    return text if len(text) <= _MAX_PROVIDER_TEXT else f"{text[:_MAX_PROVIDER_TEXT]}…"
+
+
 def describe_error(
     exc: BaseException,
     *,
@@ -264,6 +313,16 @@ def describe_error(
         return ErrorDescription(kind, _CONTEXT_OVERFLOW_RESEND.bind())
     if is_blank_response(exc):
         return ErrorDescription(kind, (_BLANK_RESPONSE_RESEND if retry_notice else _BLANK_RESPONSE).bind())
+    # AIxCoding gateway status v2: the service's own text outranks the kind template (src/chrys/service/aixcoding/gateway_status)
+    # Any model-service failure that came with wording of its own says what
+    # happened better than a category template; the templates below stay the
+    # fallback for every failure that named nothing.
+    if (
+        result.from_model_service
+        and kind not in _PROVIDER_TEXT_KEEPS_TEMPLATE
+        and (text := _provider_text(result)) is not None
+    ):
+        return ErrorDescription(kind, _PROVIDER_TEXT.bind(message=text))
     if (definition := _HOSTLESS_MESSAGES.get(kind)) is not None:
         if not result.from_model_service:
             return None

@@ -28,13 +28,16 @@ class GatewayFailure:
 
     ``status`` is the unified numeric status the spec assigns (the value the
     desktop contract sees as ``httpStatus``); ``err_code`` is the gateway's
-    string errCode (``providerCode`` on the wire); ``trace_id`` is the
-    gateway's traceId when the failure body named one (``requestId``).
+    legacy errCode (``providerCode`` on the wire) and stays empty when the scene
+    has none; ``unified_code`` is the 8-digit ``S00…`` code (``errorCode`` on the
+    wire); ``trace_id`` is the gateway's traceId when the failure body named one
+    (``requestId``).
     """
 
     status: int | None
     err_code: str
     trace_id: str | None = None
+    unified_code: str | None = None
 
 
 def attach(exc: BaseException, failure: GatewayFailure) -> None:

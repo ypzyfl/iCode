@@ -39,3 +39,5 @@ class FailureFacts:
     """The gateway's string errCode (``STREAM_DATA_ERROR`` …), when the failure came from it."""
     trace_id: str | None = None
     """The gateway's traceId, when the failure body named one."""
+    unified_code: str | None = None
+    """The gateway's 8-digit ``S00…`` code (``errorCode`` on the ACP wire), when it named one."""
