@@ -97,6 +97,17 @@ def _api_error(code: str, message: str = "gateway rejected the request") -> Base
     )
 
 
+def _api_error_body(body: dict[str, Any], message: str = "gateway rejected the request") -> BaseException:
+    import httpx
+    from openai import APIError
+
+    return APIError(
+        message,
+        request=httpx.Request("POST", "http://llm.test/v1/chat/completions"),
+        body=body,
+    )
+
+
 async def _failing(exc: BaseException) -> AsyncIterator[Any]:
     raise exc
     yield  # pragma: no cover - an async generator needs a yield to be one
@@ -491,6 +502,77 @@ async def test_queue_full_is_reported_in_the_detail_channel(
             pass
 
     assert any("QUEUE_FULL" in record.getMessage() for record in detail_records)
+
+
+async def test_queue_full_logs_both_codes(
+    caplog: pytest.LogCaptureFixture,
+    detail_records: list[logging.LogRecord],
+) -> None:
+    """A v2 frame keeps the old queue branch and writes both codes to main and detail logs."""
+    from chrys.foundation.errors import ProviderResponseError
+    from chrys.service.aixcoding.llm_queue import guard_queue_frames
+
+    caplog.set_level(logging.INFO, logger="aixcoding.llm_queue")
+    statuses: list[Any] = []
+
+    async def on_status(status: Any) -> None:
+        statuses.append(status)
+
+    body = {
+        "error_code": "S00QQ001",
+        "err_code": "QUEUE_FULL",
+        "code": 429,
+        "message": "模型排队已满，请稍后重试",
+        "traceId": "trace-1",
+    }
+    with pytest.raises(ProviderResponseError):
+        async for _ in guard_queue_frames(_failing(_api_error_body(body)), on_status=on_status):
+            pass
+
+    main_messages = [record.getMessage() for record in caplog.records if record.name == "aixcoding.llm_queue"]
+    detail_messages = [record.getMessage() for record in detail_records]
+    assert any("QUEUE_FULL" in message and "S00QQ001" in message for message in main_messages)
+    assert any("QUEUE_FULL" in message and "S00QQ001" in message for message in detail_messages)
+    assert statuses and statuses[0].rejected == "QUEUE_FULL"
+
+
+async def test_terminal_rejection_logs_both_codes(
+    caplog: pytest.LogCaptureFixture,
+    detail_records: list[logging.LogRecord],
+) -> None:
+    """A v2 queue timeout keeps the old rejection line and appends the 8-digit code."""
+    from chrys.foundation.errors import ProviderResponseError
+    from chrys.service.aixcoding.llm_queue import guard_queue_frames
+
+    caplog.set_level(logging.INFO, logger="chrys.service.aixcoding.llm_queue.queue_frames")
+    caplog.set_level(logging.INFO, logger="aixcoding.llm_queue")
+    statuses: list[Any] = []
+
+    async def on_status(status: Any) -> None:
+        statuses.append(status)
+
+    body = {
+        "error_code": "S00QQ002",
+        "err_code": "QUEUE_TIMEOUT",
+        "code": 408,
+        "message": "queue wait expired",
+        "traceId": "trace-1",
+    }
+    with pytest.raises(ProviderResponseError):
+        async for _ in guard_queue_frames(_failing(_api_error_body(body)), on_status=on_status):
+            pass
+
+    module_messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "chrys.service.aixcoding.llm_queue.queue_frames"
+    ]
+    main_messages = [record.getMessage() for record in caplog.records if record.name == "aixcoding.llm_queue"]
+    detail_messages = [record.getMessage() for record in detail_records]
+    assert any("code=S00QQ002 errCode=QUEUE_TIMEOUT retryable=False" in message for message in module_messages)
+    assert any("QUEUE_TIMEOUT" in message and "S00QQ002" in message for message in main_messages)
+    assert any("QUEUE_TIMEOUT" in message and "S00QQ002" in message for message in detail_messages)
+    assert statuses and statuses[0].rejected == "QUEUE_TIMEOUT"
 
 
 async def test_unavailable_customization_falls_back_to_the_plain_stream(

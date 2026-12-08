@@ -34,6 +34,7 @@ from typing import Any, Final
 import httpx
 
 from chrys.foundation.util.chrys_headers import REQUEST_ATTEMPT_ID_HEADER
+from chrys.service.aixcoding.gateway_status import unified_code_of_body
 from chrys.service.aixcoding.llm_queue.queue_frames import (
     RELEASED_POSITION,
     QueueStatus,
@@ -136,12 +137,22 @@ class QueueRequestTracker:
                 # the same branch (it, too, means "not in the queue") and reaches
                 # the frontends as a refusal (design v1.9 A3).
                 self._released = True
-                _detail_logger.info(
-                    "网关拒绝排队请求：code=%s（request_id=%s，接收时间=%s）",
-                    status.rejected,
-                    self._request_id,
-                    queue_timestamp(),
-                )
+                unified_code = unified_code_of_body(status.raw)
+                if unified_code:
+                    _detail_logger.info(
+                        "网关拒绝排队请求：code=%s 8位码=%s（request_id=%s，接收时间=%s）",
+                        status.rejected,
+                        unified_code,
+                        self._request_id,
+                        queue_timestamp(),
+                    )
+                else:
+                    _detail_logger.info(
+                        "网关拒绝排队请求：code=%s（request_id=%s，接收时间=%s）",
+                        status.rejected,
+                        self._request_id,
+                        queue_timestamp(),
+                    )
             elif status.position == RELEASED_POSITION:
                 self._released = True
                 _detail_logger.info(
