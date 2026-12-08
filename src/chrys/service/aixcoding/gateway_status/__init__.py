@@ -26,7 +26,7 @@ from __future__ import annotations
 from .attach import attach_outband_failure
 from .carrier import CARRIER_ATTRIBUTE, GatewayFailure, read
 from .outband import OutbandGatewayObserver
-from .translate import translate_gateway_failure
+from .translate import translate_gateway_failure, unified_code_of_body
 
 __all__ = [
     "CARRIER_ATTRIBUTE",
@@ -35,6 +35,7 @@ __all__ = [
     "attach_outband_failure",
     "read",
     "translate_gateway_failure",
+    "unified_code_of_body",
 ]
 
 

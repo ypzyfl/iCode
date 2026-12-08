@@ -54,7 +54,7 @@ from pydantic import BaseModel
 
 from chrys.foundation.errors import ProviderResponseError
 from chrys.kernel import report_wire_progress
-from chrys.service.aixcoding.gateway_status import translate_gateway_failure
+from chrys.service.aixcoding.gateway_status import read, translate_gateway_failure, unified_code_of_body
 from chrys.service.llm.chat_completions.reasoning import REASONING_FIELDS
 
 if TYPE_CHECKING:
@@ -311,15 +311,18 @@ async def guard_queue_frames(
             # AIxCoding gateway status: unified gateway failures translate first (src/chrys/service/aixcoding/gateway_status)
             gateway = translate_gateway_failure(exc)
             if gateway is not None:
-                if gateway.code == "QUEUE_CANCELLED":
-                    _main_logger.info("模型排队已取消")
-                elif gateway.code in {"QUEUE_TIMEOUT", "QUEUE_FULL"}:
+                legacy_code, unified_code = _failure_codes(gateway, body)
+                queue_code = legacy_code or gateway.code
+                code_label = _code_label(legacy_code, unified_code)
+                if queue_code == "QUEUE_CANCELLED":
+                    _main_logger.info("模型排队已取消（%s）", code_label)
+                elif queue_code in {"QUEUE_TIMEOUT", "QUEUE_FULL"}:
                     _main_logger.info(
                         "模型排队被拒绝（%s）：%s",
-                        gateway.code,
-                        _string_field(exc, "message") or gateway.code,
+                        code_label,
+                        _string_field(exc, "message") or queue_code,
                     )
-                if gateway.code == "QUEUE_TIMEOUT":
+                if queue_code == "QUEUE_TIMEOUT":
                     # The frontends learn the refusal before the error ends the turn;
                     # a user-cancelled request (QUEUE_CANCELLED) needs no notice.
                     await _notify(
@@ -327,13 +330,13 @@ async def guard_queue_frames(
                         QueueStatus(
                             position=RELEASED_POSITION,
                             queue_size=0,
-                            rejected=gateway.code,
+                            rejected=queue_code,
                             reject_message=_string_field(exc, "message"),
                             trace_id=_trace_id(exc),
                             raw=body,
                         ),
                     )
-                if gateway.code == "QUEUE_FULL":
+                if queue_code == "QUEUE_FULL":
                     # Received means pushed (owner decision 2026-12-03, design v1.9
                     # A3): the wire lane backs off next, and a frontend that shows
                     # no retry notice would otherwise sit silent for the whole
@@ -345,25 +348,39 @@ async def guard_queue_frames(
                         QueueStatus(
                             position=RELEASED_POSITION,
                             queue_size=0,
-                            rejected=gateway.code,
+                            rejected=queue_code,
                             reject_message=_string_field(exc, "message"),
                             trace_id=_trace_id(exc),
                             raw=body,
                         ),
                     )
                     _detail_logger.info(
-                        "网关队列已满（QUEUE_FULL），交由 wire 重试通道退避；响应解析：%s",
+                        "网关队列已满（%s），交由 wire 重试通道退避；响应解析：%s",
+                        code_label,
                         _exception_summary(exc),
                     )
                 else:
-                    message = "网关统一状态码失败：code=%s retryable=%s"
-                    logger.info(message, gateway.code, gateway.retryable)
-                    _detail_logger.info(
-                        "网关统一状态码失败：code=%s retryable=%s，响应解析：%s",
-                        gateway.code,
-                        gateway.retryable,
-                        _exception_summary(exc),
-                    )
+                    code = unified_code or queue_code
+                    if unified_code:
+                        err_code = legacy_code if legacy_code and legacy_code != code else "-"
+                        message = "网关统一状态码失败：code=%s errCode=%s retryable=%s"
+                        logger.info(message, code, err_code, gateway.retryable)
+                        _detail_logger.info(
+                            "网关统一状态码失败：code=%s errCode=%s retryable=%s，响应解析：%s",
+                            code,
+                            err_code,
+                            gateway.retryable,
+                            _exception_summary(exc),
+                        )
+                    else:
+                        message = "网关统一状态码失败：code=%s retryable=%s"
+                        logger.info(message, code, gateway.retryable)
+                        _detail_logger.info(
+                            "网关统一状态码失败：code=%s retryable=%s，响应解析：%s",
+                            code,
+                            gateway.retryable,
+                            _exception_summary(exc),
+                        )
                 raise gateway from exc
             terminal = terminal_queue_rejection(exc)
             if terminal is None:
@@ -387,21 +404,24 @@ async def guard_queue_frames(
                         raw=body,
                     ),
                 )
+            legacy_code, unified_code = _failure_codes(terminal, body, terminal.code)
+            code_label = _code_label(legacy_code, unified_code)
             if terminal.code == "QUEUE_CANCELLED":
-                _main_logger.info("模型排队已取消")
+                _main_logger.info("模型排队已取消（%s）", code_label)
             else:
                 _main_logger.info(
                     "模型排队被拒绝（%s）：%s",
-                    terminal.code,
+                    code_label,
                     _string_field(exc, "message") or terminal.code,
                 )
-            message = "网关拒绝排队请求：code=%s retryable=False"
-            logger.info(message, terminal.code)
-            _detail_logger.info(
-                "网关拒绝排队请求：code=%s retryable=False，响应解析：%s",
-                terminal.code,
-                _exception_summary(exc),
-            )
+            if unified_code:
+                message = "网关拒绝排队请求：code=%s retryable=False 8位码=%s"
+                logger.info(message, terminal.code, unified_code)
+                _detail_logger.info(message + "，响应解析：%s", terminal.code, unified_code, _exception_summary(exc))
+            else:
+                message = "网关拒绝排队请求：code=%s retryable=False"
+                logger.info(message, terminal.code)
+                _detail_logger.info(message + "，响应解析：%s", terminal.code, _exception_summary(exc))
             raise terminal from exc
         status = queue_position(chunk)
         if status is None:
@@ -510,3 +530,24 @@ def _trace_id(exc: BaseException) -> str | None:
         return None
     value = body.get("traceId")
     return value if isinstance(value, str) and value else None
+
+
+def _failure_codes(
+    exc: BaseException, body: dict[str, Any] | None, fallback: str | None = None
+) -> tuple[str | None, str | None]:
+    """The failure's (legacy, 8-digit) codes for logs that must keep both."""
+    carrier = read(exc)
+    if carrier is not None:
+        return carrier.err_code or None, carrier.unified_code
+    code = fallback or _string_field(exc, "code")
+    if code is None and isinstance(body, dict):
+        value = body.get("code")
+        code = value if isinstance(value, str) else None
+    return code, unified_code_of_body(body)
+
+
+def _code_label(legacy: str | None, unified: str | None) -> str:
+    """One log token carrying the old code and, when different, the new 8-digit one."""
+    if legacy and unified and legacy != unified:
+        return f"{legacy} / {unified}"
+    return legacy or unified or "-"

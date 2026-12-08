@@ -62,7 +62,8 @@ def translate_gateway_failure(exc: BaseException) -> ProviderResponseError | Non
             trace_id=_trace_of(body),
             unified_code=verdict.unified_code,
         )
-        # ``code`` stays the legacy name so old comparisons (queue frames) keep working.
+        # The selected code stays on the exception; queue consumers read the
+        # legacy name from the carrier so old comparisons keep working.
         error = ProviderResponseError(err_code, message, retryable=verdict.retryable, kind=verdict.kind)
         attach(error, failure)
         _detail_logger.warning(
@@ -81,6 +82,22 @@ def translate_gateway_failure(exc: BaseException) -> ProviderResponseError | Non
     except Exception:
         _detail_logger.debug("网关错误识别失败，保持既有分类路径", exc_info=True)
         return None
+
+
+def unified_code_of_body(body: object) -> str | None:
+    """The 8-digit code a gateway error body names, without classifying the failure.
+
+    Log lines that must keep the old errCode read this beside it. Legacy names
+    and numeric statuses answer None; an unknown ``S00…`` code still answers
+    itself so the gap stays visible in the log.
+    """
+    if not isinstance(body, dict):
+        return None
+    for key in ("error_code", "err_code", "code"):
+        value = body.get(key)
+        if isinstance(value, str) and value.startswith("S00"):
+            return value
+    return None
 
 
 def _code_of(body: dict[str, Any]) -> str | None:
