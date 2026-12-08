@@ -187,6 +187,22 @@ def test_outband_attach_from_exception() -> None:
     )
 
 
+def test_outband_attach_maps_legacy_code_to_unified(detail_records: list[Any]) -> None:
+    """A legacy-only contract-A body still reaches ACP and the log with its known 8-digit counterpart."""
+    exc = _Bare(
+        {"success": False, "code": 429, "error": {"code": "QUEUE_FULL", "traceId": "t-9"}},
+        status=429,
+    )
+    attach_outband_failure(exc)
+    carrier = read(exc)
+    assert carrier is not None
+    assert (carrier.err_code, carrier.unified_code) == ("QUEUE_FULL", "S00QQ001")
+    assert any(
+        "code=S00QQ001" in record.getMessage() and "errCode=QUEUE_FULL" in record.getMessage()
+        for record in detail_records
+    )
+
+
 def test_attach_does_not_overwrite() -> None:
     exc = _Bare({"error": {"code": "S00QQ001"}}, status=429, headers={"x-csas-status-code": "S00QB012"})
     attach_outband_failure(exc)
