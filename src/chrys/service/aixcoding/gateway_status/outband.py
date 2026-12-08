@@ -31,7 +31,7 @@ from typing import Any
 
 import httpx
 
-from .codes import KNOWN_ERR_CODES
+from .codes import KNOWN_ERR_CODES, is_gateway_code, unified_code_of, verdict_for
 
 _detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
 """File-only technical channel (ADR-0017): reaches a file on every surface, at
@@ -67,13 +67,14 @@ class OutbandGatewayObserver:
     async def before_response_body(self, context: Any, status_code: int, headers: httpx.Headers, body: bytes) -> None:
         """Log a recognised gateway body; never touch the response."""
         try:
-            failure = _gateway_failure_of(status_code, body) if status_code >= 400 else None
+            failure = _gateway_failure_of(status_code, headers, body) if status_code >= 400 else None
             if failure is None:
                 return
             _detail_logger.warning(
-                "网关带外错误：status=%s errCode=%s traceId=%s message=%s provider=%s model=%s attempt=%s",
+                "网关带外错误：status=%s code=%s errCode=%s traceId=%s message=%s provider=%s model=%s attempt=%s",
                 status_code,
-                failure["err_code"],
+                failure["unified_code"],
+                failure["err_code"] or None,
                 failure["trace_id"],
                 failure["message"],
                 context.provider,
@@ -87,13 +88,18 @@ class OutbandGatewayObserver:
         """Observe nothing: in-band stream errors belong to the queue guard."""
 
 
-def _gateway_failure_of(status_code: int, body: bytes) -> dict[str, Any] | None:
+def _gateway_failure_of(status_code: int, headers: httpx.Headers, body: bytes) -> dict[str, Any] | None:
     """The gateway identity of an out-of-band error body, or ``None``.
 
     Contract B (``JsonResult``): ``success`` strictly false plus a numeric
     unified ``code`` in the HTTP range. Contract A (an ``error`` object): its
-    ``code`` names a known errCode. Anything else — another provider's
-    envelope, a proxy page, garbage — stays unlogged.
+    ``code`` names a gateway code. Anything else — another provider's envelope,
+    a proxy page, garbage — stays unlogged.
+
+    The 8-digit code arrives in the ``x-csas-status-code`` response header (the
+    spec also spells it ``x-csas-staus-code`` in its examples, so both are read);
+    contract A may name it in ``error.code`` instead. Observation only: this
+    never changes the response or the classification.
     """
     try:
         parsed = json.loads(body)
@@ -101,24 +107,41 @@ def _gateway_failure_of(status_code: int, body: bytes) -> dict[str, Any] | None:
         return None
     if not isinstance(parsed, dict):
         return None
+    named_code = header_code(headers)
     success = parsed.get("success")
     code = parsed.get("code")
     if success is False and type(code) is int and _MIN_STATUS <= code <= _MAX_STATUS:
         message = parsed.get("message")
         return {
-            "err_code": None,
+            "unified_code": named_code,
+            "err_code": "",
             "trace_id": None,
-            "message": message if isinstance(message, str) and message else f"网关请求失败（{code}）",
+            "message": message if isinstance(message, str) and message else f"网关请求失败（{named_code or code}）",
         }
     error = parsed.get("error")
     if isinstance(error, dict):
         err_code = error.get("code")
-        if isinstance(err_code, str) and err_code in KNOWN_ERR_CODES:
+        if _is_known_name(err_code) or is_gateway_code(err_code):
             message = error.get("message")
             trace_id = error.get("traceId")
             return {
-                "err_code": err_code,
+                "unified_code": named_code or unified_code_of(err_code),
+                "err_code": err_code if _is_known_name(err_code) else verdict_for(err_code, None).err_code,
                 "trace_id": trace_id if isinstance(trace_id, str) and trace_id else None,
                 "message": (message if isinstance(message, str) and message else f"网关请求失败（{err_code}）"),
             }
     return None
+
+
+def header_code(headers: httpx.Headers | None) -> str | None:
+    """The 8-digit code from the response header, in either spelling the spec uses."""
+    for name in ("x-csas-status-code", "x-csas-staus-code"):
+        value = headers.get(name)
+        if isinstance(value, str) and value.startswith("S00"):
+            return value
+    return None
+
+
+def _is_known_name(value: object) -> bool:
+    """Whether *value* is the legacy errCode of a gateway vocabulary row."""
+    return isinstance(value, str) and value in KNOWN_ERR_CODES

@@ -17,7 +17,8 @@ from typing import Any
 from acp import RequestError
 
 from chrys.app.acp.json_values import json_text, to_json_object
-from chrys.foundation.errors.display import with_display_hint
+from chrys.foundation.errors.display import hint_ref, with_display_hint
+from chrys.foundation.errors.kinds import ErrorKind
 from chrys.foundation.events.types import Error
 from chrys.foundation.i18n import MessageRef
 from chrys.foundation.i18n.formatting import format_message
@@ -58,11 +59,19 @@ def invalid_params(data: dict[str, Any]) -> RequestError:
     return _detailed(INVALID_PARAMS_CODE, _INVALID_PARAMS, data)
 
 
-def english_hint(display_message: MessageRef | None, display_hint: MessageRef | None) -> str | None:
-    """What a classified failure means and what to do about it, in English as ACP output stays."""
+def english_hint(
+    display_message: MessageRef | None, display_hint: MessageRef | None, kind: ErrorKind | None = None
+) -> str | None:
+    """What a classified failure means and what to do about it, in English as ACP output stays.
+
+    AIxCoding gateway status v2: the message may already be the model service's
+    own wording, which says what failed but not what it means — the kind
+    template keeps the hint saying the latter.
+    """
     if display_message is None:
         return None
-    message = format_message(display_message)
+    # AIxCoding gateway status v2: the hint keeps the verdict template behind the service's own wording (src/chrys/service/aixcoding/gateway_status)
+    message = format_message(hint_ref(display_message, kind))
     return with_display_hint(message, format_message(display_hint) if display_hint is not None else None)
 
 
@@ -92,14 +101,20 @@ def failure_fields(
         "kind": str(facts.kind) if facts is not None else None,
         "retryable": facts.retryable if facts is not None else None,
         "statusCode": facts.status_code if facts is not None else None,
-        "hint": english_hint(display_message, display_hint) if facts is not None else None,
+        "hint": english_hint(display_message, display_hint, facts.kind) if facts is not None else None,
     }
     # AIxCoding gateway status: emit desktop contract fields (src/chrys/service/aixcoding/gateway_status)
-    if facts is not None and facts.err_code:
+    # Opened by either code so a scene with only an 8-digit code still reports
+    # it; every field inside keeps its own presence rule, so an old client sees
+    # exactly what it saw before (``providerCode`` included).
+    if facts is not None and (facts.err_code or facts.unified_code):
         if isinstance(facts.status_code, int) and 100 <= facts.status_code < 600:
             fields["httpStatus"] = facts.status_code
-        if len(facts.err_code) <= 64:
+        if facts.err_code and len(facts.err_code) <= 64:
             fields["providerCode"] = facts.err_code
+        # The 8-digit code rides beside providerCode, same presence rule.
+        if facts.unified_code and len(facts.unified_code) <= 16:
+            fields["errorCode"] = facts.unified_code
         if isinstance(facts.trace_id, str) and 0 < len(facts.trace_id) <= 128:
             # Same rule as the errCode: overlong values are dropped, never
             # truncated into an id the desktop cannot correlate.

@@ -26,6 +26,7 @@ ERROR_MESSAGE_IDS = frozenset(
         "error.kind.payload_too_large",
         "error.kind.proxy_auth_failed",
         "error.kind.proxy_rejected",
+        "error.kind.provider_text",
         "error.kind.proxy_unreachable",
         "error.kind.quota_exhausted",
         "error.kind.rate_limited",

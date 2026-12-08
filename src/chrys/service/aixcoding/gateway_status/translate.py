@@ -22,7 +22,7 @@ from typing import Any
 from chrys.foundation.errors import ProviderResponseError
 
 from .carrier import GatewayFailure, attach
-from .codes import KNOWN_ERR_CODES, verdict_for
+from .codes import KNOWN_ERR_CODES, is_gateway_code, verdict_for
 
 _detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
 """File-only technical channel (ADR-0017): reaches a file on every surface, at
@@ -38,45 +38,80 @@ _MAX_STATUS = 599
 def translate_gateway_failure(exc: BaseException) -> ProviderResponseError | None:
     """The translated gateway failure for *exc*, or ``None`` when it is not one.
 
-    A body qualifies when it names an ``err_code`` (the unified ``stream_error``
-    frame's field) or a ``code`` string from the known errCode family (the
-    queue rejections' shape). A numeric-only ``code`` alone is never enough:
-    other providers send those in-band, and this translation must stay
-    gateway-scoped.
+    A body qualifies when it names a gateway code in any of the spellings the
+    spec uses: the 8-digit ``error_code`` (the v2 ``stream_error`` frame), the
+    ``llm_code`` its table header also names, the legacy ``err_code`` (v1
+    frames), or a ``code`` string from the gateway vocabulary (the queue
+    rejections' shape, which the spec keeps for old clients). A numeric-only
+    ``code`` alone is never enough: other providers send those in-band, and this
+    translation must stay gateway-scoped.
     """
     try:
         body = getattr(exc, "body", None)
         if not isinstance(body, dict):
             return None
-        err_code = _err_code_of(body)
+        err_code = _code_of(body)
         if err_code is None:
             return None
         status = _status_of(body)
         verdict = verdict_for(err_code, status)
         message = _message_of(body, err_code)
-        failure = GatewayFailure(status=verdict.status, err_code=err_code, trace_id=_trace_of(body))
+        failure = GatewayFailure(
+            status=verdict.status,
+            err_code=verdict.err_code,
+            trace_id=_trace_of(body),
+            unified_code=verdict.unified_code,
+        )
+        # ``code`` stays the legacy name so old comparisons (queue frames) keep working.
         error = ProviderResponseError(err_code, message, retryable=verdict.retryable, kind=verdict.kind)
         attach(error, failure)
         _detail_logger.warning(
-            "网关统一状态码失败：status=%s errCode=%s traceId=%s message=%s",
+            "网关统一状态码失败：status=%s code=%s errCode=%s traceId=%s message=%s",
             verdict.status,
-            err_code,
+            verdict.unified_code,
+            failure.err_code or "-",
             failure.trace_id,
             message[:_MAX_LOGGED_MESSAGE],
         )
+        if verdict.unified_code is None and err_code not in KNOWN_ERR_CODES:
+            # An 8-digit code the codebook does not know yet: the verdict above
+            # degraded to the numeric status, but the gap must be visible.
+            _detail_logger.warning("网关未知状态码：code=%s status=%s", err_code, status)
         return error
     except Exception:
         _detail_logger.debug("网关错误识别失败，保持既有分类路径", exc_info=True)
         return None
 
 
-def _err_code_of(body: dict[str, Any]) -> str | None:
-    """The gateway errCode: the unified frame's ``err_code`` field, else a known ``code`` string."""
+def _code_of(body: dict[str, Any]) -> str | None:
+    """The gateway code of this body, in the field its generation uses.
+
+    ``error_code`` is the settled field for the 8-digit codes (including the
+    transparent ``S00UM…`` / ``S00UN…`` ones — agreed with the other clients,
+    2026-12-08); ``err_code`` is what v1 frames call it; ``code`` is the legacy
+    slot the spec keeps for old clients' queue rejections.
+    """
+    value = body.get("error_code")
+    if _is_code(value):
+        return value
+    # ``err_code`` is the v1 gateway field: accept any non-empty string, as that
+    # shape always did — a code the codebook does not know yet still degrades to
+    # its numeric status instead of slipping through unrecognised.
     value = body.get("err_code")
     if isinstance(value, str) and value:
         return value
     value = body.get("code")
-    return value if isinstance(value, str) and value in KNOWN_ERR_CODES else None
+    return value if _is_gateway_name(value) else None
+
+
+def _is_code(value: object) -> bool:
+    """Whether *value* is a non-empty string naming a gateway code (known or not)."""
+    return isinstance(value, str) and bool(value) and (value.startswith("S00") or is_gateway_code(value))
+
+
+def _is_gateway_name(value: object) -> bool:
+    """Whether *value* is a legacy errCode the gateway vocabulary knows."""
+    return isinstance(value, str) and value in KNOWN_ERR_CODES
 
 
 def _status_of(body: dict[str, Any]) -> int | None:
@@ -88,7 +123,7 @@ def _status_of(body: dict[str, Any]) -> int | None:
 
 
 def _message_of(body: dict[str, Any], err_code: str) -> str:
-    """The gateway's client-facing message; the errCode alone when it sent none."""
+    """The gateway's client-facing message; the code alone when it sent none."""
     value = body.get("message")
     return value if isinstance(value, str) and value else f"网关请求失败（{err_code}）"
 

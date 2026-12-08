@@ -2239,6 +2239,13 @@ class BackendEventHandler:
             short_msg = short_msg[: short_msg.index("- {")].strip()
         # Build a readable version for the chat panel: extract 'message'
         # from the JSON payload if present, otherwise use full text.
+        # AIxCoding gateway status v2: skip the raw line the display already shows (src/chrys/service/aixcoding/gateway_status)
+        # When the display is the service's own wording, the evidence line below
+        # would repeat it; one line says it better. Anything else keeps both.
+        if with_raw and event.display_message is not None:
+            shown = self._render_display(event.display_message).strip()
+            if shown and shown in raw_msg:
+                with_raw = False
         if with_raw:
             chat_msg = f"{display_full}\n{self._extract_error_detail(raw_msg)}"
         else:
