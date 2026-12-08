@@ -115,6 +115,24 @@ async def _queued_tracker(transport: httpx.AsyncBaseTransport, *, token: str = "
     return tracker
 
 
+async def test_rejection_log_includes_unified_code(detail_records: list[logging.LogRecord]) -> None:
+    """The tracker keeps the legacy rejection code and adds the v2 code from the raw body."""
+    from chrys.service.aixcoding.llm_queue import QueueRequestTracker, QueueStatus
+    from chrys.service.aixcoding.llm_queue.queue_frames import RELEASED_POSITION
+
+    tracker = QueueRequestTracker(request_id="rid", model="m", endpoint=CANCEL_URL, token="k")
+    await tracker.observing(None)(
+        QueueStatus(
+            position=RELEASED_POSITION,
+            queue_size=0,
+            rejected="QUEUE_TIMEOUT",
+            raw={"error_code": "S00QQ002", "err_code": "QUEUE_TIMEOUT"},
+        )
+    )
+
+    assert any("code=QUEUE_TIMEOUT 8位码=S00QQ002" in record.getMessage() for record in detail_records)
+
+
 async def test_interrupt_while_queued_sends_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
     """A stream that breaks off while queued leaves the queue with the same id."""
     main_requests: list[httpx.Request] = []
