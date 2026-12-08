@@ -38,13 +38,13 @@ _MAX_STATUS = 599
 def translate_gateway_failure(exc: BaseException) -> ProviderResponseError | None:
     """The translated gateway failure for *exc*, or ``None`` when it is not one.
 
-    A body qualifies when it names a gateway code in any of the spellings the
-    spec uses: the 8-digit ``error_code`` (the v2 ``stream_error`` frame), the
-    ``llm_code`` its table header also names, the legacy ``err_code`` (v1
-    frames), or a ``code`` string from the gateway vocabulary (the queue
-    rejections' shape, which the spec keeps for old clients). A numeric-only
-    ``code`` alone is never enough: other providers send those in-band, and this
-    translation must stay gateway-scoped.
+    A body qualifies when it names a gateway code in any of the supported
+    spellings: the 8-digit ``error_code`` (the v2 ``stream_error`` frame), the
+    legacy ``err_code`` (v1 frames), or a ``code`` string from the gateway
+    vocabulary (the queue rejections' shape, which the spec keeps for old
+    clients). The table header's ``llm_code`` is a typo by owner ruling and is
+    deliberately not read. A numeric-only ``code`` alone is never enough: other
+    providers send those in-band, and this translation must stay gateway-scoped.
     """
     try:
         body = getattr(exc, "body", None)

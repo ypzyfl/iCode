@@ -2,11 +2,10 @@
 
 """The gateway's error vocabulary (8-digit ``S00…`` codes) and their verdicts.
 
-Source of truth: the gateway team's spec committed at
-``aixcoding/docs/batches/llm-status-code-v2/reference/llm-telemetry-status.md``.
-The spec gives every failure scene an 8-digit code (``S`` + ``00`` + a two-letter
+The gateway gives every failure scene an 8-digit code (``S`` + ``00`` + a two-letter
 domain + three digits) while keeping the legacy errCode, the numeric status and
-the client-facing message unchanged.
+the client-facing message unchanged. The table below is the client-side mirror
+of that contract; batch decisions live in the v2 design.
 
 Two indexes over one row set, so the two vocabularies can never disagree:
 
