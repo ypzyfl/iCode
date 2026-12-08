@@ -135,6 +135,8 @@ def _gateway_failure_of(status_code: int, headers: httpx.Headers, body: bytes) -
 
 def header_code(headers: httpx.Headers | None) -> str | None:
     """The 8-digit code from the response header, in either spelling the spec uses."""
+    if headers is None:
+        return None
     for name in ("x-csas-status-code", "x-csas-staus-code"):
         value = headers.get(name)
         if isinstance(value, str) and value.startswith("S00"):

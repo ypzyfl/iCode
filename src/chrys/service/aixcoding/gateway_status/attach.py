@@ -23,7 +23,7 @@ import logging
 from typing import Any
 
 from .carrier import GatewayFailure, attach, read
-from .codes import is_gateway_code, verdict_for
+from .codes import is_gateway_code, unified_code_of, verdict_for
 from .outband import header_code
 
 _detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
@@ -49,19 +49,20 @@ def attach_outband_failure(exc: BaseException) -> None:
         if code is None:
             return
         verdict = verdict_for(code, numeric)
+        unified_code = verdict.unified_code or unified_code_of(code)
         attach(
             exc,
             GatewayFailure(
                 status=verdict.status,
                 err_code=verdict.err_code,
                 trace_id=_trace_id(getattr(exc, "body", None)),
-                unified_code=verdict.unified_code,
+                unified_code=unified_code,
             ),
         )
         _detail_logger.warning(
             "网关带外失败挂载：status=%s code=%s errCode=%s traceId=%s",
             verdict.status,
-            verdict.unified_code,
+            unified_code,
             verdict.err_code or "-",
             _trace_id(getattr(exc, "body", None)),
         )
