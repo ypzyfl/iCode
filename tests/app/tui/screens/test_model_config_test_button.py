@@ -271,7 +271,11 @@ async def test_success_without_api_style_names_only_the_model(fake_llm: FakeLLM,
 
 async def test_failure_shows_the_described_error_and_the_raw_error(fake_llm: FakeLLM) -> None:
     async def fail() -> Any:
-        raise ProviderResponseError("rate_limit", "too many requests zz", retryable=False, kind=ErrorKind.RATE_LIMITED)
+        # A kind whose template keeps the described line (owner ruling 2026-12-08):
+        # the dialog shows the description first, then the service's own words.
+        raise ProviderResponseError(
+            "context_overflow", "too many requests zz", retryable=False, kind=ErrorKind.CONTEXT_OVERFLOW
+        )
 
     fake_llm.behavior = fail
     registry, profile = single_profile_registry(base_url=URL)
@@ -281,9 +285,9 @@ async def test_failure_shows_the_described_error_and_the_raw_error(fake_llm: Fak
         dialog = await _wait_for_result(pilot, success=False)
         body = _dialog_text(dialog)
 
-        assert "The model service is rate limiting requests." in body
+        assert "context window" in body
         assert "too many requests zz" in body
-        assert body.index("rate limiting") < body.index("too many requests zz")
+        assert body.index("context window") < body.index("too many requests zz")
 
         await pilot.press("escape")
         dismissed = await wait_until(
