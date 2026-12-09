@@ -11,6 +11,7 @@
 | `auth/` | 设备码登录认证服务 | 7777 | `AIXCODING_ENVIRONMENT=local`（零配置） |
 | `model_catalog/` | 服务端下发模型目录（**默认同端口内嵌 auth 路由** + LLM chat `/v1`） | 7777 | 同上（一站式）；目录基址可经 `aixcoding.toml` 的 `[model_catalog].base_url` 覆盖 |
 | `update/` | TUI 版本更新检测（`--port` 可覆盖） | 7778 | 当前产品端未接入；仅用于契约测试，待 update 批次接线 |
+| `evaluation/` | 用户评价接口 `POST /csas/web/evaluation/add`（**随 auth 内嵌在 :7777**；独立形态 `--port` 可覆盖） | 7779（独立形态） | 同上（随 `model_catalog` 的内嵌 auth 一起挂载，零配置） |
 | `telemetry/` | 遥测接收后端（**殿后**，随 telemetry 迁入） | 4321（占位） | config.py LOCAL 档默认 |
 
 **合用端口说明**：catalog 与 auth 合用 :7777 并非技术上必须（auth 有

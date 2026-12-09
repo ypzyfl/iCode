@@ -1199,6 +1199,11 @@ class ChrysApp(TuiVariableDefaultsMixin, App):
         from chrys.app.aixcoding.update import start_internal_update_flow
 
         self._aixcoding_update_task = start_internal_update_flow(self, screen)
+        # AIxCoding evaluation: start the user-evaluation flow (src/chrys/app/aixcoding/tui/evaluation/flow)
+        with contextlib.suppress(Exception):
+            from chrys.app.aixcoding.tui.evaluation import start_evaluation_flow
+
+            self._aixcoding_evaluation_task = start_evaluation_flow(self, screen)
         self._gc_freeze.start()
         if self._gc_freeze.startup_warning is not None:
             self._startup_warnings.append(
@@ -1718,6 +1723,11 @@ def main(app_cls: type[ChrysApp] = ChrysApp) -> None:
         def _on_successful_turn() -> None:
             on_buddy_successful_turn()
             session_title_updater.on_turn_finished()
+            # AIxCoding evaluation: count one normally completed turn (src/chrys/service/aixcoding/evaluation)
+            with contextlib.suppress(Exception):
+                from chrys.app.aixcoding.tui.evaluation import note_completed_turn
+
+                note_completed_turn()
 
         engine = assemble_agent_engine(
             bus,
