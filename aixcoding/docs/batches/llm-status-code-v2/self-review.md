@@ -54,4 +54,14 @@
 
 - 无未修 blocker。
 - 上述 4 个 minor 未在本轮处理，需责任人裁决修/不修。
-- 责任人需在本文件头部填写签认状态与日期后，`check_docs.py --closure` 才能关闭。
+- 责任人已于 2026-12-09 完成签认，`check_docs.py --closure` 已通过。
+
+## 2026-12-09 请求头增补评审：通过（0 blocker）
+
+- 范围：`llm_call_interception/client_headers.py`、`hooks.py` request hook、`test_client_headers.py`。
+- 实现：在 policy 处理后的最终请求上统一写入四个 CSAS 头；版本取 `chrys.__version__`，不使用桌面/IDE 版本；OS/架构按契约映射；失败不破坏模型调用。
+- 初评 blocker：
+  1. 盖章过早，policy 可覆盖或删除 → 已改为 policy 后盖章，并补替换/重复头测试。
+  2. plugin/web 渠道无生产来源 → 渠道映射支持四值，closed/invalid 回退 CLI；增量复审确认当前无 plugin/web 生产路径，不构成 blocker。
+- 验证：拦截套件 **164 passed**，网关状态回归 **61 passed**，Ruff / Format / Ty 三平台通过。
+- 未修项：无新增 blocker；未来接入 plugin/web 客户端时补渠道来源链路测试。
