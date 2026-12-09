@@ -31,7 +31,7 @@ from typing import Any
 
 import httpx
 
-from .codes import KNOWN_ERR_CODES, is_gateway_code, unified_code_of, verdict_for
+from .codes import is_gateway_code, is_legacy_code, unified_code_of, verdict_for
 
 _detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
 """File-only technical channel (ADR-0017): reaches a file on every surface, at
@@ -121,12 +121,12 @@ def _gateway_failure_of(status_code: int, headers: httpx.Headers, body: bytes) -
     error = parsed.get("error")
     if isinstance(error, dict):
         err_code = error.get("code")
-        if _is_known_name(err_code) or is_gateway_code(err_code):
+        if is_legacy_code(err_code) or is_gateway_code(err_code):
             message = error.get("message")
             trace_id = error.get("traceId")
             return {
                 "unified_code": named_code or unified_code_of(err_code),
-                "err_code": err_code if _is_known_name(err_code) else verdict_for(err_code, None).err_code,
+                "err_code": err_code if is_legacy_code(err_code) else verdict_for(err_code, None).err_code,
                 "trace_id": trace_id if isinstance(trace_id, str) and trace_id else None,
                 "message": (message if isinstance(message, str) and message else f"网关请求失败（{err_code}）"),
             }
@@ -142,8 +142,3 @@ def header_code(headers: httpx.Headers | None) -> str | None:
         if isinstance(value, str) and value.startswith("S00"):
             return value
     return None
-
-
-def _is_known_name(value: object) -> bool:
-    """Whether *value* is the legacy errCode of a gateway vocabulary row."""
-    return isinstance(value, str) and value in KNOWN_ERR_CODES

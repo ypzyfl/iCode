@@ -100,8 +100,8 @@ _GATEWAY_FAILURES: Final[tuple[_Spec, ...]] = (
     _Spec("S00QQ005", 502, ErrorKind.SERVER_ERROR, True, "QUEUE_CONTINUATION_ERROR"),
     _Spec("S00QQ006", 409, ErrorKind.REQUEST_REJECTED, False, "REQUEST_ALREADY_RUNNING"),
     _Spec("S00QQ007", 404, ErrorKind.REQUEST_REJECTED, False, "REQUEST_NOT_FOUND"),
-    # Shares the legacy name with S00QA001; the legacy index keeps the v1 row.
-    _Spec("S00QQ008", 400, ErrorKind.REQUEST_REJECTED, False),
+    # Shares the legacy name with S00QA001; reverse mapping keeps the first row.
+    _Spec("S00QQ008", 400, ErrorKind.REQUEST_REJECTED, False, "INVALID_REQUEST"),
 )
 
 _BY_UNIFIED: Final[Mapping[str, _Spec]] = {spec.unified: spec for spec in _GATEWAY_FAILURES}
@@ -139,7 +139,11 @@ _UN_TIMEOUT_TAIL: Final = "504"
 _LEGACY_FROM_UNIFIED: Final[Mapping[str, str]] = {
     spec.unified: spec.legacy for spec in _GATEWAY_FAILURES if spec.legacy is not None
 }
-_UNIFIED_FROM_LEGACY: Final[Mapping[str, str]] = {legacy: unified for unified, legacy in _LEGACY_FROM_UNIFIED.items()}
+# Reversed so the first codebook row wins when a legacy name is shared by
+# split scenes (INVALID_REQUEST belongs to both S00QA001 and S00QQ008).
+_UNIFIED_FROM_LEGACY: Final[Mapping[str, str]] = {
+    legacy: unified for unified, legacy in reversed(tuple(_LEGACY_FROM_UNIFIED.items()))
+}
 
 KNOWN_ERR_CODES: Final = frozenset(_V1_VERDICTS) | frozenset(_BY_UNIFIED)
 """Every code the gateway may name: the v1 legacy names and the 8-digit ones."""
@@ -158,9 +162,19 @@ _FINAL_KINDS: Final = frozenset(
 )
 
 
+def is_legacy_code(code: str) -> bool:
+    """Whether *code* is a legacy errCode from the frozen v1 vocabulary."""
+    return code in _V1_VERDICTS
+
+
 def is_gateway_code(code: str) -> bool:
     """Whether *code* belongs to the gateway vocabulary (legacy or 8-digit)."""
-    return code in KNOWN_ERR_CODES or code.startswith((_UM, _UN))
+    return code in KNOWN_ERR_CODES or code.startswith("S00")
+
+
+def is_unknown_unified_code(code: str) -> bool:
+    """Whether *code* is an unrecognised ``S00…`` code outside the transparent families."""
+    return code.startswith("S00") and code not in _BY_UNIFIED and not code.startswith((_UM, _UN))
 
 
 def verdict_for(err_code: str, status: int | None) -> GatewayVerdict:
@@ -192,10 +206,17 @@ def verdict_for(err_code: str, status: int | None) -> GatewayVerdict:
             retryable,
             err_code=err_code,
         )
+    unified_code = err_code if err_code.startswith("S00") else None
     if status is None:
-        return GatewayVerdict(None, None, True)
+        return GatewayVerdict(None, None, True, unified_code=unified_code)
     kind = status_kind(status)
-    return GatewayVerdict(status, kind, kind not in _FINAL_KINDS, err_code=err_code)
+    return GatewayVerdict(
+        status,
+        kind,
+        kind not in _FINAL_KINDS,
+        unified_code=unified_code,
+        err_code="" if unified_code is not None else err_code,
+    )
 
 
 def _transparent_verdict(code: str) -> GatewayVerdict | None:
@@ -213,6 +234,6 @@ def _transparent_verdict(code: str) -> GatewayVerdict | None:
 
 def unified_code_of(err_code: str) -> str | None:
     """The 8-digit code that corresponds to a legacy *err_code*, when one exists."""
-    if err_code in _BY_UNIFIED or err_code.startswith((_UM, _UN)):
+    if err_code.startswith("S00"):
         return err_code
     return _UNIFIED_FROM_LEGACY.get(err_code)

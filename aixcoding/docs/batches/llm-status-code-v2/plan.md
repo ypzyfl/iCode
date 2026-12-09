@@ -12,22 +12,26 @@
 R2 清单已批准：6 个点（3 处复用既有标记块 + 3 个新点）+ i18n 生成物。三个待裁决项按 design 的暂定值
 执行（`S00QQ005` 可重试、`INVALID_MODEL` 不跟随改 400、展示为通用口径）。
 
+**2026-12-09 当前状态**：实现、2 个 blocker 修复与直接相关验证已完成；`verification.md` 已补齐，
+`self-review.md` 已记录两轮评审并保持草案。复验：相关定制套件 148 passed、上游回归 224 passed，
+Ruff / Format / Ty 三平台 / 定制登记对账通过。剩余 4 个 minor 待责任人裁决后签认。
+
 ## 待办
 
 - [x] `requirements.md`（需求 + 裁决 + 验收）
 - [x] `design.md`（签认，2026-12-08）
 - [x] `test-plan.md`（覆盖矩阵）
-- [ ] 实施 D1：定制核心 —— `gateway_status/codes.py` 两层码表 + `carrier.py` 增 `unified_code`
-- [ ] 实施 D2：`translate.py` 支持 `error_code` / `err_code` / 旧式 `code`（`llm_code` 按裁决视为笔误不兼容）+ 日志带码
-- [ ] 实施 D3：`outband.py` 读 `x-csas-status-code`（兼容拼写）与契约 A 的 `error.code`
-- [ ] 实施 D4：新增 `gateway_status/attach.py`（带外 carrier 挂载）+ 上游 `observer.py` 一处导入钩子（R2 新点）
-- [ ] 实施 D5：展示 —— `display.py` msg + 优先分支（R2 新点）；`event_handlers.py` 去重（R2 新点）
-- [ ] 实施 D6：ACP —— `failures.py` / `facts.py` / `acp/errors.py`（复用既有标记块）
-- [ ] 实施 D7：i18n 目录再生成（新增 `error.kind.provider_text`）
-- [ ] 行为锚定测试（`aixcoding/tests/`，禁 mock 锚点；矩阵见 test-plan）
-- [ ] 验证：`verify.py --smart --paths …` + ruff / format / ty 三平台 + `gen_customizations --strict`
-- [ ] `verification.md` 落盘证据（R7）
-- [ ] `self-review.md`（签认）
+- [x] 实施 D1：定制核心 —— `gateway_status/codes.py` 两层码表 + `carrier.py` 增 `unified_code`
+- [x] 实施 D2：`translate.py` 支持 `error_code` / `err_code` / 旧式 `code`（`llm_code` 按裁决视为笔误不兼容）+ 日志带码
+- [x] 实施 D3：`outband.py` 读 `x-csas-status-code`（兼容拼写）与契约 A 的 `error.code`
+- [x] 实施 D4：新增 `gateway_status/attach.py`（带外 carrier 挂载）+ 上游 `observer.py` 一处导入钩子（R2 新点）
+- [x] 实施 D5：展示 —— `display.py` msg + 优先分支（R2 新点）；`event_handlers.py` 去重（R2 新点）
+- [x] 实施 D6：ACP —— `failures.py` / `facts.py` / `acp/errors.py`（复用既有标记块）
+- [x] 实施 D7：i18n 目录再生成（新增 `error.kind.provider_text`）
+- [x] 行为锚定测试（`aixcoding/tests/`，禁 mock 锚点；矩阵见 test-plan）
+- [x] 直接相关验证：定制 148 passed、上游 224 passed；ruff / format / ty 三平台 / `gen_customizations --strict` 通过
+- [x] `verification.md` 落盘证据（R7）
+- [ ] `self-review.md` 责任人签认（当前为草案，2 个 blocker 已修复，4 个 minor 待裁决）
 - [ ] 提交（逐条授权，不推送）
 
 ## 挂起事项
