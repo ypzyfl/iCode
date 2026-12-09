@@ -32,7 +32,7 @@ from chrys.service.aixcoding.skill_paths import (
     user_aixcoding_skill_paths,
 )
 from chrys.service.aixcoding.update import client as client_module
-from chrys.service.aixcoding.update.client import check_for_update
+from chrys.service.aixcoding.update.client import CheckOutcome, check_for_update
 
 CHECK_FAILURE = "自动更新检查失败，本次跳过。"
 
@@ -158,7 +158,7 @@ async def test_check_unbuildable_params_detail_only(
     with _spy("aixcoding.update") as public:
         found = await check_for_update(current_version="not-a-semver")
 
-    assert found is None
+    assert found.outcome is CheckOutcome.SKIPPED
     assert _warn_records(public) == []
     assert any("不可构造" in r.getMessage() for r in detail_spy)
 

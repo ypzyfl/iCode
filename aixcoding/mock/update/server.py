@@ -395,17 +395,19 @@ def _etag_of(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
-# --- Fake package (design revision 21: the flow downloads artifact.url and
-# --- the wrapper installs from the local file, so the mock must serve one).
+# --- Fake package (design revision 34: the flow downloads a ``.zip``, validates
+# --- it, unpacks it and launches the native installer inside, so the mock must
+# --- serve exactly that shape).
 #
-# The generated archive contains a fake ``aixcoding-cli`` entry (plus a
-# ``aixcoding-cli.exe`` twin so the Windows zip path finds its binary): a
-# shell script that answers ``--version`` and ignores everything else.  With
-# ``AIXCODING_UPDATE_FAKE_INSTALL=1`` the wrapper skips extract/install
-# entirely; without it the fake ``install`` subcommand is a harmless no-op,
-# so even a real (non-faked) wrapper run stays safe on a developer machine.
-# Bytes are deterministic (fixed timestamps), so repeated downloads of the
-# same package are byte-identical across requests and restarts.
+# Each platform's ``.zip`` carries one fake native installer
+# (``AIxCoding-<version>.<ext>``) whose header prefix matches the real one
+# (``MZ`` / ``xar!`` / ar), so a download + validate + unpack drill exercises
+# the production shape.  ``AIXCODING_UPDATE_FAKE_INSTALL=1`` keeps the wrapper
+# from launching it, so a developer machine is never touched.  The retired
+# archive shape (a ``tar.gz`` holding a fake ``aixcoding-cli`` entry) is still
+# generated for drills that compare against the pre-34 layout.  Bytes are
+# deterministic (fixed timestamps), so repeated downloads of the same package
+# are byte-identical across requests and restarts.
 
 _FAKE_CLI_SCRIPT = (
     "#!/bin/sh\n"

@@ -45,6 +45,8 @@ from chrys.app.tui.terminal.title import running_under_textual_web_driver
 from chrys.foundation.platform import get_platform
 from chrys.service.aixcoding.update import (
     AppUpdate,
+    CheckOutcome,
+    CheckResult,
     check_for_update,
     read_state,
     write_state,
@@ -96,6 +98,12 @@ _INSTALLER_SUFFIXES = frozenset({".exe", ".msi", ".pkg", ".deb", ".rpm"})
 #: The pre-34 package's own entry — an archive member, never an installer.
 _LEGACY_INSTALLER_NAME = "aixcoding-cli.exe"
 _UNPACKED_DIR_NAME = "unpacked"
+#: Windows reserved device names (extension included): ``aux.exe`` opens the
+#: DOS device rather than a file, so such a member (or URL basename) is refused
+#: instead of being written (peer review F5).
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"} | {f"com{index}" for index in range(1, 10)} | {f"lpt{index}" for index in range(1, 10)}
+)
 _DOWNLOAD_START_NOTICE = "正在下载新版本 v{version}…"
 _DOWNLOAD_FAILED_NOTICE = "新版本下载失败，本次不更新，将在下次启动时重试。"
 _NO_PACKAGE_NOTICE = "暂时无法获取更新包，本次不更新，将在下次启动时重试。"
@@ -266,10 +274,30 @@ async def _flow(app: ChrysApp, screen: MainScreen) -> None:
     # retired) and no failure gate at all (revision 32: a failed install no
     # longer stops the next start from asking the server again).
     state = read_state(config_dir)
-    found = await _fetch_in_background()
-    if found is not None:
-        state = replace(state, checked_at=time.time(), latest=found.version, force_upgrade=found.force_upgrade)
+    result = await _fetch_in_background()
+    if result.outcome is CheckOutcome.CANDIDATE and result.update is not None:
+        state = replace(
+            state,
+            checked_at=time.time(),
+            latest=result.update.version,
+            force_upgrade=result.update.force_upgrade,
+        )
         write_state(config_dir, state)
+    elif result.outcome is CheckOutcome.NO_UPDATE:
+        # 204/304 is a verdict, not a failure: the server has nothing for this
+        # machine, so a cached candidate (and its force flag) is stale and must
+        # not resurface (design revision 35, peer review B1).  ``skipped_version``
+        # is version-scoped and stays: it records what the user refused, which
+        # the server cannot contradict.
+        state = replace(state, checked_at=time.time(), latest="", force_upgrade=False)
+        write_state(config_dir, state)
+    elif result.outcome is CheckOutcome.SKIPPED:
+        # The query could not be built, so there is no verdict either way; the
+        # cache may not drive a dialog on such a machine.
+        _detail_log.log(_DETAIL_LEVEL, "本次未检查（查询参数不可构造），不弹更新提示。")
+        return
+    # FAILED keeps the cached verdict: the offline fallback below is exactly
+    # the case it exists for (N1 notifies when that stale candidate has no URL).
 
     # One display decision for both paths (revisions 9/32): the answer -- fresh
     # or cached -- is compared against the running version and the version the
@@ -284,8 +312,8 @@ async def _flow(app: ChrysApp, screen: MainScreen) -> None:
         )
         return
     update = (
-        found
-        if found is not None
+        result.update
+        if result.update is not None
         else AppUpdate(version=state.latest, download_url="", force_upgrade=state.force_upgrade)
     )
     _log.info("发现新版本 %s（当前 %s），等待确认。", update.version, __version__)
@@ -322,7 +350,10 @@ async def _confirm_update(app: ChrysApp, config_dir, update: AppUpdate) -> Path 
     There is no content-digest step: the frozen contract's ``artifact`` carries
     none (design revision 24).
     """
-    installer_path = _find_ready_package(config_dir, update)
+    # Off the event loop: the reuse check opens the zip (tens of MB, central
+    # directory plus magic) and drops a rejected cache tree, so it would stall
+    # the TUI for as long as those disk reads take (peer review F7).
+    installer_path = await asyncio.to_thread(_find_ready_package, config_dir, update)
     if installer_path is None:
         if not update.download_url:
             # The cached-verdict fallback carries no URL (the fresh check had
@@ -359,7 +390,13 @@ def _safe_url_basename(url: str) -> str:
     URL still produces a file ``_package_problem`` can accept (revision 34).
     """
     name = Path(urlsplit(url).path).name.strip()
-    if not name or name in {".", "..", _PACKAGE_META_NAME} or "/" in name or "\\" in name:
+    if (
+        not name
+        or name in {".", "..", _PACKAGE_META_NAME}
+        or "/" in name
+        or "\\" in name
+        or _is_windows_device_name(name)
+    ):
         return f"aixcoding-update-package{_PACKAGE_SUFFIX}"
     return name
 
@@ -495,18 +532,27 @@ def _is_installer_member(name: str) -> bool:
     return Path(base).suffix.lower() in _INSTALLER_SUFFIXES
 
 
+def _is_windows_device_name(name: str) -> bool:
+    """True for a reserved DOS device name (``con``, ``nul``, ``com1``, ... (F5))."""
+    stem = name.split(".", 1)[0].rstrip(" ").lower()
+    return stem in _WINDOWS_DEVICE_NAMES
+
+
 def _safe_member_path(name: str) -> Path | None:
     """A member's destination relative to the unpack root, or None when it escapes.
 
     The zip arrives over plain HTTP and its content is executed after unpacking
-    (revision 34), so absolute names, drive letters and ``..`` components are
-    refused instead of being written outside ``unpacked/``.
+    (revision 34), so absolute names, drive letters, ``..`` components and
+    Windows device names are refused instead of being written outside
+    ``unpacked/`` (or into a device — peer review F5).
     """
     normalized = name.replace("\\", "/")
     if normalized.startswith("/") or (len(normalized) > 1 and normalized[1] == ":"):
         return None
     parts = [part for part in normalized.split("/") if part not in {"", "."}]
     if not parts or ".." in parts:
+        return None
+    if any(_is_windows_device_name(part) for part in parts):
         return None
     return Path(*parts)
 
@@ -633,30 +679,32 @@ def _start_update(
         _notify(app, _LAUNCH_FAILED_NOTICE)
 
 
-async def _fetch_in_background() -> AppUpdate | None:
+async def _fetch_in_background() -> CheckResult:
     """``check_for_update`` on a daemon thread of its own (upstream's pattern).
 
     A hanging name lookup cannot be cancelled; on the event loop's worker
     threads it would hold up the app's exit until it gave up — a daemon
-    thread is simply left behind.
+    thread is simply left behind.  The outcome (candidate / no update / failed
+    / skipped) crosses the thread boundary intact: the flow's cache decision
+    depends on it (design revision 35).
     """
     loop = asyncio.get_running_loop()
-    answer: asyncio.Future[AppUpdate | None] = loop.create_future()
+    answer: asyncio.Future[CheckResult] = loop.create_future()
 
-    def deliver(found: AppUpdate | None) -> None:
+    def deliver(result: CheckResult) -> None:
         if not answer.done():
-            answer.set_result(found)
+            answer.set_result(result)
 
     def work() -> None:
         try:
-            found = asyncio.run(check_for_update())
+            result = asyncio.run(check_for_update())
         except Exception:
             # The rare asyncio.run-level failure: every network/status/parse
             # failure was already logged inside check_for_update's branches.
             _detail_log.log(_DETAIL_LEVEL, "更新检查任务异常。", exc_info=True)
-            found = None
+            result = CheckResult(CheckOutcome.FAILED)
         with contextlib.suppress(RuntimeError):  # the loop closed while the check ran
-            loop.call_soon_threadsafe(deliver, found)
+            loop.call_soon_threadsafe(deliver, result)
 
     threading.Thread(target=work, name="aixcoding-update-check", daemon=True).start()
     return await answer

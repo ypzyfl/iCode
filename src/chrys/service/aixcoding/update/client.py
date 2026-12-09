@@ -35,6 +35,7 @@ import logging
 import re
 import sys
 from dataclasses import dataclass
+from enum import StrEnum
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -72,6 +73,18 @@ _ARTIFACT_PLATFORMS = {
 _ARTIFACT_ARCHITECTURES = {
     "arm64": frozenset({"arm64", "aarch64"}),
     "x64": frozenset({"x64", "amd64", "x86_64"}),
+}
+
+#: Every accepted spelling of a KNOWN platform/architecture, mapped back to its
+#: canonical name.  The two tables above are the source of truth; these are what
+#: ``_artifact_mismatch`` reads, so "known but not mine" is the only blocking
+#: case and an unrecognized spelling (e.g. a newer server's ``solaris``) passes
+#: (design revision 34(7), peer review F1).
+_PLATFORM_OF_SPELLING = {
+    spelling: platform for platform, spellings in _ARTIFACT_PLATFORMS.items() for spelling in spellings
+}
+_ARCHITECTURE_OF_SPELLING = {
+    spelling: architecture for architecture, spellings in _ARTIFACT_ARCHITECTURES.items() for spelling in spellings
 }
 
 # platform domain: sys.platform values the contract accepts (win64 folded
@@ -120,6 +133,37 @@ class AppUpdate:
     version: str
     download_url: str
     force_upgrade: bool = False
+
+
+class CheckOutcome(StrEnum):
+    """What one release check produced (design revision 35, peer review B1).
+
+    The old ``AppUpdate | None`` collapsed "the server has nothing for this
+    machine" (204/304) with "the check failed", so the flow could not tell a
+    fresh verdict from a stale cache and kept re-offering the cached candidate.
+    ``SKIPPED`` is a fourth case of its own: the query could not be built, no
+    request was sent, and neither the wire nor the cache may drive a dialog.
+    """
+
+    CANDIDATE = "candidate"
+    """200 with a version/artifact that passed validation."""
+
+    NO_UPDATE = "no_update"
+    """204/304: current, no package for this platform, or a gray-release miss."""
+
+    FAILED = "failed"
+    """Network/status/parse/answer validation failed -- the cached verdict may stand in."""
+
+    SKIPPED = "skipped"
+    """The query could not be built (platform/architecture/version outside the contract)."""
+
+
+@dataclass(frozen=True, slots=True)
+class CheckResult:
+    """One check's outcome; ``update`` is set exactly when ``outcome`` is ``CANDIDATE``."""
+
+    outcome: CheckOutcome
+    update: AppUpdate | None = None
 
 
 def resolve_check_base() -> str:
@@ -202,17 +246,21 @@ def _artifact_mismatch(artifact: dict[str, object]) -> str | None:
         return None
     want_platform, want_architecture = expected
     platform = artifact.get("platform")
-    if isinstance(platform, str) and platform.strip().lower() not in _ARTIFACT_PLATFORMS[want_platform]:
-        return f"artifact.platform={platform!r} 与本地 {want_platform!r} 不符"
+    if isinstance(platform, str):
+        known_platform = _PLATFORM_OF_SPELLING.get(platform.strip().lower())
+        if known_platform is not None and known_platform != want_platform:
+            return f"artifact.platform={platform!r} 与本地 {want_platform!r} 不符"
     architecture = artifact.get("architecture")
-    if isinstance(architecture, str) and architecture.strip().lower() not in _ARTIFACT_ARCHITECTURES[want_architecture]:
-        return f"artifact.architecture={architecture!r} 与本地 {want_architecture!r} 不符"
+    if isinstance(architecture, str):
+        known_architecture = _ARCHITECTURE_OF_SPELLING.get(architecture.strip().lower())
+        if known_architecture is not None and known_architecture != want_architecture:
+            return f"artifact.architecture={architecture!r} 与本地 {want_architecture!r} 不符"
     return None
 
 
-def _parse_response(response: httpx.Response) -> AppUpdate | None:
-    """200 takes version + artifact.url (+forceUpgrade); 204/304 mean no update;
-    the rest fail silently.
+def _parse_response(response: httpx.Response) -> CheckResult:
+    """200 takes version + artifact.url (+forceUpgrade); 204/304 are NO_UPDATE;
+    everything else is a FAILED check (design revision 35 / peer review B1).
 
     The answer side is validated as strictly as the request side (peer review
     P2, design revision 23): ``version`` must be strict SemVer and the URL an
@@ -236,7 +284,7 @@ def _parse_response(response: httpx.Response) -> AppUpdate | None:
                 exc,
                 _body_preview(response),
             )
-            return None
+            return CheckResult(CheckOutcome.FAILED)
         artifact = payload["artifact"]
         mismatch = _artifact_mismatch(artifact) if isinstance(artifact, dict) else None
         if (
@@ -246,10 +294,13 @@ def _parse_response(response: httpx.Response) -> AppUpdate | None:
             and _is_http_url(download_url)
             and mismatch is None
         ):
-            return AppUpdate(
-                version=version,
-                download_url=download_url,
-                force_upgrade=payload.get("forceUpgrade") is True,
+            return CheckResult(
+                CheckOutcome.CANDIDATE,
+                AppUpdate(
+                    version=version,
+                    download_url=download_url,
+                    force_upgrade=payload.get("forceUpgrade") is True,
+                ),
             )
         if mismatch is not None:
             _log.warning("自动更新检查失败，本次跳过。")
@@ -261,7 +312,7 @@ def _parse_response(response: httpx.Response) -> AppUpdate | None:
                 artifact,
                 _body_preview(response),
             )
-            return None
+            return CheckResult(CheckOutcome.FAILED)
         _log.warning("自动更新检查失败，本次跳过。")
         _detail_log.log(_DETAIL_LEVEL, "自动更新检查失败，本次跳过。")
         _detail_log.log(
@@ -271,23 +322,31 @@ def _parse_response(response: httpx.Response) -> AppUpdate | None:
             download_url,
             _body_preview(response),
         )
-        return None
+        return CheckResult(CheckOutcome.FAILED)
     if response.status_code in (204, 304):
-        return None  # current / platform mismatch / gray-release miss / ETag fallback
+        # current / platform mismatch / gray-release miss / ETag fallback: the
+        # server has nothing for this machine, which is NOT a failed check.
+        return CheckResult(CheckOutcome.NO_UPDATE)
     _log.warning("自动更新检查失败，本次跳过。")
     _detail_log.log(_DETAIL_LEVEL, "自动更新检查失败，本次跳过。")
     _detail_log.log(
         _DETAIL_LEVEL, "更新检查响应状态异常：HTTP %s（body=%s）", response.status_code, _body_preview(response)
     )
-    return None
+    return CheckResult(CheckOutcome.FAILED)
 
 
 async def check_for_update(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
     current_version: str = __version__,
-) -> AppUpdate | None:
-    """One GET.  Every failure (network/status/parse) returns None; never raises.
+) -> CheckResult:
+    """One GET, reported as a three-way outcome; never raises.
+
+    ``CANDIDATE`` (200 + valid manifest), ``NO_UPDATE`` (204/304), ``FAILED``
+    (network/status/parse/answer validation) and ``SKIPPED`` (query outside the
+    contract, no request sent).  The caller needs the distinction: only a
+    NO_UPDATE answer may retire a cached candidate, and only a FAILED one may
+    fall back to it (design revision 35, peer review B1).
 
     - ``trust_env=False`` like the other aixcoding clients: the intranet
       endpoint is reached directly, untouched by local proxy variables;
@@ -296,9 +355,10 @@ async def check_for_update(
     params = build_query_params(current_version)
     if params is None:
         # Not a check failure: this machine's platform/arch/version shape is
-        # outside the contract, so the check never runs -- detail only.
+        # outside the contract, so the check never runs -- detail only.  It is
+        # also not a verdict: the cache must not drive a dialog either.
         _detail_log.log(_DETAIL_LEVEL, "更新检查查询参数不可构造（平台/架构/版本不匹配），本次不检查。")
-        return None
+        return CheckResult(CheckOutcome.SKIPPED)
     url = check_url()
     try:
         # asyncio.timeout bounds httpx's per-phase timeouts (connect/read/
@@ -325,7 +385,7 @@ async def check_for_update(
         _detail_log.log(
             _DETAIL_LEVEL, "更新检查请求超时（%.0f 秒）：GET %s?%s", _TIMEOUT_SECONDS, url, urlencode(params)
         )
-        return None
+        return CheckResult(CheckOutcome.FAILED)
     except Exception as exc:
         _log.warning("自动更新检查失败，本次跳过。")
         _detail_log.log(_DETAIL_LEVEL, "自动更新检查失败，本次跳过。")
@@ -337,21 +397,24 @@ async def check_for_update(
             url,
             urlencode(params),
         )
-        return None
+        return CheckResult(CheckOutcome.FAILED)
     _detail_log.log(
         _DETAIL_LEVEL,
         "更新检查收到响应\n  status: %s\n  body: %s",
         response.status_code,
         _body_preview(response),
     )
-    update = _parse_response(response)
+    result = _parse_response(response)
     # The visible half of the same line (design revision 32).  Failure statuses
     # already raise the user-facing warning inside ``_parse_response``, so this
     # only names the outcome when nothing else would show it.
-    if update is not None:
+    if result.update is not None:
         _log.info(
-            "更新检查响应：HTTP %s，候选版本 %s（当前 %s）", response.status_code, update.version, current_version
+            "更新检查响应：HTTP %s，候选版本 %s（当前 %s）",
+            response.status_code,
+            result.update.version,
+            current_version,
         )
-    elif response.status_code in (204, 304):
+    elif result.outcome is CheckOutcome.NO_UPDATE:
         _log.info("更新检查响应：HTTP %s（服务端无更新）", response.status_code)
-    return update
+    return result

@@ -1109,3 +1109,38 @@ zip + `package.json` + `unpacked/` 后重新下载）。`package.json` 新增 `i
 - 残余风险不变：明文 HTTP + 无内容摘要校验（责任人明示接受，修订二十四）；
   真实性依赖平台签名（Authenticode / Developer ID / dpkg）。未知
   `artifact.platform`/`architecture` 值仍放行（记录于 design 修订三十四⑪）。
+
+### 2026-12-09 PR #166 评审处置（design 修订三十五）
+
+**改动面**：`client.py`（`CheckOutcome` / `CheckResult`，204 与失败分离）、`flow.py`
+（缓存按结果分支、设备名拒绝、复用检查移入 `asyncio.to_thread`）、
+`service/aixcoding/update/__init__.py`（导出）、`app/aixcoding/update/__init__.py` 与
+`runner.py` 与 `mock/update/server.py`（docstring / 注释）。
+
+**新增用例**：B1 四条（204 清缓存候选、204 清强更、SKIPPED 不读不清、204 保留
+`skipped_version`）、F1 两条（未知 platform / architecture 放行）、F5 三条（成员路径、
+URL basename、解压路径拒绝设备名）；`test_client.py` 断言改按 `CheckOutcome` 判定。
+
+**命令与结果（R8）**：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock aixcoding/tests/logging_coverage -q`
+  → **218 passed, 2 skipped**（macOS；Windows 的差异来自平台 skipif，评审在 Windows
+  观察到 7 skipped，属同一批 POSIX e2e 与 model-catalog 平台用例）
+- `uv run ruff check` / `uv run ruff format --check`（9 个文件）→ All checks passed! /
+  already formatted
+- `uv run python scripts/chrys_test.py --smart --paths <本批 9 个文件>` →
+  tests 13795 passed / 9 skipped、architecture 324 passed（PASSED）
+- 责任人裁决（2026-12-09，design 修订三十五⑧）：**B3 撤销**「安装完成后自动打开」
+  （原文「现在不需要自动打开，因为流程被阻断，目前没法自动」）；**F2 维持现状**，gate
+  只拦 `SOURCE`（原文「现在默认就是升级使用原生方式」），`uv`/`pip`/`pipx` 的错配登记为
+  已知限制、不加 `InstallFlavor` 档位
+- **B2 实施（同日）**：Windows wrapper 改为 `-EncodedCommand`（base64(UTF-16LE)，argv
+  全 ASCII）+ `WriteConsoleW`（忽略控制台代码页，重定向/受限环境回退 `[Console]`）；
+  五条用户可见文案改为 ASCII 英文（责任人选 A，design 修订三十五⑪），`WriteConsoleW`
+  只服务可能含中文的安装包路径；`test_runner.py` 的 Windows 用例改为解码脚本后断言，
+  并新增 `test_wrapper_messages_are_ascii`。真实控制台渲染无法在 CI 复现；`test-plan.md`
+  第 8 项经**责任人 2026-12-09 裁决跳过**（无 936 实机，原文「这个我没有，跳过」，
+  design 修订三十五⑫），缺口登记为"结构层已覆盖、真实控制台未验证"
+- **F3 裁决（同日，A 方案）**：接受明文 HTTP + 零内容校验 + 执行 OS 安装器（原文「都是在内网，
+  外部人员访问不了」「这个保护也不是必须的」）；残余风险与重议条件见 design 修订三十五⑩
+- 未在本轮改动内：F4/F6/F8（既有登记）

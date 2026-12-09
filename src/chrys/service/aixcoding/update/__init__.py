@@ -11,6 +11,8 @@ Design: aixcoding/docs/batches/auto-update/design.md
 
 from chrys.service.aixcoding.update.client import (
     AppUpdate,
+    CheckOutcome,
+    CheckResult,
     check_for_update,
     check_url,
     resolve_check_base,
@@ -23,6 +25,8 @@ from chrys.service.aixcoding.update.state import (
 
 __all__ = [
     "AppUpdate",
+    "CheckOutcome",
+    "CheckResult",
     "UpdateState",
     "check_for_update",
     "check_url",

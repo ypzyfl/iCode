@@ -24,14 +24,16 @@ A launch failure prints the failure sentence, the package path and the
 conditional prompt hint, then exits 1 (design Q4: report and stop — revision
 32 retired the failure tally, so the next start simply checks again).
 ``AIXCODING_UPDATE_FAKE_INSTALL=1`` rehearses the chain without launching
-anything: it records the version in the marker file and prints the path, so a
-developer's real installation is never touched.
+anything: it records the version in the marker file, prints the fake-install
+notice with the package path, and exits 0, so a developer's real installation
+is never touched.
 
 Design: aixcoding/docs/batches/auto-update/design.md
 """
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import shlex
@@ -50,19 +52,69 @@ _DETAIL_LEVEL = 5  # mirrors diagnostics.logging_support (session.py precedent)
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-_LAUNCH_FAILED_MESSAGE = "无法启动安装程序，请手动双击下方安装包完成安装。"
-_MISSING_PACKAGE_MESSAGE = "安装包不存在（可能已被清理），请重新发起更新。"
-_PACKAGE_HINT = "安装包：{path}"
+#: Every wrapper message is ASCII on purpose (design revision 35, peer review
+#: B2): ASCII bytes are identical under every console code page (936 / 65001 /
+#: 437), so the text reads correctly no matter where the encoding breaks — and
+#: this is the language the pre-revision-34 wrapper already used
+#: (``Update failed - see the output above.``).  The package PATH may still hold
+#: non-ASCII (a Chinese account name), which is why the Windows wrapper keeps
+#: ``WriteConsoleW`` for it.
+_LAUNCH_FAILED_MESSAGE = (
+    "AIxCoding could not start the installer. Double-click the package below to install it manually."
+)
+_MISSING_PACKAGE_MESSAGE = "The package is gone (it may have been cleaned up). Start the update again."
+_PACKAGE_HINT = "Package: {path}"
 # The wrapper outlives the TUI detached, so whether this hint lands before or
 # after the shell's prompt is a race: phrase it conditionally (the prompt may
 # already be on screen) — owner decision, design revision 10.
-_PROMPT_HINT = "如未出现命令提示符，请按回车返回命令行。"
-_FAKE_INSTALL_NOTICE = "假安装：未启动安装程序。"
+_PROMPT_HINT = "If no command prompt reappears, press Enter to return to it."
+_FAKE_INSTALL_NOTICE = "Fake install: the installer was not started."
 
 
 def _ps_quote(value: str) -> str:
     """A PowerShell single-quoted literal: embedded single quotes double."""
     return "'" + value.replace("'", "''") + "'"
+
+
+def _ps_encoded_command(script: str) -> str:
+    """The ``-EncodedCommand`` payload: base64 of the UTF-16LE script.
+
+    With the script in this form the process boundary carries ASCII only, so no
+    console/ANSI code page is involved in argv and PowerShell decodes the UTF-16
+    itself (design revision 35, peer review B2).  ``powershell.exe`` 5.1 and
+    ``pwsh`` both accept it; the 32K command-line limit leaves ample room for
+    this script.
+    """
+    return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+
+
+#: PowerShell prelude for the Windows wrapper.  Every user-facing line goes
+#: through ``WriteConsoleW``, which writes UTF-16 straight to the console handle
+#: and ignores the console code page (936 / 65001 / 437); when the console is
+#: redirected or absent the call fails and the ``[Console]`` fallback takes over.
+#: Both halves are best-effort by design: a hardened host that blocks ``Add-Type``
+#: still prints through the fallback (design revision 35, peer review B2).
+_WINDOWS_CONSOLE_HELPER = r"""
+function Write-UpdateMessage([string]$text, [bool]$toError) {
+    try {
+        if (-not ('AIxCoding.ConsoleIo' -as [type])) {
+            Add-Type -Namespace AIxCoding -Name ConsoleIo -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern System.IntPtr GetStdHandle(int nStdHandle);
+[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+public static extern bool WriteConsoleW(System.IntPtr h, string s, int len, out int written, System.IntPtr reserved);
+'@
+        }
+        $handle = [AIxCoding.ConsoleIo]::GetStdHandle($(if ($toError) { -12 } else { -11 }))
+        $line = $text + "`r`n"
+        $written = 0
+        if ([AIxCoding.ConsoleIo]::WriteConsoleW($handle, $line, $line.Length, [ref]$written, [IntPtr]::Zero)) {
+            return
+        }
+    } catch { }
+    if ($toError) { [Console]::Error.WriteLine($text) } else { [Console]::Out.WriteLine($text) }
+}
+""".strip()
 
 
 def posix_installer_snippet(package_path: str) -> str:
@@ -131,26 +183,28 @@ def build_windows_wrapper(
 ) -> list[str]:
     """The PowerShell wrapper: wait for the parent, then start the ``.exe`` installer.
 
-    ``Start-Process`` detaches the installer into its own UI (UAC/SmartScreen
-    prompts are the user's business); the wrapper does not wait for it, does
-    not read an exit code and does not relaunch.  ``Console.Error.WriteLine``
-    keeps the failure lines free of per-record wrapping.
+    Delivery and output are both encoding-proof (design revision 35, peer review
+    B2): the script travels as ``-EncodedCommand`` (ASCII argv, UTF-16 inside) and
+    every user-facing line goes through ``WriteConsoleW`` (console code page
+    ignored).  ``Start-Process`` detaches the installer into its own UI
+    (UAC/SmartScreen prompts are the user's business); the wrapper does not wait
+    for it, does not read an exit code and does not relaunch.
     """
     marker = _ps_quote(str(fake_marker))
     package = _ps_quote(package_path)
     version_literal = _ps_quote(version)
     package_hint = _ps_quote(_PACKAGE_HINT.format(path=package_path))
     missing = (
-        f"[Console]::Error.WriteLine({_ps_quote(_MISSING_PACKAGE_MESSAGE)}); "
-        f"[Console]::Error.WriteLine({package_hint}); "
-        f"Write-Host {_ps_quote(_PROMPT_HINT)}; "
+        f"Write-UpdateMessage {_ps_quote(_MISSING_PACKAGE_MESSAGE)} $true; "
+        f"Write-UpdateMessage {package_hint} $true; "
+        f"Write-UpdateMessage {_ps_quote(_PROMPT_HINT)} $false; "
         "exit 1"
     )
     failed = (
-        f"[Console]::Error.WriteLine({_ps_quote(_LAUNCH_FAILED_MESSAGE)}); "
-        "if ($_.Exception.Message) { [Console]::Error.WriteLine($_.Exception.Message) }; "
-        f"[Console]::Error.WriteLine({package_hint}); "
-        f"Write-Host {_ps_quote(_PROMPT_HINT)}; "
+        f"Write-UpdateMessage {_ps_quote(_LAUNCH_FAILED_MESSAGE)} $true; "
+        "if ($_.Exception.Message) { Write-UpdateMessage $_.Exception.Message $true }; "
+        f"Write-UpdateMessage {package_hint} $true; "
+        f"Write-UpdateMessage {_ps_quote(_PROMPT_HINT)} $false; "
         "exit 1"
     )
     statements = [
@@ -160,13 +214,14 @@ def build_windows_wrapper(
             f"try {{ [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName({marker})) | Out-Null; "
             f"Add-Content -LiteralPath {marker} -Value ((Get-Date -Format o) + ' ' + {version_literal}) "
             f"-ErrorAction SilentlyContinue }} catch {{ }}; "
-            f"Write-Host ({_ps_quote(_FAKE_INSTALL_NOTICE)} + ' ' + {package_hint}); "
+            f"Write-UpdateMessage ({_ps_quote(_FAKE_INSTALL_NOTICE)} + ' ' + {package_hint}) $false; "
             "exit 0 }"
         ),
         f"if (-not [IO.File]::Exists({package})) {{ {missing} }}",
         f"try {{ {launcher} }} catch {{ {failed} }}",
     ]
-    return ["powershell", "-NoProfile", "-Command", "\n".join(statements)]
+    script = "\n".join([_WINDOWS_CONSOLE_HELPER, *statements])
+    return ["powershell", "-NoProfile", "-EncodedCommand", _ps_encoded_command(script)]
 
 
 def build_wrapper(

@@ -774,6 +774,93 @@
 > §4.1 不触发重签，头部签认字段保持责任人 2026-11-12 本人落盘值。本条由 AI 追加、git 留痕。
 > **同批其余文档（test-plan / manual-testing / verification / requirements）未随本条同步**，
 > 按责任人 2026-12-07 指示本轮只改 design.md。
+> 2026-12-09（三十五）**PR #166 独立评审处置（第一批 + B2 判别前置）**。触发：评审裁决
+> request changes（B1/B2/B3 + F1–F9）。责任人 2026-12-09 裁决本轮范围：B1 + F1 + F5 + F7 +
+> F9 + 文档收尾；B2 先做根因判别再改投递方式（需 Windows 实机验证）；B3 与 F2 待责任人裁决。
+>
+> ① **B1（必修）检查结果不再把"无更新"与"失败"压成同一个值**：`client.py` 引入
+> `CheckOutcome`（CANDIDATE / NO_UPDATE / FAILED / SKIPPED）与 `CheckResult`，
+> `_parse_response`、`check_for_update` 一并改返回；`flow.py` 的缓存决策按结果分支 ——
+> CANDIDATE 写 `latest`/`force_upgrade`；NO_UPDATE（204/304）覆盖写 `latest=""`、
+> `force_upgrade=False`（`skipped_version` 保留，它是版本级记录）；FAILED 保留缓存并继续
+> 既有 N1 回退；SKIPPED（查询参数不可构造）不读不写缓存、直接结束。旧行为把 204 当失败，
+> 缓存候选（含强更）因此每次启动都弹，点"立即更新"只能得到"暂时无法获取更新包"。
+> ② **F1**：`_artifact_mismatch` 改为"已知拼写反查"（`_PLATFORM_OF_SPELLING` /
+> `_ARCHITECTURE_OF_SPELLING`），未知 `artifact.platform`/`architecture` 放行 —— 落实修订
+> 三十四⑦的裁决；此前白名单式判定把未知值当成"与本机不符"并静默跳过。
+> ③ **F5**：`_safe_member_path` 与 `_safe_url_basename` 拒绝 Windows 保留设备名
+> （`con`/`prn`/`aux`/`nul`/`com1-9`/`lpt1-9`，大小写与扩展名无关），解压路径继承该拒绝。
+> ④ **F7**：复用检查 `_find_ready_package` 移入 `asyncio.to_thread`（zip 校验与淘汰缓存树的
+> `rmtree` 不再阻塞事件循环）；下载与解压仍按修订三十四留在下载线程内。
+> ⑤ **F9**：`app/aixcoding/update/__init__.py`、`runner.py` 的 fake-install 段、
+> `mock/update/server.py` 的假包注释改为现行（修订 33/34）描述，清掉 exit-update-relaunch
+> 与归档时代措辞。
+> ⑥ **测试**：新增 B1 四条（204 清缓存候选、204 清强更、SKIPPED 不读不清、204 保留
+> `skipped_version`）、F1 两条（未知 platform / 未知 architecture 放行）、F5 三条（成员路径、
+> URL basename、解压路径拒绝设备名）；`test_client.py` 全部断言改为按 `CheckOutcome` 判定，
+> 静默分支用例改名 `test_silent_branches_report_their_outcome`。实跑
+> `aixcoding/tests/auto_update + mock + logging_coverage` → **218 passed, 2 skipped**（⑪ 前为 217，+1 条 ASCII 用例）；
+> `chrys_test --smart --paths <本批 9 个文件>` → tests 13795 passed / 9 skipped、
+> architecture 324 passed；ruff check / format 全绿。
+> ⑦ **未闭环（写下时的快照；下文 ⑧⑨⑩ 已逐项关闭，最终只剩 F4/F6/F8——读到本行请继续往下看）**：
+> B2（Windows wrapper 用户可见文案，待真机三项判别后改投递
+> 方式）；B3（"安装完成后自动打开"撤销还是保留，待责任人裁决原文）；F2（安装形态 gate 口径）；
+> F3（明文 HTTP + 零内容校验执行 OS 安装器，需重新示险/ADR 判定）；F4/F6/F8 维持既有登记
+> （包内有且仅一个安装程序的契约、`updates/` 清理、就绪弹框无取消）。
+> `manual-testing.md` §3.1 的 204 行已同步为"静默并清空缓存候选"。
+> 零上游文件、R2 清单未变、零登记号、零新增豁免（`enum.StrEnum` 与 `asyncio.to_thread` 均为
+> 标准库）；按 DEVELOPMENT §4.1 不触发重签，头部签认字段保持责任人 2026-11-12 本人落盘值。
+> 本条由 AI 追加、git 留痕。
+>
+> ⑧ **责任人裁决（2026-12-09，评审 B3 / F2 关闭）**：
+>
+> - **B3 撤销「安装完成后自动打开」**。裁决原文：「现在不需要自动打开，因为流程被阻断，
+>   目前没法自动」。据此确认修订三十三①的"用户在向导结束后自行重开"为最终口径——向导归
+>   OS 安装器，客户端退出后不轮询、不判成败、不拉起新实例；`requirements.md` 的 2026-12-07
+>   补记（重开交给安装器与用户）由此取得裁决依据，不再是 AI 自行判定的需求收窄。
+>   `requirements.md` 已追加同文补记，验收口径维持"确认 → 应用退出 → 安装器弹出"。
+> - **F2 维持现状（gate 只拦 `SOURCE`）**。裁决原文：「现在默认就是升级使用原生方式」。
+>   既然升级的默认且唯一形态就是平台原生安装包，检查与下载路径不再按"安装来源"分叉；
+>   `uv`/`pip`/`pipx` 装的副本会收到同一提示并跑同一个安装器，该错配登记为**已知限制**，
+>   本轮不加 `InstallFlavor` 档位、不改 gate。若后续需要按来源分流，另开批次裁决。
+> - ⑦ 的未闭环清单相应收敛为：B2（待 Windows 真机判别）、F3（需重新示险 / ADR 判定）、
+>   F4/F6/F8（既有登记）。
+>
+> ⑨ **B2 实施（Windows wrapper 编码）**：放弃"先判别再改"的路线 —— 编码行为随控制台代码页
+> （936 / 65001 / 437）、终端（conhost / Windows Terminal）、PowerShell 版本、以及输出是否被
+> 重定向而变，单机字节证据不构成规格。改为三层一起绕开：脚本走 `-EncodedCommand`
+> （base64(UTF-16LE)，argv 全 ASCII，代码页不参与 argv），用户可见三行改走 `WriteConsoleW`
+> （直接写 UTF-16 到控制台句柄，忽略代码页），控制台被重定向或 `Add-Type` 被组策略禁用时
+> 回退 `[Console]`。`test_windows_wrapper_shape` 改为**解码脚本后断言**：argv 无任何非 ASCII、
+> 脚本含 `WriteConsoleW` / `Write-UpdateMessage`、三条文案齐全、无 `Write-Host`、退役符号
+> 仍为零。真实控制台渲染无法在 CI 复现（英文 runner、代码页非 936），故 `test-plan.md` 第 8 项
+> 由"待做"改为**合并前必做**（936 实机跑缺包与假安装两条路径并留证）。
+> ⑩ **F3 责任人裁决（2026-12-09，A 方案：接受并留档）**：接受"明文 HTTP + 零内容校验 +
+> 执行 OS 级安装器"。裁决原文：「都是在内网，外部人员访问不了」「也可以维持现状，这个保护
+> 也不是必须的」。据此 §8 的 ADR 判定按"已重新示险、责任人接受"登记（是否另立 ADR 条目由
+> 责任人指示，本条不自行判定）；残余风险显式登记为：链路窃听/中间人可替换安装包、Linux 本地
+> `.deb` 无签名校验、检查服务被拿下即等于可发安装程序。**触发重议条件**：内网边界变化（对外
+> 暴露、加代理/CDN、跨网段），或后端开始下发未签名制品。
+> ⑦ 的未闭环清单最终收敛为：F4/F6/F8（既有登记）。
+>
+> ⑪ **文案改 ASCII（责任人 2026-12-09 选 A，收口 ⑨ 的最后一层）**：⑨ 把文案交给
+> `WriteConsoleW`，但 `Add-Type` 被组策略禁用时只剩回退路径、仍受代码页影响。ASCII 在
+> 936 / 65001 / 437 下字节完全相同，所以五条 wrapper 文案改为英文（"AIxCoding could not
+> start the installer…" 等），与本 PR 之前的 `Update failed - see the output above.` 同语言，
+> 文案层不再依赖任何编码机制。`-EncodedCommand`（argv 全 ASCII）与 `WriteConsoleW` 保留，
+> 但只服务**安装包路径**——中文账户名仍可能出现在 `C:\Users\<名>\AppData\...`。POSIX 侧
+> 共用同一组常量，文案随之变英文（其编码机制未变，`sh -c` 一直是 UTF-8 字节直通）。
+> 新增 `test_wrapper_messages_are_ascii` 钉住"五条文案必须 ASCII"；`test_windows_wrapper_shape`
+> 的文案断言改为引用常量。实机冒烟的性质随之变为"验英文行与中文路径行是否都正常"。
+> 复跑门禁：auto_update + mock + logging_coverage **218 passed, 2 skipped**、ruff check /
+> format 全绿、ty 三平台全绿、check_docs OK。
+>
+> ⑫ **Windows 实机冒烟跳过（责任人裁决 2026-12-09）**：裁决原文「Windows 936 实机冒烟
+> 这个我没有，跳过」。据此 `test-plan.md` 第 8 项由"合并前必做"改为"责任人裁决跳过
+> （无 936 实机）"，合并不再等这一项。残留缺口登记为：B2 的最终渲染只被 CI 的结构断言
+> 覆盖（argv 全 ASCII、解码脚本断言），真实控制台未验证；因文案已改 ASCII，最坏情形限于
+> "中文路径行可能乱码，英文说明仍可读"。若后续取得 Windows 环境，按 `manual-testing.md`
+> 的"缺包"与"假安装"两条路径补测即可，不需改代码。
 
 ## 0. 前置事实
 

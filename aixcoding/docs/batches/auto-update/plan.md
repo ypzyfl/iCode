@@ -15,6 +15,8 @@ requirements 五问全裁决、design 签认后实施完成（2026-11-11，A-D �
 守卫补跑 1251 passed 1 deselected；ruff/ty/`--strict` 111/152/0/
 `check_docs --closure`/R2/R3 全绿（详见 verification.md「最终态 Smart
 Test」）。手工冒烟 1-7 已做，Windows 实机（8）与真实内网联调待做。
+〔2026-12-09 补记：Windows 实机（8）已随 design 修订三十五⑫ 经责任人裁决跳过
+（无 936 实机），缺口登记为"结构层已覆盖、真实控制台未验证"；真实内网联调仍待做。〕
 **收尾待办：design 重签与 self-review 签认均已完成（责任人本人
 2026-11-12 落盘，头部日期均为 11-12，`check_docs --closure` OK）→ PR**；
 Windows 实机与内网联调可后置。
@@ -74,6 +76,8 @@ finding-B 在 Windows wrapper 锚定安装脚本 `throw` 约定、finding-D
       修订记录列明现行口径；不影响本批提交
 - [x] 责任人签认 self-review.md（R10，头部已落盘「已确认 / 2026-11-12」）
 - [ ] Windows 实机冒烟（test-plan 冒烟 8，命令串断言已由 CI 覆盖）
+      〔2026-12-09 已随 design 修订三十五⑫ 裁决跳过：无 936 实机；拿到环境后按
+      manual-testing 的"缺包 + 假安装"两条路径补测，不需改代码〕
 - [ ] 真实内网全链路联调（后端就绪后，verification.md「待补」）
 - [x] 最终态 Smart Test（最终 paths，2026-11-12 跑完）：定制 697 passed /
       上游 38096 passed + 2 个已知 `tzset` 环境性 error / architecture 补跑

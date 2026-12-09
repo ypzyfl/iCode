@@ -2,14 +2,17 @@
 
 """Runner tests: the native-installer wrapper per OS, its failure reporting, the
 fake-install escape hatch, and the detached wait-launch order end-to-end (POSIX
-only — the Windows sequence depends on real console behaviour; R13 skip, design
-§10, revision 33).
+only).  The Windows side is asserted structurally — the ``-EncodedCommand``
+payload is decoded and inspected, so the "no non-ASCII crosses argv" rule and
+the ``WriteConsoleW`` output path are pinned; real-console rendering stays the
+pre-merge smoke (design revision 35, peer review B2).
 
 Design: aixcoding/docs/batches/auto-update/design.md §3.4
 """
 
 from __future__ import annotations
 
+import base64
 import shlex
 import subprocess
 import sys
@@ -32,11 +35,11 @@ from chrys.app.aixcoding.update.runner import (
 
 WIN32 = sys.platform == "win32"
 
-# POSIX wrapper e2e needs sh; Windows CI asserts the command string only,
-# real-console e2e is manual smoke item 8.
+# POSIX wrapper e2e needs sh; Windows CI decodes the -EncodedCommand script and
+# asserts its structure — real-console rendering is the pre-merge smoke (B2).
 _NEEDS_SH = pytest.mark.skipif(
     WIN32,
-    reason="POSIX wrapper e2e needs sh; Windows CI asserts the command string only (manual smoke item 8)",
+    reason="POSIX wrapper e2e needs sh; Windows CI asserts the decoded script (real console = pre-merge smoke)",
 )
 
 
@@ -84,7 +87,7 @@ def test_posix_wrapper_shape(tmp_path: Path) -> None:
     assert script.index("while kill -0") < script.index("AIXCODING_UPDATE_FAKE_INSTALL"), (
         "the fake-install rehearsal also waits for the parent"
     )
-    assert "如未出现命令提示符" in script, "the failure prints the conditional prompt hint (revision 10)"
+    assert runner_module._PROMPT_HINT in script, "the failure prints the conditional prompt hint (revision 10)"
     assert "exec" not in script, "the wrapper never takes over the terminal"
     assert "update-failures" not in script, "no failure tally any more (revision 32)"
     assert "update-skip-today" not in script, "the wrapper never touches the flow's state files"
@@ -138,6 +141,15 @@ def test_windows_installer_snippet_doubles_embedded_quotes() -> None:
     )
 
 
+def _windows_script(argv: list[str]) -> str:
+    """Decode the ``-EncodedCommand`` payload back into the script (peer review B2)."""
+    assert argv[0:3] == ["powershell", "-NoProfile", "-EncodedCommand"], (
+        "the script must travel base64(UTF-16LE), never as ANSI argv text"
+    )
+    assert argv[3].isascii(), "nothing non-ASCII may cross the process boundary"
+    return base64.b64decode(argv[3]).decode("utf-16-le")
+
+
 def test_windows_wrapper_shape(tmp_path: Path) -> None:
     argv = build_windows_wrapper(
         r"C:\tmp\AIxCoding-9.9.9.exe",
@@ -147,8 +159,7 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
         windows_installer_snippet(r"C:\tmp\AIxCoding-9.9.9.exe"),
     )
 
-    assert argv[0:3] == ["powershell", "-NoProfile", "-Command"]
-    script = argv[3]
+    script = _windows_script(argv)
     assert "Get-Process -Id 4242" in script, "wait for the parent first"
     assert "AIXCODING_UPDATE_FAKE_INSTALL" in script, "the local-debugging escape hatch"
     assert "[IO.File]::Exists('C:\\tmp\\AIxCoding-9.9.9.exe')" in script, (
@@ -158,7 +169,10 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
         "the installer is started, not run inline"
     )
     assert "try { Start-Process" in script, "a launch failure is caught and reported"
-    assert "如未出现命令提示符" in script, "the failure prints the conditional prompt hint (revision 10)"
+    assert runner_module._PROMPT_HINT in script, "the failure prints the conditional prompt hint (revision 10)"
+    assert "WriteConsoleW" in script, "user-facing lines bypass the console code page (peer review B2)"
+    assert "Write-UpdateMessage" in script, "every line goes through the encoding-proof helper"
+    assert "Write-Host" not in script, "Write-Host is code-page dependent — retired with the encoding fix"
     assert "[IO.Directory]::CreateDirectory" in script, (
         "the marker's directory is created first — config_dir may not exist yet (peer review)"
     )
@@ -169,6 +183,24 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
     assert "update-skip-today" not in script, "the wrapper never touches the flow's state files"
     for retired in ("Expand-Archive", "tar.exe", "Get-FileHash", "aixcoding-cli.exe install", "install-log"):
         assert retired not in script, f"the archive channel is gone: no {retired!r} left"
+
+
+def test_wrapper_messages_are_ascii() -> None:
+    """Wrapper text must survive any console code page (design revision 35, B2).
+
+    ASCII is byte-identical under 936 / 65001 / 437, so the three self-rescue
+    lines read correctly even where ``Add-Type`` is blocked.  The package PATH
+    is the only non-ASCII input left, and the Windows wrapper handles it with
+    ``WriteConsoleW``.
+    """
+    for name in (
+        "_LAUNCH_FAILED_MESSAGE",
+        "_MISSING_PACKAGE_MESSAGE",
+        "_PACKAGE_HINT",
+        "_PROMPT_HINT",
+        "_FAKE_INSTALL_NOTICE",
+    ):
+        assert getattr(runner_module, name).isascii(), f"{name} must stay ASCII"
 
 
 def test_build_wrapper_selects_the_installer_per_platform(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -184,7 +216,7 @@ def test_build_wrapper_selects_the_installer_per_platform(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(sys, "platform", "win32")
     argv = build_wrapper(4242, tmp_path, package.with_suffix(".exe"), "9.9.9")
-    assert argv[0] == "powershell" and "Start-Process -FilePath" in argv[3]
+    assert argv[0] == "powershell" and "Start-Process -FilePath" in _windows_script(argv)
 
 
 def test_start_update_and_exit_reports_a_spawn_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

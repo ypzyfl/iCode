@@ -112,7 +112,8 @@ GET {base}/api/v2/releases/check?clientType=cli_v2&platform=<win32|darwin|linux>
 - `clientType=cli_v2` 标识原生安装包世代（修订 33/34）；旧 `cli`/`desktop` 仍被
   mock 与服务端接受，但客户端不会再发 `cli`
 - 200：manifest（`version` / `artifact.url` / `forceUpgrade`）→ 弹窗
-- 204：已是最新 / 平台无包 / 灰度未命中 → 静默
+- 204：已是最新 / 平台无包 / 灰度未命中 → 静默，并清空缓存的候选版本与强更标记
+  （修订三十五 / 评审 B1；`skipped_version` 保留）。304 同口径
 - 400：参数缺失或非法（严格模式）
 - 版本比较**完全在服务端**；客户端只做三轮本地判定（`flow.py::_should_ask`）：
   ① `latest` 非空且 ≠ 运行版本（相等即服务端脏数据，不弹）；② `force_upgrade`

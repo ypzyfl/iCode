@@ -30,7 +30,7 @@ from aixcoding.mock.update import server as update_server
 from chrys import __version__ as CURRENT_VERSION
 from chrys.app.aixcoding.update import flow as flow_module
 from chrys.app.aixcoding.update.dialog import CONFIRM, LATER, SKIP, UpdateConfirmDialog
-from chrys.service.aixcoding.update.client import AppUpdate
+from chrys.service.aixcoding.update.client import AppUpdate, CheckOutcome, CheckResult
 from chrys.service.aixcoding.update.state import UpdateState, read_state, write_state
 
 NEW_VERSION = "999.0.0"
@@ -141,9 +141,13 @@ def board(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
         return None if answer is None else answer
 
     async def _fetch() -> Any:
+        """The stubbed check; a bare ``AppUpdate`` is shorthand for a candidate answer."""
         if not state["found"]:
-            return None
-        return state["found"].pop(0)
+            return CheckResult(CheckOutcome.FAILED)  # a failed check: the cache may stand in
+        value = state["found"].pop(0)
+        if isinstance(value, AppUpdate):
+            return CheckResult(CheckOutcome.CANDIDATE, value)
+        return value
 
     async def _download(config_dir: Any, update: AppUpdate) -> Path | None:
         state["downloaded"].append((update.download_url, update.version))
@@ -226,6 +230,31 @@ def test_safe_url_basename_reserves_the_metadata_file() -> None:
     assert flow_module._safe_url_basename("http://m/..") == fallback
 
 
+def test_safe_member_path_refuses_windows_device_names() -> None:
+    """F5: ``aux.exe`` names a DOS device, so it must never become a destination."""
+    for name in ("aux.exe", "unpacked/CON.txt", "nul", "Com1.deb", "lpt9/x.pkg"):
+        assert flow_module._safe_member_path(name) is None, name
+    assert flow_module._safe_member_path("AIxCoding-999.0.0.deb") is not None, "a real member still passes"
+    assert flow_module._safe_member_path("nested/console.exe") is not None, "the check is name-exact"
+
+
+def test_safe_url_basename_refuses_a_device_name() -> None:
+    fallback = "aixcoding-update-package.zip"
+    assert flow_module._safe_url_basename("http://m/con.zip") == fallback
+    assert flow_module._safe_url_basename("http://m/nul") == fallback
+    assert flow_module._safe_url_basename("http://m/AIxCoding-999.0.0.zip") == "AIxCoding-999.0.0.zip"
+
+
+def test_unpack_refuses_a_device_named_installer(tmp_path: Path) -> None:
+    """The same refusal holds on the unpack path, not only in the helper (F5)."""
+    package = _make_release_zip(tmp_path / "payload", member="aux.exe", payload=b"MZ" + b"x" * 2048)
+    directory = tmp_path / "package"
+    directory.mkdir()
+
+    assert flow_module._unpack_installer(package, directory) is None
+    assert not (directory / flow_module._UNPACKED_DIR_NAME).exists(), "no half-written tree is left behind"
+
+
 def test_should_ask_rules() -> None:
     assert flow_module._should_ask(UpdateState(latest=NEWER)) is True
     assert flow_module._should_ask(UpdateState(latest=CURRENT_VERSION)) is False
@@ -266,6 +295,58 @@ async def test_no_candidate_when_the_check_fails_and_the_cache_is_empty(board: A
     await flow_module._flow(_FakeApp(), _FakeScreen())
 
     assert board.state["shown"] == [] and board.state["ready_shown"] == []
+
+
+async def test_no_update_answer_clears_a_cached_candidate(board: Any) -> None:
+    """B1 drill: 999.0.0 cached + a fresh 204 must show nothing.
+
+    The old code treated 204 as "check failed", kept ``latest`` and offered the
+    stale candidate on every start; confirming then only produced the "no
+    package" notice.  204 is a verdict, so the cache is retired.
+    """
+    write_state(board.tmp_path, UpdateState(checked_at=time.time(), latest=NEWER))
+    board.state["found"] = [CheckResult(CheckOutcome.NO_UPDATE)]
+
+    app = _FakeApp()
+    await flow_module._flow(app, _FakeScreen())
+
+    assert board.state["shown"] == [], "a 204 answer never re-offers the cached candidate"
+    assert app.notifications == [], "and nothing is announced either"
+    state = read_state(board.tmp_path)
+    assert state.latest == "" and state.force_upgrade is False, "the stale verdict is cleared on disk"
+    assert state.checked_at > 0, "the check itself is still stamped"
+
+
+async def test_no_update_answer_clears_a_withdrawn_forced_candidate(board: Any) -> None:
+    """A forced release the server stops advertising must stop nagging (B1)."""
+    write_state(board.tmp_path, UpdateState(checked_at=time.time(), latest=NEWER, force_upgrade=True))
+    board.state["found"] = [CheckResult(CheckOutcome.NO_UPDATE)]
+
+    await flow_module._flow(_FakeApp(), _FakeScreen())
+
+    assert board.state["shown"] == [], "the forced dialog does not come back for a withdrawn release"
+    assert read_state(board.tmp_path).force_upgrade is False
+
+
+async def test_skipped_check_neither_offers_nor_clears_the_cache(board: Any) -> None:
+    """Out-of-contract params are no verdict: nothing is offered and the cache stays (B1)."""
+    write_state(board.tmp_path, UpdateState(checked_at=1.0, latest=NEWER))
+    board.state["found"] = [CheckResult(CheckOutcome.SKIPPED)]
+
+    await flow_module._flow(_FakeApp(), _FakeScreen())
+
+    assert board.state["shown"] == [], "no check ran, so nothing is offered"
+    assert read_state(board.tmp_path) == UpdateState(checked_at=1.0, latest=NEWER), "the cache is untouched"
+
+
+async def test_no_update_answer_leaves_the_user_skip_record(board: Any) -> None:
+    """``skipped_version`` is version-scoped and survives a 204 (B1)."""
+    write_state(board.tmp_path, UpdateState(checked_at=1.0, latest=NEWER, skipped_version=NEWER))
+    board.state["found"] = [CheckResult(CheckOutcome.NO_UPDATE)]
+
+    await flow_module._flow(_FakeApp(), _FakeScreen())
+
+    assert read_state(board.tmp_path).skipped_version == NEWER
 
 
 async def test_confirm_downloads_then_ready_dialog_then_starts(board: Any) -> None:

@@ -214,6 +214,28 @@
 6. 弹框键盘：Tab/方向键切换 + 聚焦实心高亮随焦点移动；**已做**（修订十二
    终审通过，2026-11-11）；
 7. 弹框时机：引擎构建完成后立即出现（修订十三两阶段等待）；**已做**；
-8. Windows 实机同 1-5。**待做**（命令串断言由 CI 覆盖）。
+8. Windows 实机同 1-5。**责任人 2026-12-09 裁决跳过**（无 936 实机；CI 只做解码后的结构
+   断言 —— 修订三十五⑫ / 评审 B2）。若后续取得 Windows 环境，按"缺包"与"假安装"两条
+   路径补测，不需改代码。
    〔2026-12-07 更正〕3-5 已按上方新口径替换，Windows 实机现同 3（安装器弹出）
    与 4（校验失败删包），不再有 relaunch / 失败计数项。
+
+> 2026-12-09 补记（design 修订三十五，PR #166 评审 B1/F1/F5/F7/F9）：
+> `test_flow.py` +5——`test_no_update_answer_clears_a_cached_candidate`（缓存
+> 999.0.0 + 新鲜 204 → 不弹、无通知、`latest`/`force_upgrade` 落盘清空）、
+> `test_no_update_answer_clears_a_withdrawn_forced_candidate`（撤回的强更不再每次
+> 启动都弹）、`test_skipped_check_neither_offers_nor_clears_the_cache`（参数不可
+> 构造 → 不读不写）、`test_no_update_answer_leaves_the_user_skip_record`（版本级
+> 跳过记录保留）、`test_unpack_refuses_a_device_named_installer`（F5 解压路径），
+> 另 +2 条 `_safe_member_path` / `_safe_url_basename` 的设备名用例；
+> `test_client.py` 全部断言改按 `CheckOutcome`，静默分支用例更名
+> `test_silent_branches_report_their_outcome`，并 +2 条未知拼写放行用例
+> （`solaris` / `riscv64`）。
+> 同日 B2 补记：`test_runner.py` 的 Windows 用例改为先解码 `-EncodedCommand`
+> 再断言（argv 无任何非 ASCII、脚本含 `WriteConsoleW` / `Write-UpdateMessage`、
+> 文案齐全、无 `Write-Host`），命令串不再直接断言；五条文案改 ASCII 英文
+> （修订三十五⑪），新增 `test_wrapper_messages_are_ascii`；Windows 实机冒烟
+> 经责任人裁决跳过（无 936 实机，修订三十五⑫），缺口按"结构层已覆盖、真实控制台
+> 未验证"登记。
+> 门禁实测：auto_update + mock + logging_coverage **218 passed, 2 skipped**；
+> ruff/format/ty 三平台/check_docs 全过。
