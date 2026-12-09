@@ -2,8 +2,8 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-08
-- 确认意见：无特殊意见，若必须更改上游代码，尽量少而集中，或者新增定制文件，然后导入到上游文件里。2026-12-08 追认：①R2 清单新增 2 行测试夹具——tests/foundation/i18n/_error_catalog_oracle_ids.py（+1）、tests/app/tui/screens/test_model_config_test_button.py（+5/−2）；②展示例外集（context_overflow / content_filtered / stream_truncated 保留模板，其余上游文案优先，方案 A）；③帧内 8 位码统一使用 error_code 字段。2026-12-08 重签（选项二）：④ACP hint 保持分类模板，上游文案只进展示消息，新增定制点 hint-behind-provider-text、acp-hint-keeps-template；⑤R2 行数按实际更新（display.py +59、acp/errors.py +22/−7、facts.py +10/−1、event_handlers.py +7、observer.py +11、failures.py +2、test_model_config_test_button.py +7/−3）；方案与验收结论不变。
+- 确认日期：2026-12-09
+- 确认意见：无特殊意见，若必须更改上游代码，尽量少而集中，或者新增定制文件，然后导入到上游文件里。2026-12-08 追认：①R2 清单新增 2 行测试夹具——tests/foundation/i18n/_error_catalog_oracle_ids.py（+1）、tests/app/tui/screens/test_model_config_test_button.py（+5/−2）；②展示例外集（context_overflow / content_filtered / stream_truncated 保留模板，其余上游文案优先，方案 A）；③帧内 8 位码统一使用 error_code 字段。2026-12-08 重签（选项二）：④ACP hint 保持分类模板，上游文案只进展示消息，新增定制点 hint-behind-provider-text、acp-hint-keeps-template；⑤R2 行数按实际更新（display.py +59、acp/errors.py +22/−7、facts.py +10/−1、event_handlers.py +37/−11、observer.py +11、failures.py +2、test_model_config_test_button.py +7/−3、test_error_display.py +63/−1）；方案与验收结论不变。2026-12-09 追认：⑥TUI 错误/重试/子 Agent 暂停消息在 unified_code 非空时追加 (S00…)，ACP message/hint 与日志保持不变；新增定制点 tui-error-shows-unified-code。
 
 > （R10）以上四栏由责任人本人填写，AI 不代填；本批次含 R2 改动，签认前不动上游代码。
 
@@ -108,6 +108,11 @@ HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改�
 **不做的**：不改 `Error.message`（日志、轨迹、ACP `message` 仍逐字原文）；不翻译上游文案（原样展示）；
 不因展示变化改动任何分类或重试决策。
 
+**UI 追加 8 位码（责任人 2026-12-09）**：TUI 展示错误、重试提示、子 Agent 暂停消息时，若
+`FailureFacts.unified_code` 非空，在展示消息末尾追加 `(S00…)`，例如
+`模型排队已满，请稍后重试(S00QQ001)`。只改 TUI 渲染：不改 `display_fields` / `describe_error`，
+不改 ACP `message` / `hint`，不改日志。
+
 **例外集（责任人 2026-12-08 裁决方案 A）**：三类模板承载了上游文案给不出的信息，保留模板——
 `CONTEXT_OVERFLOW`（模板给出该设的窗口值）、`CONTENT_FILTERED`（本地化原因，原文仍作证据行）、
 `STREAM_TRUNCATED`（iCode 自己对流的处置事实）。其余类别（限流、队列满、鉴权、过载、服务错误、
@@ -127,11 +132,12 @@ HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改�
 | `src/chrys/foundation/errors/facts.py` | 既有标记块内读 carrier 的 `unified_code` | +10/−1 | 复用 `llm-status-code-adaptation:facts-gateway-fields`（计数不变） |
 | `src/chrys/app/acp/errors.py` | 既有标记块内发 `"errorCode"`；`english_hint` 按 `hint_ref` 渲染 `hint` | +22/−7 | 复用 `llm-status-code-adaptation:acp-failure-fields`；新点 `acp-hint-keeps-template` |
 | `src/chrys/foundation/errors/display.py` | 新 msg `error.kind.provider_text` + `describe_error` 优先分支（2 处）+ `hint_ref`（1 处），三处不相邻各自打标 | +59 | 新点 `provider-text-display`、`hint-behind-provider-text` |
-| `src/chrys/app/tui/screens/main/event_handlers.py` | `on_error` 的 `with_raw` 去重条件 | +7 | 新点 `tui-display-not-repeated-as-raw` |
+| `src/chrys/app/tui/screens/main/event_handlers.py` | `on_error` 的 `with_raw` 去重条件；TUI 错误/重试/暂停消息追加 `(unified_code)` | +37/−11 | 新点 `tui-display-not-repeated-as-raw`、`tui-error-shows-unified-code` |
 | `src/chrys/service/llm/observer.py` | `ExchangeRecorder.failed` 前置的 carrier 挂载钩子 | +11 | 新点 `outband-carrier-attach` |
 | `locales/chrys.pot`、`locales/zh-Hans/LC_MESSAGES/chrys.po` | 新增 msgid `error.kind.provider_text`（zh 译文 `{message}`） | 再生成 | 生成物，无 marker |
 | `tests/foundation/i18n/_error_catalog_oracle_ids.py` | 登记新 msgid（oracle 夹具与目录必须同批更新） | +1 | 测试夹具，无 marker |
 | `tests/app/tui/screens/test_model_config_test_button.py` | 该用例改用保留模板的 kind，断言仍为「描述行 + 原文」按序出现 | +7/−3 | 测试夹具，无 marker |
+| `tests/app/tui/screens/main/test_error_display.py` | 覆盖主错误、重试、子 Agent 暂停的 UI 追码 | +63/−1 | 测试夹具，无 marker |
 
 ## 定制点登记预告
 
@@ -142,6 +148,7 @@ HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改�
 | llm-status-code-v2:hint-behind-provider-text | src/chrys/foundation/errors/display.py | AIxCoding gateway status v2: keep the verdict template behind the service's own wording | 1 | hint_ref | 低 | 〔上游等价能力〕上游把"展示原文"与"含义提示"分层时 |
 | llm-status-code-v2:acp-hint-keeps-template | src/chrys/app/acp/errors.py | AIxCoding gateway status v2: the hint keeps the verdict template behind the service's own wording | 1 | english_hint | 低 | 〔上游等价能力〕同上（上游展示层自带含义提示时） |
 | llm-status-code-v2:tui-display-not-repeated-as-raw | src/chrys/app/tui/screens/main/event_handlers.py | AIxCoding gateway status v2: skip the raw line the display already shows | 1 | on_error | 低 | 〔上游等价能力〕上游错误卡自行判断展示与原文重复时 |
+| llm-status-code-v2:tui-error-shows-unified-code | src/chrys/app/tui/screens/main/event_handlers.py | AIxCoding gateway status v2: append the unified code to UI error copy | 1 | _with_unified_code / _render_display_with_hint | 低 | 〔上游等价能力〕上游错误展示原生支持业务码时 |
 
 ## 五、R1 自查（必答）
 
