@@ -22,7 +22,7 @@ from typing import Any
 from chrys.foundation.errors import ProviderResponseError
 
 from .carrier import GatewayFailure, attach
-from .codes import KNOWN_ERR_CODES, is_gateway_code, verdict_for
+from .codes import KNOWN_ERR_CODES, is_gateway_code, is_unknown_unified_code, verdict_for
 
 _detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
 """File-only technical channel (ADR-0017): reaches a file on every surface, at
@@ -74,7 +74,7 @@ def translate_gateway_failure(exc: BaseException) -> ProviderResponseError | Non
             failure.trace_id,
             message[:_MAX_LOGGED_MESSAGE],
         )
-        if verdict.unified_code is None and err_code not in KNOWN_ERR_CODES:
+        if is_unknown_unified_code(err_code):
             # An 8-digit code the codebook does not know yet: the verdict above
             # degraded to the numeric status, but the gap must be visible.
             _detail_logger.warning("网关未知状态码：code=%s status=%s", err_code, status)

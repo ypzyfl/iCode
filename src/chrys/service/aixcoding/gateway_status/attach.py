@@ -23,7 +23,7 @@ import logging
 from typing import Any
 
 from .carrier import GatewayFailure, attach, read
-from .codes import is_gateway_code, unified_code_of, verdict_for
+from .codes import is_gateway_code, is_unknown_unified_code, unified_code_of, verdict_for
 from .outband import header_code
 
 _detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
@@ -66,6 +66,8 @@ def attach_outband_failure(exc: BaseException) -> None:
             verdict.err_code or "-",
             _trace_id(getattr(exc, "body", None)),
         )
+        if is_unknown_unified_code(code):
+            _detail_logger.warning("网关未知状态码：code=%s status=%s", code, numeric)
     except Exception:
         _detail_logger.debug("网关带外挂载失败，异常保持原样", exc_info=True)
 

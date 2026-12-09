@@ -21,7 +21,7 @@ import pytest
 from chrys.app.acp.errors import failure_fields
 from chrys.foundation.models.failures import FailureFacts
 from chrys.service.aixcoding.gateway_status import attach_outband_failure, read, translate_gateway_failure
-from chrys.service.aixcoding.gateway_status.codes import is_gateway_code, verdict_for
+from chrys.service.aixcoding.gateway_status.codes import is_gateway_code, unified_code_of, verdict_for
 from chrys.service.aixcoding.gateway_status.outband import OutbandGatewayObserver, header_code
 
 
@@ -64,7 +64,7 @@ class _Context:
         ("S00QQ002", "QUEUE_TIMEOUT", 408, "request_rejected", False),
         ("S00QQ003", "QUEUE_DUPLICATE", 409, "request_rejected", False),
         ("S00QQ005", "QUEUE_CONTINUATION_ERROR", 502, "server_error", True),
-        ("S00QQ008", "", 400, "request_rejected", False),
+        ("S00QQ008", "INVALID_REQUEST", 400, "request_rejected", False),
     ],
 )
 def test_unified_codes_map_to_legacy_verdicts(code: str, legacy: str, status: int, kind: str, retryable: bool) -> None:
@@ -74,6 +74,10 @@ def test_unified_codes_map_to_legacy_verdicts(code: str, legacy: str, status: in
     assert verdict.status == status
     assert str(verdict.kind) == kind
     assert verdict.retryable is retryable
+
+
+def test_shared_legacy_name_keeps_first_reverse_mapping() -> None:
+    assert unified_code_of("INVALID_REQUEST") == "S00QA001"
 
 
 def test_transparent_prefixes() -> None:
@@ -91,10 +95,23 @@ def test_transparent_prefixes() -> None:
 
 def test_unknown_unified_code_degrades_to_status() -> None:
     verdict = verdict_for("S00QA099", 403)
-    assert verdict.unified_code is None
+    assert verdict.unified_code == "S00QA099"
+    assert verdict.err_code == ""
     assert verdict.status == 403
     assert str(verdict.kind) == "auth_failed"
     assert verdict.retryable is False
+
+
+def test_unknown_in_band_code_is_preserved_and_logged(detail_records: list[Any]) -> None:
+    translated = translate_gateway_failure(
+        _Bare({"code": 403, "error_code": "S00QA099", "message": "future gateway failure"})
+    )
+
+    assert translated is not None
+    carrier = read(translated)
+    assert carrier is not None
+    assert (carrier.unified_code, carrier.err_code, carrier.status) == ("S00QA099", "", 403)
+    assert any("网关未知状态码：code=S00QA099 status=403" in record.getMessage() for record in detail_records)
 
 
 # --- T4/T5: in-band translation ----------------------------------------------
@@ -158,13 +175,29 @@ def test_outband_reads_status_header(header: str) -> None:
     assert header_code(httpx.Headers({})) is None
 
 
-def test_outband_reads_contract_a_code() -> None:
-    body = json.dumps(
-        {"success": False, "code": 429, "error": {"code": "S00QQ001", "message": "满", "traceId": "t-1"}}
-    ).encode()
+def test_outband_reads_contract_a_code(detail_records: list[Any]) -> None:
+    body = json.dumps({"error": {"code": "S00QQ001", "message": "满", "traceId": "t-1"}}).encode()
     observer = OutbandGatewayObserver()
     # Observation only: no exception, no change — the call must simply not raise.
     asyncio.run(observer.before_response_body(_Context(), 429, httpx.Headers({}), body))
+
+    assert any(
+        "网关带外错误" in record.getMessage()
+        and "code=S00QQ001" in record.getMessage()
+        and "errCode=QUEUE_FULL" in record.getMessage()
+        for record in detail_records
+    )
+
+
+def test_outband_logs_unknown_contract_a_code(detail_records: list[Any]) -> None:
+    body = json.dumps({"error": {"code": "S00QQ099", "message": "future", "traceId": "t-2"}}).encode()
+    observer = OutbandGatewayObserver()
+
+    asyncio.run(observer.before_response_body(_Context(), 429, httpx.Headers({}), body))
+
+    assert any(
+        "网关带外错误" in record.getMessage() and "code=S00QQ099" in record.getMessage() for record in detail_records
+    )
 
 
 # --- T7/T8: the carrier on an out-of-band failure -----------------------------
@@ -203,6 +236,25 @@ def test_outband_attach_maps_legacy_code_to_unified(detail_records: list[Any]) -
     )
 
 
+def test_outband_attach_preserves_and_logs_unknown_code(detail_records: list[Any]) -> None:
+    exc = _Bare(
+        {"error": {"code": "S00QQ099", "message": "future", "traceId": "t-10"}},
+        status=429,
+    )
+
+    attach_outband_failure(exc)
+
+    carrier = read(exc)
+    assert carrier is not None
+    assert (carrier.unified_code, carrier.err_code, carrier.status, carrier.trace_id) == (
+        "S00QQ099",
+        "",
+        429,
+        "t-10",
+    )
+    assert any("网关未知状态码：code=S00QQ099 status=429" in record.getMessage() for record in detail_records)
+
+
 def test_attach_does_not_overwrite() -> None:
     exc = _Bare({"error": {"code": "S00QQ001"}}, status=429, headers={"x-csas-status-code": "S00QB012"})
     attach_outband_failure(exc)
@@ -236,6 +288,39 @@ def test_error_code_added_beside_provider_code() -> None:
     assert fields["requestId"] == "t-1"
 
 
+def test_qq008_keeps_legacy_provider_code() -> None:
+    verdict = verdict_for("S00QQ008", None)
+    facts = FailureFacts(
+        kind=verdict.kind,  # type: ignore[arg-type]
+        retryable=verdict.retryable,
+        status_code=verdict.status,
+        err_code=verdict.err_code,
+        unified_code=verdict.unified_code,
+    )
+
+    fields = failure_fields(facts, None, None)
+
+    assert fields["providerCode"] == "INVALID_REQUEST"
+    assert fields["errorCode"] == "S00QQ008"
+    assert fields["httpStatus"] == 400
+
+
+def test_unknown_unified_code_is_not_a_legacy_provider_code() -> None:
+    verdict = verdict_for("S00QQ099", 429)
+    facts = FailureFacts(
+        kind=verdict.kind,  # type: ignore[arg-type]
+        retryable=verdict.retryable,
+        status_code=verdict.status,
+        err_code=verdict.err_code,
+        unified_code=verdict.unified_code,
+    )
+
+    fields = failure_fields(facts, None, None)
+
+    assert fields["errorCode"] == "S00QQ099"
+    assert "providerCode" not in fields
+
+
 def test_error_code_absent_without_carrier() -> None:
     facts = FailureFacts(kind=verdict_for("QUEUE_TIMEOUT", None).kind, retryable=False, status_code=408)  # type: ignore[arg-type]
     fields = failure_fields(facts, None, None)
@@ -260,5 +345,6 @@ def test_unified_only_scene_still_reports_code() -> None:
 def test_is_gateway_code_covers_both_vocabularies() -> None:
     assert is_gateway_code("QUEUE_FULL")
     assert is_gateway_code("S00QQ001")
+    assert is_gateway_code("S00QQ099")
     assert is_gateway_code("S00UM1001")
     assert not is_gateway_code("rate_limit_exceeded")
