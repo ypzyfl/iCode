@@ -168,3 +168,14 @@
   直到用真实应用导出整屏文本，才发现弹窗被撑到 26 行、第二个输入框被 `1fr` 推到边界外、
   字数统计被挤成 1 列。教训是改版式后要导出整屏渲染文本逐项核对，不能只看单个控件。
 - design.md 的正文已修改，需责任人重新签认。
+
+## 2026-12-09 CI Windows 失败修复（追加记录，不触发本文件重签）
+
+- PR 167 的 Windows 定制测试发现 `test_unreadable_file_logs_the_degrade` 将 POSIX 的
+  `IsADirectoryError` 写死为期望值；Windows 对同一真实 I/O 场景抛 `PermissionError`，业务代码
+  记录的异常类型本身正确。已把断言改为接受两个平台的 `OSError` 子类名，保留「日志含异常类型」
+  的校验。
+- 本机复验：目标用例 1 passed；完整评价测试 97 passed；ruff 与格式检查通过。详见
+  verification.md「CI 发现 Windows 状态读取测试断言平台绑定」。
+- 未验证：修复后的 Windows CI 需责任人推送后由 PR checks 复验。本次只改测试，不改业务代码、
+  design.md 或 ADR，不触发重签。

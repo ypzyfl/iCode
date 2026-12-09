@@ -579,3 +579,31 @@ mock 日志：evaluation accepted: satisfaction=9 efficiency=8 engagement=52
 - 测试：`test_submitting_blocks_resubmit_and_close` 增加两个断言——请求返回前状态区为空；
   返回成功后按钮标签为「提交评价」且仍禁用。本批次 97 个用例通过；ruff、格式、三平台类型检查
   通过。design.md 正文无需再改，本次不新增签认要求。
+
+## 2026-12-09 CI 发现 Windows 状态读取测试断言平台绑定（已修复）
+
+- PR 167 的 AIxCoding Tests 运行 `48240476791` 中，`Custom tests (windows-latest)` 失败：
+  `uv run pytest aixcoding/tests -m "not integration and not gc_calibration"` 得到
+  `1 failed, 1489 passed, 57 skipped in 73.31s`。`AIxCoding quality gate` 只是因为
+  `TEST_RESULT=failure` 汇总失败，不是独立问题。
+- 唯一失败用例：`test_evaluation_state.py::test_unreadable_file_logs_the_degrade`。测试把
+  `state_path(tmp_path).mkdir()` 作为「状态文件不可读」的真实 I/O 场景，并断言日志含
+  `IsADirectoryError`。POSIX 确实抛 `IsADirectoryError`，Windows 对同一操作抛
+  `PermissionError`；业务代码记录的异常类型是正确的，测试断言绑定了具体平台。
+- 修复：断言改为接受 `IsADirectoryError` 或 `PermissionError`，仍要求日志含「状态文件无法读取」
+  和异常类型名；不 mock 文件读取，不削弱「降级必须可追溯」的校验。
+- 复验（本机）：
+
+  ```
+  $ .venv/bin/python -m pytest aixcoding/tests/evaluation/test_evaluation_state.py::test_unreadable_file_logs_the_degrade -q --basetemp=/tmp/pytest-eval-windows-fix
+  1 passed in 3.16s
+  $ .venv/bin/python -m pytest aixcoding/tests/evaluation aixcoding/tests/mock/test_evaluation_server.py -q --basetemp=/tmp/pytest-eval-final
+  97 passed in 13.67s
+  $ .venv/bin/ruff check aixcoding/tests/evaluation/test_evaluation_state.py
+  All checks passed!
+  $ .venv/bin/ruff format --check aixcoding/tests/evaluation/test_evaluation_state.py
+  1 file already formatted
+  ```
+
+- 局限：Windows 只能在 CI 复验，不能在本机重跑；修复后的断言覆盖了 CI 日志中实际记录的
+  `PermissionError`。本次只改测试，不改业务代码、design.md 或 ADR，不新增签认要求。

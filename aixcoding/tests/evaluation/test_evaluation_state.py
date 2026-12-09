@@ -104,12 +104,13 @@ def test_corrupt_content_logs_the_degrade_without_its_content(
 
 
 def test_unreadable_file_logs_the_degrade(tmp_path: Path, detail_records: list[logging.LogRecord]) -> None:
-    # A directory in place of the file: reading it raises IsADirectoryError (an OSError).
+    # A directory in place of the file raises an OSError: POSIX uses IsADirectoryError,
+    # while Windows reports PermissionError.
     state_path(tmp_path).mkdir()
     assert read_state(tmp_path) == EvaluationState()
     (message,) = _messages(detail_records)
     assert "状态文件无法读取" in message
-    assert "IsADirectoryError" in message
+    assert any(kind in message for kind in ("IsADirectoryError", "PermissionError"))
 
 
 def test_wrong_shapes_log_the_degrade_without_their_content(
