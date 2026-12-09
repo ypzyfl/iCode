@@ -126,6 +126,7 @@ from chrys.foundation.i18n import DisplayBlock, MessageRef, msg
 from chrys.foundation.i18n.formatting import format_message
 from chrys.foundation.models.approval_reuse import ReuseChoice
 from chrys.foundation.models.ask_user import AskUserAnswer
+from chrys.foundation.models.failures import FailureFacts
 from chrys.foundation.models.hook_confirmations import HookConfirmationAnswer
 from chrys.foundation.text.draft_references import image_labels_to_paths
 from chrys.foundation.tool_result_metadata import canonical_tool_result_status
@@ -395,9 +396,18 @@ class BackendEventHandler:
         controller = self._locale_controller
         return format_message(reference) if controller is None else render_str(controller.localizer, reference)
 
-    def _render_display_with_hint(self, message: MessageRef, hint: MessageRef | None) -> str:
+    # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
+    @staticmethod
+    def _with_unified_code(message: str, facts: FailureFacts | None) -> str:
+        """Append the gateway's 8-digit code to UI copy only; ACP and logs never take this path."""
+        code = facts.unified_code if facts is not None else None
+        return f"{message}({code})" if code and code not in message else message
+
+    def _render_display_with_hint(
+        self, message: MessageRef, hint: MessageRef | None, facts: FailureFacts | None = None
+    ) -> str:
         """Render an error's display message and its hint in the current locale, joined as that locale joins them."""
-        rendered = self._render_display(message)
+        rendered = self._with_unified_code(self._render_display(message), facts)
         return with_display_hint(
             rendered, self._render_display(hint) if hint is not None else None, render=self._render_display
         )
@@ -1592,7 +1602,7 @@ class BackendEventHandler:
         message = (
             event.message
             if event.display_message is None
-            else self._render_display_with_hint(event.display_message, event.display_hint)
+            else self._render_display_with_hint(event.display_message, event.display_hint, event.facts)
         )
         self._ui().sub_agent_retry_attempt(
             event.origin.invocation_id,
@@ -1636,7 +1646,9 @@ class BackendEventHandler:
             last_error_display=(
                 None
                 if event.last_error_display is None
-                else self._render_display_with_hint(event.last_error_display, event.last_error_hint)
+                else self._render_display_with_hint(
+                    event.last_error_display, event.last_error_hint, event.last_error_facts
+                )
             ),
         )
 
@@ -2034,7 +2046,9 @@ class BackendEventHandler:
         arrives), and no turn ran, so the transcript and retry mode stay as they are.
         """
         message = event.message if event.display_message is None else self._render_display(event.display_message)
-        self.notify(message, title=_WARNING_TITLE.bind(), severity="warning", timeout=8)
+        self.notify(
+            self._with_unified_code(message, event.facts), title=_WARNING_TITLE.bind(), severity="warning", timeout=8
+        )
 
     async def on_warning(self, event: Warning) -> None:
         s = self
@@ -2114,7 +2128,7 @@ class BackendEventHandler:
     async def on_error(self, event: Error) -> None:
         if event.code in {"manual_settings_reload_failed", "manual_settings_reload_denied"}:
             self.notify(
-                self._render_display_with_hint(event.display_message, event.display_hint)
+                self._render_display_with_hint(event.display_message, event.display_hint, event.facts)
                 if event.display_message and event.display_hint
                 else event.display_message or event.message,
                 title=SETTINGS_TITLE.bind(),
@@ -2138,7 +2152,11 @@ class BackendEventHandler:
         raw_msg = event.message.strip()
         if event.code.startswith(_SESSION_FORK_ERROR_PREFIX):
             full_msg = raw_msg or self._fallback_error_message(event.code)
-            display_msg = full_msg if event.display_message is None else self._render_display(event.display_message)
+            display_msg = (
+                full_msg
+                if event.display_message is None
+                else self._with_unified_code(self._render_display(event.display_message), event.facts)
+            )
             severity: NotificationSeverity = "error" if event.code == "session_fork_failed" else "warning"
             s.on_session_fork_error(event, message=display_msg, severity=severity)
             s.debug("Error", f"[{event.code}] {full_msg[:60]}")
@@ -2147,7 +2165,11 @@ class BackendEventHandler:
             # /clear failed before deleting anything: keep the session, toast,
             # and skip the generic chat-error/retry-mode surface.
             full_msg = raw_msg or self._fallback_error_message(event.code)
-            display_msg = full_msg if event.display_message is None else self._render_display(event.display_message)
+            display_msg = (
+                full_msg
+                if event.display_message is None
+                else self._with_unified_code(self._render_display(event.display_message), event.facts)
+            )
             s.on_session_clear_error(event, message=display_msg)
             s.debug("Error", f"[{event.code}] {full_msg[:60]}")
             return
@@ -2161,7 +2183,7 @@ class BackendEventHandler:
         display_full = (
             full_msg
             if event.display_message is None
-            else self._render_display_with_hint(event.display_message, event.display_hint)
+            else self._render_display_with_hint(event.display_message, event.display_hint, event.facts)
         )
         if event.code == "session_new_failed":
             shown_session = self._state.session.failed_new_session_id
@@ -2234,7 +2256,11 @@ class BackendEventHandler:
         terminal_request = GcAbsorbRequested(GcAbsorbReason.TURN_TERMINAL, terminal_boundary=True) if was_live else None
         # Build a short version for the status bar (strip JSON payload); its
         # one line has no room for the hint.
-        short_msg = full_msg if event.display_message is None else self._render_display(event.display_message)
+        short_msg = (
+            full_msg
+            if event.display_message is None
+            else self._with_unified_code(self._render_display(event.display_message), event.facts)
+        )
         if "- {" in short_msg:
             short_msg = short_msg[: short_msg.index("- {")].strip()
         # Build a readable version for the chat panel: extract 'message'
@@ -2411,7 +2437,7 @@ class BackendEventHandler:
         retry_msg = (
             event.message
             if event.display_message is None
-            else self._render_display_with_hint(event.display_message, event.display_hint)
+            else self._render_display_with_hint(event.display_message, event.display_hint, event.facts)
         )
         await self._ui().show_retry_attempt(
             retry_msg, event.attempt, event.max_attempts, event.delay_seconds, wait_id=event.wait_id
