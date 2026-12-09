@@ -195,6 +195,15 @@
 - 修订十九仅改 `skipif` 的 reason 文本，skip 条件、豁免类别与条目数
   （C173 + 本节平台 skipif 共 2 类）零变更；`pyproject.toml` 的
   C173 就地注释零改动。
+- 〔2026-12-09 新增，design 修订三十五⑭〕`test_runner.py` 真 PowerShell 5.1 e2e：
+  `skipif(not WIN32)`（`_NEEDS_POWERSHELL`），覆盖
+  `test_windows_wrapper_signs_in_before_the_parent_exits` 与
+  `test_windows_wrapper_reports_a_missing_package_without_clixml_noise`。理由：真实控制台
+  只有 Windows 才有，`-EncodedCommand` 脚本在 POSIX 上无法等效运行；已尝试的正当路径＝
+  解码脚本后的结构断言，它钉不住握手时序与 stderr 上的 `#< CLIXML` 噪声。批准指向＝责任人
+  2026-12-09 批准、design 修订三十五⑭，就地注释留痕于 `_NEEDS_POWERSHELL` 定义处。
+  本批豁免清单由 2 条增至 3 条（类别仍为 R13 ② / ③ 两类）。这两条在非 Windows 平台跳过，
+  首次真实执行为 Windows CI；它们不断言中文文案（重定向下编码随控制台代码页）。
 
 ## 手工冒烟（verification.md 落证据）
 
@@ -214,9 +223,9 @@
 6. 弹框键盘：Tab/方向键切换 + 聚焦实心高亮随焦点移动；**已做**（修订十二
    终审通过，2026-11-11）；
 7. 弹框时机：引擎构建完成后立即出现（修订十三两阶段等待）；**已做**；
-8. Windows 实机同 1-5。**责任人 2026-12-09 裁决跳过**（无 936 实机；CI 只做解码后的结构
-   断言 —— 修订三十五⑫ / 评审 B2）。若后续取得 Windows 环境，按"缺包"与"假安装"两条
-   路径补测，不需改代码。
+8. Windows 实机同 1-5。**已由第二轮评审在代码页 936 真机实测通过**（缺包 / 启动失败 /
+   假安装三条路径退出码正确，五条中文文案与中文路径行可读 —— 修订三十五⑬）。责任人
+   2026-12-09 曾因无 936 实机裁决跳过本人实测（修订三十五⑫），证据来自评审方实测。
    〔2026-12-07 更正〕3-5 已按上方新口径替换，Windows 实机现同 3（安装器弹出）
    与 4（校验失败删包），不再有 relaunch / 失败计数项。
 
@@ -233,9 +242,30 @@
 > （`solaris` / `riscv64`）。
 > 同日 B2 补记：`test_runner.py` 的 Windows 用例改为先解码 `-EncodedCommand`
 > 再断言（argv 无任何非 ASCII、脚本含 `WriteConsoleW` / `Write-UpdateMessage`、
-> 文案齐全、无 `Write-Host`），命令串不再直接断言；五条文案改 ASCII 英文
-> （修订三十五⑪），新增 `test_wrapper_messages_are_ascii`；Windows 实机冒烟
-> 经责任人裁决跳过（无 936 实机，修订三十五⑫），缺口按"结构层已覆盖、真实控制台
-> 未验证"登记。
+> 文案齐全、无 `Write-Host`），命令串不再直接断言；五条文案保持中文（ADR-0010，
+> 修订三十五⑪→⑬），新增 `test_wrapper_messages_are_chinese`；Windows 实机冒烟曾因
+> 无 936 实机由责任人裁决跳过（修订三十五⑫），后经第二轮评审在代码页 936 真机实测
+> 通过（修订三十五⑬）。
 > 门禁实测：auto_update + mock + logging_coverage **218 passed, 2 skipped**；
 > ruff/format/ty 三平台/check_docs 全过。
+>
+> 2026-12-09 补记（design 修订三十五⑭，第二轮评审 N2/N3/N4）：
+> `test_runner.py`——新增 `test_wrapper_signs_in_before_the_parent_exits`（POSIX e2e：
+> 父进程仍存活时已启动标记已写出）、`test_start_update_and_exit_removes_a_stale_marker_before_spawning`
+> （spawn 时刻旧标记已不存在，且无新报到则不退出）、
+> `test_start_update_and_exit_keeps_the_session_when_the_wrapper_dies_early`（报到前退出
+> 不退出程序）、`test_start_update_and_exit_stops_a_wrapper_that_never_signs_in`（超时终止
+> wrapper，不退出程序）；`test_start_update_and_exit_starts_the_wrapper_then_exits` 的假进程
+> 改为带 `poll` / `kill` / `wait` 并在 spawn 时写标记，另断言标记读后清除；
+> `test_windows_wrapper_shape` 追加四条结构断言：首行为
+> `$ProgressPreference = 'SilentlyContinue'`（N3）、报到先于等待循环（N2）、报到只用 cmdlet
+> （N2）、`Write-UpdateMessage ` 恰三次调用且以 `-join "`r`n"` 合并（N4）。
+> `test_coverage.py` 新增 `test_wrapper_silent_error_double_write`（握手超时：主通道一条
+> ERROR、原因只在 detail）。
+> 第 4 项的"终端三行错误"口径不变：仍为三行，只是由一次写入给出。
+> 真 PowerShell 下的"stderr 不含 `#< CLIXML`"与握手本身由两条 Windows-only e2e 覆盖
+> （`_NEEDS_POWERSHELL`，R13 ③ 类豁免经责任人 2026-12-09 批准，见「平台豁免（R13）」）；
+> 这两条在 macOS 上跳过，尚未在任何 Windows 环境真实执行过。
+> 门禁实测：auto_update + mock + logging_coverage **223 passed, 4 skipped**（macOS；
+> 2 条跳过为新增的 Windows-only 用例，2 条为 model-catalog 平台用例）；ruff/format/ty
+> 三平台全过。

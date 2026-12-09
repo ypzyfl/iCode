@@ -421,3 +421,27 @@ AI 的自查结论不是签认；签认前 block 条目必须全数闭环。
 > **208 passed, 2 skipped**；ruff/format 全绿、ty 三平台全绿、`--strict`、
 > `check_docs --closure`、Smart Test（改动路径）PASSED（tests 13795 / 9 skipped、
 > architecture 325）。
+>
+> 2026-12-09 补记（PR #166 两轮评审处置，design 修订三十五；记录档追加，R10 不触发重签）：
+> 自查要点——
+> - **零上游文件、R2 清单未变、零登记号**：改动限于 `service/aixcoding/update/`、
+>   `app/aixcoding/update/` 与本批测试、文档；
+> - **B1/B3**：204 与检查失败分离为 `CheckOutcome` 四态；「安装完成后自动打开」按责任人
+>   裁决撤销（当前形态不可达），不写成延期项；
+> - **N1**：中途把 wrapper 文案改成英文违反 ADR-0010，已撤销并恢复中文，
+>   `test_wrapper_messages_are_chinese` 钉住；
+> - **N2**：wrapper 被系统策略拦截时不得再出现"程序已关、安装器没出现"——改为启动握手，
+>   报到后才退出（修订三十五⑭）；
+> - **N3/N4**：`$ProgressPreference` 置于脚本首行；缺包 / 启动失败报告合并为单次写入并
+>   统一走 stderr；
+> - **F3**：明文 HTTP + 零内容校验 + 执行 OS 安装器已重新示险并由责任人接受（修订三十五⑩），
+>   §8 已追加补记；
+> - **平台面**：Windows 脚本只在 CI 做解码后的结构断言；评审方曾在代码页 936 真机实测
+>   ⑬ 形态通过，⑭ 的握手与 CLIXML 两项尚无真机证据（开发机无 `pwsh`）；
+> - **R13 ③ 类新增 1 条测试豁免**：`test_runner.py` 的 `_NEEDS_POWERSHELL`
+>   （`skipif(not WIN32)`），用于真 PowerShell 5.1 的两条 e2e（握手、stderr 无
+>   `#< CLIXML`）；责任人 2026-12-09 批准，理由与已尝试的正当路径见 design 修订三十五⑭，
+>   就地注释留痕于该标记定义处。本批豁免清单由 2 条增至 3 条（R13 ② / ③ 两类不变）。
+> 门禁 2026-12-09（修订三十五⑭ 后复跑，macOS）：auto_update + mock + logging_coverage
+> **223 passed, 4 skipped**（新增的两条 Windows-only 用例在 macOS 上跳过）；ruff check /
+> format 全绿、ty 三平台全绿。

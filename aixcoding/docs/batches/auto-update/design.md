@@ -815,7 +815,9 @@
 > ⑧ **责任人裁决（2026-12-09，评审 B3 / F2 关闭）**：
 >
 > - **B3 撤销「安装完成后自动打开」**。裁决原文：「现在不需要自动打开，因为流程被阻断，
->   目前没法自动」。据此确认修订三十三①的"用户在向导结束后自行重开"为最终口径——向导归
+>   目前没法自动」。性质为**撤销而非延期**——**当前形态不可达**（责任人 2026-12-09 确认）：
+>   客户端在安装器启动前已退出，既看不到安装结果，也无从在向导结束后自动重开。据此确认
+>   修订三十三①的"用户在向导结束后自行重开"为最终口径——向导归
 >   OS 安装器，客户端退出后不轮询、不判成败、不拉起新实例；`requirements.md` 的 2026-12-07
 >   补记（重开交给安装器与用户）由此取得裁决依据，不再是 AI 自行判定的需求收窄。
 >   `requirements.md` 已追加同文补记，验收口径维持"确认 → 应用退出 → 安装器弹出"。
@@ -843,7 +845,7 @@
 > 暴露、加代理/CDN、跨网段），或后端开始下发未签名制品。
 > ⑦ 的未闭环清单最终收敛为：F4/F6/F8（既有登记）。
 >
-> ⑪ **文案改 ASCII（责任人 2026-12-09 选 A，收口 ⑨ 的最后一层）**：⑨ 把文案交给
+> ⑪ **文案改 ASCII（责任人 2026-12-09 选 A，收口 ⑨ 的最后一层；已被 ⑬ 撤销，恢复中文）**：⑨ 把文案交给
 > `WriteConsoleW`，但 `Add-Type` 被组策略禁用时只剩回退路径、仍受代码页影响。ASCII 在
 > 936 / 65001 / 437 下字节完全相同，所以五条 wrapper 文案改为英文（"AIxCoding could not
 > start the installer…" 等），与本 PR 之前的 `Update failed - see the output above.` 同语言，
@@ -861,6 +863,57 @@
 > 覆盖（argv 全 ASCII、解码脚本断言），真实控制台未验证；因文案已改 ASCII，最坏情形限于
 > "中文路径行可能乱码，英文说明仍可读"。若后续取得 Windows 环境，按 `manual-testing.md`
 > 的"缺包"与"假安装"两条路径补测即可，不需改代码。
+> 〔后续更正：第二轮评审已在代码页 936 真机实测通过，见 ⑬。〕
+>
+> ⑬ **文案恢复中文（第二轮评审 N1，责任人 2026-12-09）**：⑪ 把五条 wrapper 文案改成英文
+> 违反 ADR-0010（定制面用户可见文案中文单语；例外须以可论证的英文使用场景为前提并在
+> design 具名签认，本批不具备）。撤销 ⑪ 的文案语言决定，五条文案恢复为中文原文，POSIX 侧
+> 随之恢复中文。可读性由传输与输出两侧保证，与文案语言无关：脚本以 base64 随 argv 传递
+> （argv 全 ASCII），Windows 侧经 `WriteConsoleW` 写出（忽略控制台代码页）。第二轮评审在
+> 代码页 936 的真机上实测：三条路径退出码正确，五条中文文案、中文路径行、系统中文异常
+> 消息均可读，上轮乱码已消失——⑫ 记录的"无 936 实机、跳过冒烟"这一缺口由此关闭。
+> `test_wrapper_messages_are_ascii` 撤销，改为 `test_wrapper_messages_are_chinese` 钉住
+> ADR-0010 口径。
+>
+> ⑭ **启动握手与 Windows 输出收口（第二轮评审 N2/N3/N4，责任人 2026-12-09 选定启动握手）**：
+> ⑬ 恢复中文后，可读性依赖 `-EncodedCommand` 与 `Add-Type`（`WriteConsoleW`）；而受管机器的
+> AppLocker / 受限语言模式可能在脚本第一句执行之前就把它拦掉。此前 TUI 在 spawn 成功后
+> 立即退出——wrapper 一旦被拦，用户面对的是"程序已关、安装器没出现"。处置（N2）：wrapper
+> 脚本的第一句写「已启动」标记 `<config_dir>/update-wrapper-started`，`start_update_and_exit`
+> 先删旧标记再 spawn，标记出现后才 `exit_app()`；wrapper 报到前已退出（`poll()`）或
+> `WRAPPER_STARTED_TIMEOUT_SECONDS`（10 秒）内未报到，则终止 wrapper、记 ERROR、返回
+> False，会话保持不动。未采用绕开 `-EncodedCommand` / `Add-Type` 的改法（与 ⑬ 的中文
+> 可读性依赖相冲突）。实现要点：
+> - Windows 报到只用 cmdlet（`New-Item` / `Set-Content` / `Split-Path`）：受限语言模式下
+>   .NET 方法调用被禁、cmdlet 仍可用，报到本身不得依赖宿主可能禁止的能力；写标记包在
+>   `try/catch` 内，写不出标记＝握手超时＝失败关闭；
+> - 用户文案与 spawn 失败同一句（「自动更新启动失败：更新助手未能启动，本次不会退出程序。」），
+>   提前退出的退出码 / 超时只进 detail 日志；终止 wrapper 为尽力而为（kill + 回收）；
+> - 代价：点「立即更新」到界面关闭之间多一段等待（POSIX 毫秒级，Windows 为 PowerShell
+>   启动时间），该等待同步阻塞事件循环；
+> - **N3**：`$ProgressPreference = 'SilentlyContinue'` 置于脚本首行，stderr 被重定向时不再
+>   输出 `#< CLIXML` 进度噪声；
+> - **N4**：缺包与启动失败两段报告由"三行分写 stderr / stdout"改为一次 `Write-UpdateMessage`
+>   （各行 `-join "`r`n"`，统一走 stderr 句柄），重定向下不再乱序；POSIX 侧三行本就顺序写
+>   同一 stderr，未改。
+> 测试：`test_runner.py` 新增 POSIX e2e `test_wrapper_signs_in_before_the_parent_exits`、
+> `test_start_update_and_exit_starts_the_wrapper_then_exits` 改为以报到为退出前提，新增旧标记
+> 清除、报到前退出不退出程序、超时终止三条；`test_windows_wrapper_shape` 追加首行
+> `$ProgressPreference`、报到先于等待循环、报到只用 cmdlet、`Write-UpdateMessage` 恰三次调用
+> 四条断言；`test_coverage.py` 新增 `test_wrapper_silent_error_double_write`。
+> **R13 ③ 类新增 1 条测试豁免（责任人 2026-12-09 批准）**：`test_runner.py` 新增
+> `skipif(not WIN32)`（`_NEEDS_POWERSHELL`），用于真 PowerShell 5.1 的两条 e2e——
+> `test_windows_wrapper_signs_in_before_the_parent_exits`（父进程存活时已启动标记已写出）与
+> `test_windows_wrapper_reports_a_missing_package_without_clixml_noise`（退出码 1、stderr 恰三行、
+> 不含 `#< CLIXML`）。理由：真实控制台只有 Windows 才有，`-EncodedCommand` 脚本在 POSIX 上无法
+> 等效运行；已尝试的正当路径＝解码脚本后的结构断言，它钉不住握手时序与 stderr 上的进度噪声。
+> 就地注释留痕于 `_NEEDS_POWERSHELL` 定义处。重定向下输出走 `[Console]` 回退、编码随控制台
+> 代码页，故这两条只断言形态与噪声，不断言中文文案（中文可读性仍以 936 真机冒烟为准）。
+> 本批豁免清单由 2 条增至 3 条（类别仍为 R13 ② / ③ 两类）。
+> **未验证**：这两条用例在开发机上只被跳过（无 `pwsh`），首次真实执行将是 Windows CI；936
+> 环境下的中文渲染仍待评审方复测。
+> **已知限制**：系统策略拦截 wrapper 脚本的机器上自动更新无法启动，用户每次只会看到上述
+> 启动失败提示，需手动安装。
 
 ## 0. 前置事实
 
@@ -1189,6 +1242,10 @@ wrapper 是外部 shell 进程，追加一行是其原生能力。
 工作模式；②无新顶层目录/新机制/规范变更（配置契约 ADR-0022 已覆盖且本批即其预留
 消费批次）；③"退出-更新-重启"编排是本需求独有流程，无跨批次复用承诺。ADR-0022
 第 7 条"不得视为功能实施授权"＝本 design 承担实施授权（签认后生效）。
+
+> 2026-12-09 补记（记录档追加，不改写已签认原行）：F3（明文 HTTP + 零内容校验 +
+> 执行 OS 安装器）已重新示险并由责任人接受，判定、残余风险与重议条件见修订三十五⑩；
+> 是否另立 ADR 条目由责任人指示，本条不自行判定。
 
 ## 9. 对上游隐式行为的假设
 

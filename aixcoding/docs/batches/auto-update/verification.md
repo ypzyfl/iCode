@@ -1136,11 +1136,32 @@ URL basename、解压路径拒绝设备名）；`test_client.py` 断言改按 `C
   已知限制、不加 `InstallFlavor` 档位
 - **B2 实施（同日）**：Windows wrapper 改为 `-EncodedCommand`（base64(UTF-16LE)，argv
   全 ASCII）+ `WriteConsoleW`（忽略控制台代码页，重定向/受限环境回退 `[Console]`）；
-  五条用户可见文案改为 ASCII 英文（责任人选 A，design 修订三十五⑪），`WriteConsoleW`
-  只服务可能含中文的安装包路径；`test_runner.py` 的 Windows 用例改为解码脚本后断言，
-  并新增 `test_wrapper_messages_are_ascii`。真实控制台渲染无法在 CI 复现；`test-plan.md`
-  第 8 项经**责任人 2026-12-09 裁决跳过**（无 936 实机，原文「这个我没有，跳过」，
-  design 修订三十五⑫），缺口登记为"结构层已覆盖、真实控制台未验证"
+  五条用户可见文案保持中文（ADR-0010；中途的英文方案已由第二轮评审 N1 撤销，design 修订
+  三十五⑪→⑬），`test_runner.py` 的 Windows 用例改为解码脚本后断言，新增
+  `test_wrapper_messages_are_chinese` 钉住中文单语。真实控制台渲染无法在 CI 复现；
+  `test-plan.md` 第 8 项曾因无 936 实机由**责任人 2026-12-09 裁决跳过**（原文「这个我没有，
+  跳过」，design 修订三十五⑫）；第二轮评审在代码页 936 的真机上实测：三条路径退出码正确，
+  五条中文文案、中文路径行、系统中文异常消息均可读，上轮乱码消失（design 修订三十五⑬），
+  该缺口关闭（证据来自评审方实测，责任人本人未跑）
+- **N2/N3/N4 实施（同日，design 修订三十五⑭）**：wrapper 启动握手——脚本第一句写
+  `<config_dir>/update-wrapper-started`（Windows 报到只用 cmdlet），`start_update_and_exit`
+  先删旧标记再 spawn，标记出现才 `exit_app()`，报到前退出或 10 秒（
+  `WRAPPER_STARTED_TIMEOUT_SECONDS`）内未报到则终止 wrapper、返回 False；脚本首行
+  `$ProgressPreference = 'SilentlyContinue'`（N3）；缺包 / 启动失败报告合并为一次
+  `Write-UpdateMessage` 并统一走 stderr（N4）。新增 7 条用例（见 `test-plan.md` 同日补记）
+- **R13 ③ 类豁免新增（责任人 2026-12-09 批准）**：`test_runner.py` 新增 `_NEEDS_POWERSHELL`
+  （`skipif(not WIN32)`）及两条真 PowerShell 5.1 e2e（握手、stderr 无 `#< CLIXML`）；
+  理由与已尝试的正当路径见 design 修订三十五⑭
+- 命令与结果（修订三十五⑭ 后复跑，macOS）：
+  - `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock aixcoding/tests/logging_coverage -q`
+    → **223 passed, 4 skipped**（2 条跳过为新增的 Windows-only 用例，2 条为 model-catalog
+    平台用例）
+  - `uv run ruff format` / `uv run ruff check`（本轮 3 个文件）→ All checks passed!
+  - `uv run ty check --error-on-warning --python-platform {darwin,linux,win32} src/chrys`
+    → 三平台 All checks passed!
+  - **未验证**：Windows 真机上的握手与 `#< CLIXML` 两项——开发机无 `pwsh`，Windows 脚本
+    除结构断言外只有两条尚未真实执行过的 Windows-only e2e（首次执行将是 Windows CI）；
+    ⑬ 形态的 936 真机证据早于本次改动，不能沿用于 ⑭
 - **F3 裁决（同日，A 方案）**：接受明文 HTTP + 零内容校验 + 执行 OS 安装器（原文「都是在内网，
   外部人员访问不了」「这个保护也不是必须的」）；残余风险与重议条件见 design 修订三十五⑩
 - 未在本轮改动内：F4/F6/F8（既有登记）

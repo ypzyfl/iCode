@@ -2,10 +2,10 @@
 
 """Runner tests: the native-installer wrapper per OS, its failure reporting, the
 fake-install escape hatch, and the detached wait-launch order end-to-end (POSIX
-only).  The Windows side is asserted structurally — the ``-EncodedCommand``
+only) end-to-end.  The Windows side is asserted structurally — the ``-EncodedCommand``
 payload is decoded and inspected, so the "no non-ASCII crosses argv" rule and
-the ``WriteConsoleW`` output path are pinned; real-console rendering stays the
-pre-merge smoke (design revision 35, peer review B2).
+the ``WriteConsoleW`` output path are pinned — plus two cases run the real
+script on Windows PowerShell 5.1 (the startup handshake and the stderr report).
 
 Design: aixcoding/docs/batches/auto-update/design.md §3.4
 """
@@ -31,6 +31,7 @@ from chrys.app.aixcoding.update.runner import (
     spawn_wrapper,
     start_update_and_exit,
     windows_installer_snippet,
+    wrapper_started_marker_path,
 )
 
 WIN32 = sys.platform == "win32"
@@ -51,7 +52,14 @@ def _build(
     launcher: str = ":",
     version: str = "9.9.9",
 ) -> list[str]:
-    return build_posix_wrapper(package, version, parent_pid, fake_install_marker_path(tmp_path), launcher)
+    return build_posix_wrapper(
+        package,
+        version,
+        parent_pid,
+        fake_install_marker_path(tmp_path),
+        wrapper_started_marker_path(tmp_path),
+        launcher,
+    )
 
 
 def test_posix_installer_snippet_opens_the_package_like_a_double_click(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -86,6 +94,9 @@ def test_posix_wrapper_shape(tmp_path: Path) -> None:
     assert f"[ -f {shlex.quote(package)} ]" in script, "a vanished package fails before the launch"
     assert script.index("while kill -0") < script.index("AIXCODING_UPDATE_FAKE_INSTALL"), (
         "the fake-install rehearsal also waits for the parent"
+    )
+    assert script.index("update-wrapper-started") < script.index("while kill -0"), (
+        "the wrapper signs in before it starts waiting — the TUI exits on that sign-in (design revision 35 item 14)"
     )
     assert runner_module._PROMPT_HINT in script, "the failure prints the conditional prompt hint (revision 10)"
     assert "exec" not in script, "the wrapper never takes over the terminal"
@@ -156,10 +167,24 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
         "9.9.9",
         4242,
         fake_install_marker_path(tmp_path),
+        wrapper_started_marker_path(tmp_path),
         windows_installer_snippet(r"C:\tmp\AIxCoding-9.9.9.exe"),
     )
 
     script = _windows_script(argv)
+    assert script.splitlines()[0] == "$ProgressPreference = 'SilentlyContinue'", (
+        "the first statement turns progress records off: no `#< CLIXML` noise on redirected stderr (N3)"
+    )
+    assert script.index("Set-Content -LiteralPath") < script.index("Get-Process -Id 4242"), (
+        "the wrapper signs in before it starts waiting — the TUI exits on that sign-in (design revision 35 item 14, N2)"
+    )
+    assert "New-Item -ItemType Directory -Force -Path (Split-Path -Parent " in script, (
+        "the sign-in uses cmdlets only: .NET method calls are blocked in Constrained Language Mode (N2)"
+    )
+    assert script.count("Write-UpdateMessage ") == 3, (
+        "one definition plus one call per report: a report is a single write, never lines split across handles (N4)"
+    )
+    assert '-join "`r`n"' in script, "the lines of a report are joined into that single write (N4)"
     assert "Get-Process -Id 4242" in script, "wait for the parent first"
     assert "AIXCODING_UPDATE_FAKE_INSTALL" in script, "the local-debugging escape hatch"
     assert "[IO.File]::Exists('C:\\tmp\\AIxCoding-9.9.9.exe')" in script, (
@@ -185,13 +210,11 @@ def test_windows_wrapper_shape(tmp_path: Path) -> None:
         assert retired not in script, f"the archive channel is gone: no {retired!r} left"
 
 
-def test_wrapper_messages_are_ascii() -> None:
-    """Wrapper text must survive any console code page (design revision 35, B2).
+def test_wrapper_messages_are_chinese() -> None:
+    """Wrapper text is Chinese-only (ADR-0010; second review N1).
 
-    ASCII is byte-identical under 936 / 65001 / 437, so the three self-rescue
-    lines read correctly even where ``Add-Type`` is blocked.  The package PATH
-    is the only non-ASCII input left, and the Windows wrapper handles it with
-    ``WriteConsoleW``.
+    The encoding fix makes Chinese readable on any console code page, so the
+    copy itself must not be switched to English to work around encoding.
     """
     for name in (
         "_LAUNCH_FAILED_MESSAGE",
@@ -200,7 +223,8 @@ def test_wrapper_messages_are_ascii() -> None:
         "_PROMPT_HINT",
         "_FAKE_INSTALL_NOTICE",
     ):
-        assert getattr(runner_module, name).isascii(), f"{name} must stay ASCII"
+        message = getattr(runner_module, name)
+        assert any("\u4e00" <= char <= "\u9fff" for char in message), f"{name} must stay Chinese: {message!r}"
 
 
 def test_build_wrapper_selects_the_installer_per_platform(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -240,16 +264,35 @@ def test_start_update_and_exit_reports_a_spawn_failure(monkeypatch: pytest.Monke
     assert exited == [], "a spawn failure must not quit the app"
 
 
+class _SpawnedProcess:
+    """A spawned wrapper as ``start_update_and_exit`` sees it: a pid, a liveness poll and a kill."""
+
+    pid = 777
+
+    def __init__(self, *, exit_code: int | None = None) -> None:
+        self.exit_code = exit_code
+        self.killed = False
+
+    def poll(self) -> int | None:
+        return self.exit_code
+
+    def kill(self) -> None:
+        self.killed = True
+        self.exit_code = -9
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.exit_code or 0
+
+
 def test_start_update_and_exit_starts_the_wrapper_then_exits(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The TUI exits once the spawned wrapper has written its started marker (design revision 35 item 14, N2)."""
     exited: list[bool] = []
     spawned: list[list[str]] = []
 
-    class _Process:
-        pid = 777
-
-    def _spawn(argv: list[str]) -> _Process:
+    def _spawn(argv: list[str]) -> _SpawnedProcess:
         spawned.append(argv)
-        return _Process()
+        wrapper_started_marker_path(tmp_path).write_text("started", encoding="utf-8")
+        return _SpawnedProcess()
 
     monkeypatch.setattr(runner_module, "spawn_wrapper", _spawn)
     monkeypatch.setattr(sys, "platform", "linux")
@@ -263,8 +306,78 @@ def test_start_update_and_exit_starts_the_wrapper_then_exits(monkeypatch: pytest
     )
 
     assert started is True
-    assert exited == [True], "the TUI exits only once the wrapper is alive"
+    assert exited == [True], "the TUI exits once the wrapper has signed in"
     assert spawned and "xdg-open" in spawned[0][2], "the wrapper owns the installer launch"
+    assert not wrapper_started_marker_path(tmp_path).exists(), "the sign-in marker is removed once read"
+
+
+def test_start_update_and_exit_removes_a_stale_marker_before_spawning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A marker left by an earlier attempt must not vouch for a wrapper that never runs."""
+    stale = wrapper_started_marker_path(tmp_path)
+    stale.write_text("started", encoding="utf-8")
+    seen_at_spawn: list[bool] = []
+
+    def _spawn(_argv: list[str]) -> _SpawnedProcess:
+        seen_at_spawn.append(stale.exists())
+        return _SpawnedProcess(exit_code=1)
+
+    monkeypatch.setattr(runner_module, "spawn_wrapper", _spawn)
+
+    started = start_update_and_exit(
+        tmp_path,
+        lambda: None,
+        package_path=tmp_path / "AIxCoding-9.9.9.deb",
+        version="9.9.9",
+        parent_pid=4242,
+    )
+
+    assert seen_at_spawn == [False], "the old marker is gone before the wrapper is spawned"
+    assert started is False, "without a fresh sign-in the TUI stays open"
+
+
+def test_start_update_and_exit_keeps_the_session_when_the_wrapper_dies_early(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A wrapper blocked before its first statement exits without signing in: no exit."""
+    exited: list[bool] = []
+
+    monkeypatch.setattr(runner_module, "spawn_wrapper", lambda _argv: _SpawnedProcess(exit_code=1))
+
+    started = start_update_and_exit(
+        tmp_path,
+        lambda: exited.append(True),
+        package_path=tmp_path / "AIxCoding-9.9.9.exe",
+        version="9.9.9",
+        parent_pid=4242,
+    )
+
+    assert started is False
+    assert exited == [], "a wrapper that never signed in must not quit the app"
+
+
+def test_start_update_and_exit_stops_a_wrapper_that_never_signs_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A silent wrapper is killed at the timeout and the session stays open."""
+    exited: list[bool] = []
+    monkeypatch.setattr(runner_module, "WRAPPER_STARTED_TIMEOUT_SECONDS", 0.0)
+    process = _SpawnedProcess()
+
+    monkeypatch.setattr(runner_module, "spawn_wrapper", lambda _argv: process)
+
+    started = start_update_and_exit(
+        tmp_path,
+        lambda: exited.append(True),
+        package_path=tmp_path / "AIxCoding-9.9.9.exe",
+        version="9.9.9",
+        parent_pid=4242,
+    )
+
+    assert started is False
+    assert exited == []
+    assert process.killed, "the silent wrapper is stopped, not left running behind the TUI"
 
 
 def _cleanup(parent: subprocess.Popen[bytes], wrapper: subprocess.Popen[bytes]) -> None:
@@ -294,6 +407,26 @@ def _run(argv: list[str]) -> tuple[int, str]:
         if wrapper.poll() is None:
             wrapper.kill()
             wrapper.wait()
+
+
+@_NEEDS_SH
+def test_wrapper_signs_in_before_the_parent_exits(tmp_path: Path) -> None:
+    """The started marker is written at once, while the parent is still alive (design revision 35 item 14)."""
+    package = tmp_path / "AIxCoding-9.9.9.pkg"
+    package.write_bytes(b"x" * 2048)
+    started = wrapper_started_marker_path(tmp_path)
+
+    parent = subprocess.Popen(["sleep", "30"])
+    try:
+        wrapper = spawn_wrapper(_build(tmp_path, str(package), parent.pid, launcher=":"))
+        for _ in range(100):
+            if started.is_file():
+                break
+            time.sleep(0.05)
+        assert started.is_file(), "the wrapper reports in before it starts waiting for the parent"
+        assert parent.poll() is None, "the parent was still alive: the wait loop had not passed yet"
+    finally:
+        _cleanup(parent, wrapper)
 
 
 @_NEEDS_SH
@@ -379,6 +512,92 @@ def test_wrapper_fake_install_rehearses_without_the_package(monkeypatch: pytest.
 
     assert exit_code == 0, "the fake-install branch exits before the file probe"
     assert marker.exists()
+
+
+# R13 test exemption, owner-approved 2026-12-09 (auto-update design.md, revision
+# log entry for that date, item 14): the real-PowerShell 5.1 console exists on
+# Windows only, and the -EncodedCommand script cannot be run equivalently on
+# POSIX. Legitimate path already tried: the structural assertions on the
+# decoded script (test_windows_wrapper_shape) are exhausted; they cannot pin
+# the handshake timing or the "#< CLIXML" noise on stderr, which only the real
+# interpreter can evidence.
+_NEEDS_POWERSHELL = pytest.mark.skipif(
+    not WIN32,
+    reason="real PowerShell 5.1 wrapper e2e needs the Windows console (R13 exemption, design revision 35 item 14)",
+)
+
+
+def _windows_e2e_argv(tmp_path: Path, package: Path, parent_pid: int) -> list[str]:
+    return build_windows_wrapper(
+        str(package),
+        "9.9.9",
+        parent_pid,
+        fake_install_marker_path(tmp_path),
+        wrapper_started_marker_path(tmp_path),
+        windows_installer_snippet(str(package)),
+    )
+
+
+def _reap(*processes: subprocess.Popen[bytes] | None) -> None:
+    for process in processes:
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=30)
+
+
+@_NEEDS_POWERSHELL
+def test_windows_wrapper_signs_in_before_the_parent_exits(tmp_path: Path) -> None:
+    """The real wrapper reports in at once and then waits for the live parent (design revision 35 item 14, N2)."""
+    started = wrapper_started_marker_path(tmp_path)
+    missing = tmp_path / "missing" / "AIxCoding-9.9.9.exe"
+    parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    wrapper = None
+    try:
+        wrapper = subprocess.Popen(
+            _windows_e2e_argv(tmp_path, missing, parent.pid),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        for _ in range(300):  # up to 15 s: PowerShell start-up plus the Add-Type compile
+            if started.is_file():
+                break
+            time.sleep(0.05)
+
+        assert started.is_file(), "the wrapper signs in while the TUI is still alive"
+        assert wrapper.poll() is None, "the wrapper then waits for the parent"
+    finally:
+        _reap(parent, wrapper)
+
+
+@_NEEDS_POWERSHELL
+def test_windows_wrapper_reports_a_missing_package_without_clixml_noise(tmp_path: Path) -> None:
+    """A dead parent and no package: exit 1, three lines on stderr and no ``#< CLIXML`` (N3/N4).
+
+    Under redirection the output goes through the ``[Console]`` fallback, whose
+    encoding is the console code page: the Chinese sentences are readable only
+    on a console that can represent them (the 936 manual smoke), so this test
+    pins the shape and the noise, not the Chinese text.
+    """
+    missing = tmp_path / "missing" / "AIxCoding-9.9.9.exe"
+    started = wrapper_started_marker_path(tmp_path)
+
+    result = subprocess.run(
+        _windows_e2e_argv(tmp_path, missing, 999999),  # not a multiple of 4: never a Windows pid
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert started.is_file(), "the wrapper signed in before it reported"
+    stderr = result.stderr.decode("ascii", errors="replace")
+    assert "#< CLIXML" not in stderr, "no progress records on redirected stderr (N3)"
+    lines = [line for line in stderr.splitlines() if line.strip()]
+    assert len(lines) == 3, f"sentence, package, hint -- one report and nothing else: {lines!r}"
+    assert missing.name in lines[1], "the second line names the package the user can double-click"
 
 
 def test_spawn_wrapper_detaches_without_blocking(tmp_path: Path) -> None:

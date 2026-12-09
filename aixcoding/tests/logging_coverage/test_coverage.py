@@ -185,6 +185,27 @@ def test_wrapper_start_failure_error_double_write(
     assert any("自动更新启动失败" in r.getMessage() for r in detail_spy)
 
 
+def test_wrapper_silent_error_double_write(
+    monkeypatch: pytest.MonkeyPatch, detail_spy: list[logging.LogRecord], tmp_path: Path
+) -> None:
+    """Acceptance 2a, the other half: spawned but it never signed in -- public ERROR, no exit."""
+    silent = SimpleNamespace(pid=4242, poll=lambda: None, kill=lambda: None, wait=lambda timeout=None: 0)
+    monkeypatch.setattr(runner_module, "build_wrapper", lambda *a, **k: ["stub-argv"])
+    monkeypatch.setattr(runner_module, "spawn_wrapper", lambda argv: silent)
+    monkeypatch.setattr(runner_module, "WRAPPER_STARTED_TIMEOUT_SECONDS", 0.0)
+    exited: list[bool] = []
+
+    with _spy("aixcoding.update") as public:
+        started = runner_module.start_update_and_exit(
+            tmp_path, exited.append, package_path=tmp_path / "AIxCoding-9.9.9.zip", version="9.9.9"
+        )
+
+    assert started is False and exited == []
+    errors = [r for r in public if r.levelno == logging.ERROR]
+    assert [r.getMessage() for r in errors] == ["自动更新启动失败：更新助手未能启动，本次不会退出程序。"]
+    assert any("未报到" in r.getMessage() for r in detail_spy)
+
+
 # ---------------------------------------------------------------- skills
 
 

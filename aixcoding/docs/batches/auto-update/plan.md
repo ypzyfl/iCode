@@ -17,6 +17,8 @@ requirements 五问全裁决、design 签认后实施完成（2026-11-11，A-D �
 Test」）。手工冒烟 1-7 已做，Windows 实机（8）与真实内网联调待做。
 〔2026-12-09 补记：Windows 实机（8）已随 design 修订三十五⑫ 经责任人裁决跳过
 （无 936 实机），缺口登记为"结构层已覆盖、真实控制台未验证"；真实内网联调仍待做。〕
+〔同日再补记：第二轮评审已在代码页 936 真机实测通过（修订三十五⑬）；其后新增的启动握手
+与 CLIXML 收口（修订三十五⑭）尚无真机证据。〕
 **收尾待办：design 重签与 self-review 签认均已完成（责任人本人
 2026-11-12 落盘，头部日期均为 11-12，`check_docs --closure` OK）→ PR**；
 Windows 实机与内网联调可后置。
@@ -78,6 +80,8 @@ finding-B 在 Windows wrapper 锚定安装脚本 `throw` 约定、finding-D
 - [ ] Windows 实机冒烟（test-plan 冒烟 8，命令串断言已由 CI 覆盖）
       〔2026-12-09 已随 design 修订三十五⑫ 裁决跳过：无 936 实机；拿到环境后按
       manual-testing 的"缺包 + 假安装"两条路径补测，不需改代码〕
+      〔同日补记：第二轮评审已在代码页 936 真机实测通过（修订三十五⑬）；修订三十五⑭
+      新增的启动握手与 CLIXML 收口仍待真机复测〕
 - [ ] 真实内网全链路联调（后端就绪后，verification.md「待补」）
 - [x] 最终态 Smart Test（最终 paths，2026-11-12 跑完）：定制 697 passed /
       上游 38096 passed + 2 个已知 `tzset` 环境性 error / architecture 补跑
@@ -86,8 +90,10 @@ finding-B 在 Windows wrapper 锚定安装脚本 `throw` 约定、finding-D
       责任人拍板方案 3 处置——补双 AI 身份与评审结论节，2/3/4 项追加
       补记，第 5 项按 nit 留理由不修；零上游改动、零重签
 - [ ] PR：特性分支 → 网页建 PR → peer review（变更导览含「新增豁免清单」
-      **2 条**：① C173 `pyproject.toml` 目录级 RUF001/S603 豁免；
-      ② `test_runner.py` 平台 skipif 测试豁免，见 design §10）
+      **3 条**：① C173 `pyproject.toml` 目录级 RUF001/S603 豁免；
+      ② `test_runner.py` 平台 skipif 测试豁免，见 design §10；
+      ③ `test_runner.py` 真 PowerShell e2e 的 `skipif(not WIN32)`（`_NEEDS_POWERSHELL`），
+      责任人 2026-12-09 批准，见 design 修订三十五⑭）
 - [x] 责任人裁定 `test_is_today_uses_the_local_calendar_day`（核实系本批次
       新增）→ 修订十五固定当天中午，本地 00:26 CST 与三个时区均 64 passed
 
