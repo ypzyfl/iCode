@@ -17,7 +17,7 @@ from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
 from chrys.app.tui.screens.main.state import MainScreenState, RunState
 from chrys.foundation.branding import APP_DISPLAY_NAME
 from chrys.foundation.config.settings import Settings
-from chrys.foundation.errors import ROUTE_EXTENSION_KEY, Origin, RouteFacts, clean_error_message
+from chrys.foundation.errors import ROUTE_EXTENSION_KEY, ErrorKind, Origin, RouteFacts, clean_error_message
 from chrys.foundation.errors.display import _DNS_FAILED, _MAYBE_OFFLINE, display_fields
 from chrys.foundation.events.types import (
     AgentLoadFailed,
@@ -27,6 +27,7 @@ from chrys.foundation.events.types import (
     InvocationRetryAttempt,
 )
 from chrys.foundation.i18n import Localizer, MessageRef
+from chrys.foundation.models.failures import FailureFacts
 from tests.support.provider_errors import anthropic_status
 from tests.support.tui_helpers import fake_session_title, make_backend_handler
 
@@ -130,6 +131,10 @@ def _turn_error() -> Error:
     return Error(code="executor_error", message=_RAW, display_message=_DNS, display_hint=_HINT)
 
 
+def _facts(code: str = "S00QQ001") -> FailureFacts:
+    return FailureFacts(kind=ErrorKind.RATE_LIMITED, retryable=True, status_code=429, unified_code=code)
+
+
 def test_a_turn_error_says_what_went_wrong_then_the_raw_text() -> None:
     handler, surfaces = _handler(LocaleController(Settings(locale="en")))
 
@@ -142,6 +147,25 @@ def test_a_turn_error_says_what_went_wrong_then_the_raw_text() -> None:
         f"Error: {Localizer('en').render(_DNS)}"
     ]
     assert surfaces.debug == [("Error", f"[executor_error] {_RAW}")]
+
+
+def test_turn_error_appends_unified_code_to_ui_only() -> None:
+    handler, surfaces = _handler(LocaleController(Settings(locale="en")))
+    event = Error(
+        code="executor_error",
+        message=_RAW,
+        display_message=_DNS,
+        display_hint=_HINT,
+        facts=_facts(),
+    )
+
+    asyncio.run(handler.on_error(event))
+
+    message = Localizer("en").render(_DNS)
+    hint = Localizer("en").render(_HINT)
+    shown = f"{message}(S00QQ001) {hint}"
+    assert surfaces.chat_errors == [f"{shown}\n{_RAW}"]
+    assert [Localizer("en").render(item) for item in surfaces.status] == [f"Error: {message}(S00QQ001)"]
 
 
 def test_other_errors_with_a_display_still_show_it_alone() -> None:
@@ -206,6 +230,26 @@ def test_retry_banners_say_what_went_wrong() -> None:
     assert (surfaces.retry_banners, surfaces.sub_agent_retries) == ([shown], [shown])
 
 
+def test_retry_banners_append_unified_code() -> None:
+    handler, surfaces = _handler(LocaleController(Settings(locale="en")), running=True)
+
+    for origin in (_TURN, _CHILD):
+        event = InvocationRetryAttempt(
+            message=_RAW,
+            attempt=1,
+            max_attempts=7,
+            delay_seconds=3,
+            display_message=_DNS,
+            display_hint=_HINT,
+            facts=_facts(),
+            origin=origin,
+        )
+        asyncio.run(handler.on_retry_attempt(event) if origin is _TURN else handler.on_sub_agent_retry_attempt(event))
+
+    shown = f"{Localizer('en').render(_DNS)}(S00QQ001) {Localizer('en').render(_HINT)}"
+    assert (surfaces.retry_banners, surfaces.sub_agent_retries) == ([shown], [shown])
+
+
 def test_a_sub_agent_retry_without_a_display_keeps_the_raw_text() -> None:
     handler, surfaces = _handler(LocaleController(Settings(locale="en")), running=True)
 
@@ -233,6 +277,24 @@ def test_a_paused_sub_agent_card_gets_the_rendered_display() -> None:
         ("inv-1", "framework_exc", _RAW, 0, None, _joined("zh-Hans", separator="")),
         ("inv-1", "framework_exc", _RAW, 0, None, None),
     ]
+
+
+def test_a_paused_sub_agent_card_appends_unified_code() -> None:
+    handler, surfaces = _handler(LocaleController(Settings(locale="zh-Hans")), running=True)
+    paused = InvocationPaused(
+        reason="framework_exc",
+        last_error=_RAW,
+        retry_attempts=0,
+        last_error_display=_DNS,
+        last_error_hint=_HINT,
+        last_error_facts=_facts(),
+        origin=_CHILD,
+    )
+
+    asyncio.run(handler.on_sub_agent_paused(paused))
+
+    shown = f"{Localizer('zh-Hans').render(_DNS)}(S00QQ001){Localizer('zh-Hans').render(_HINT)}"
+    assert surfaces.sub_agent_pauses == [("inv-1", "framework_exc", _RAW, 0, None, shown)]
 
 
 def test_a_turn_error_while_an_agent_loads_shows_the_load_dialog_both() -> None:
