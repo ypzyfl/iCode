@@ -16,6 +16,10 @@ R2 清单已批准：6 个点（3 处复用既有标记块 + 3 个新点）+ i18
 `self-review.md` 已记录两轮评审并由责任人于 2026-12-09 签认。复验：相关定制套件 148 passed、
 上游回归 224 passed，Ruff / Format / Ty 三平台 / 定制登记对账通过。剩余 4 个 minor 见自审记录。
 
+**2026-12-09 请求头增补**：已在现有模型 HTTP interception request hook 中统一追加
+`X-CSAS-Channel` / `X-CSAS-Client-Version` / `X-CSAS-OS` / `X-CSAS-Arch`；覆盖 policy 处理后最终请求，
+失败不破坏模型调用。相关拦截套件 164 passed，独立复审 0 blocker。
+
 ## 待办
 
 - [x] `requirements.md`（需求 + 裁决 + 验收）
@@ -32,6 +36,7 @@ R2 清单已批准：6 个点（3 处复用既有标记块 + 3 个新点）+ i18
 - [x] 直接相关验证：定制 148 passed、上游 224 passed；ruff / format / ty 三平台 / `gen_customizations --strict` 通过
 - [x] `verification.md` 落盘证据（R7）
 - [x] `self-review.md` 责任人签认（2026-12-09，2 个 blocker 已修复，4 个 minor 见自审记录）
+- [x] CSAS 客户端请求头增补（`llm_call_interception/client_headers.py` + request hook + 行为测试）
 - [ ] 提交（逐条授权，不推送）
 
 ## 挂起事项

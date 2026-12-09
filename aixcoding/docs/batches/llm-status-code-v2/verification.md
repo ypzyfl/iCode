@@ -126,3 +126,39 @@ GatewayVerdict(status=400, kind=<ErrorKind.REQUEST_REJECTED: 'request_rejected'>
 GatewayVerdict(status=429, kind=<ErrorKind.RATE_LIMITED: 'rate_limited'>, retryable=True, unified_code='S00QQ099', err_code='')
 S00QA001
 ```
+
+## 2026-12-09 CSAS 客户端请求头增补
+
+### 1. 请求头与拦截套件
+
+```bat
+uv run pytest aixcoding/tests/llm_call_interception -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"
+```
+
+结果：**164 passed**。
+
+覆盖：四个头取值、OS/架构映射、desktop/CLI/plugin/web 渠道值、closed/invalid 回退、policy 替换 headers 后再次盖章、大小写重复头去重、元数据失败仍到达 transport、原 Headers 身份保持。
+
+### 2. 网关状态回归
+
+```bat
+uv run pytest aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_status.py -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"
+```
+
+结果：**61 passed**。
+
+### 3. 静态门禁
+
+```bat
+uv run ruff check --no-fix <3 个修改的 Python 文件>
+uv run ruff format --check <3 个修改的 Python 文件>
+uv run ty check --error-on-warning --python-platform {win32,linux,darwin} src/chrys/service/aixcoding/llm_call_interception
+```
+
+结果：Ruff、Format、Ty 三平台全部通过。
+
+### 4. 独立复审
+
+- 初评发现 2 个 blocker：盖章时机过早、plugin/web 渠道来源不完整。
+- 修复：改为 policy 处理后盖章；渠道 allowlist 支持四值，closed/invalid 回退 CLI。
+- 增量复审结论：**0 blocker**；plugin/web 当前无生产来源，不构成当前 blocker，未来接入时补来源链路测试。
