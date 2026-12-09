@@ -13,8 +13,8 @@ R2 清单已批准：6 个点（3 处复用既有标记块 + 3 个新点）+ i18
 执行（`S00QQ005` 可重试、`INVALID_MODEL` 不跟随改 400、展示为通用口径）。
 
 **2026-12-09 当前状态**：实现、2 个 blocker 修复与直接相关验证已完成；`verification.md` 已补齐，
-`self-review.md` 已记录两轮评审并保持草案。复验：相关定制套件 148 passed、上游回归 224 passed，
-Ruff / Format / Ty 三平台 / 定制登记对账通过。剩余 4 个 minor 待责任人裁决后签认。
+`self-review.md` 已记录两轮评审并由责任人于 2026-12-09 签认。复验：相关定制套件 148 passed、
+上游回归 224 passed，Ruff / Format / Ty 三平台 / 定制登记对账通过。剩余 4 个 minor 见自审记录。
 
 ## 待办
 
@@ -31,7 +31,7 @@ Ruff / Format / Ty 三平台 / 定制登记对账通过。剩余 4 个 minor 待
 - [x] 行为锚定测试（`aixcoding/tests/`，禁 mock 锚点；矩阵见 test-plan）
 - [x] 直接相关验证：定制 148 passed、上游 224 passed；ruff / format / ty 三平台 / `gen_customizations --strict` 通过
 - [x] `verification.md` 落盘证据（R7）
-- [ ] `self-review.md` 责任人签认（当前为草案，2 个 blocker 已修复，4 个 minor 待裁决）
+- [x] `self-review.md` 责任人签认（2026-12-09，2 个 blocker 已修复，4 个 minor 见自审记录）
 - [ ] 提交（逐条授权，不推送）
 
 ## 挂起事项
