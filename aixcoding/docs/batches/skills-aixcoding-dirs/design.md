@@ -31,6 +31,9 @@
 > 方案 E1——上游 `loader.py` Agent Skills 规范门字符集加大写（裁决过程见 R12 记录⑤）。
 > R2 清单增第 12 项、登记表增 `skills-aixcoding-dirs:loader-name-charset`——R2 清单与
 > 登记计数变化，按 R10 已重签。
+>
+> v6（2026-12-09 用户需求变更）：取消 skill 名称合法性检查及名称与目录不一致产生的加载告警。
+> 仅保留 `name`、`description` 非空与描述/兼容性长度校验；文件技能和 inline 技能行为一致。
 
 ## 目标与验收条件
 
@@ -71,10 +74,13 @@
 9. （v4）**安装 ≠ 启用**：桌面端禁用（`enabled: false`）的技能同样可被发现（责任人
    2026-11-18 裁决，理由见 R12 记录④）；不解析桌面端 `skill.json` / `active-candidates.json`
    等内部状态文件；
-10. （v5）桌面端安装技能的大写驼峰名（本机实况 `React-Code-Standard` 等 3 个）通过 Agent
+10. （v5 历史验收，已被 v6 取代）桌面端安装技能的大写驼峰名（本机实况 `React-Code-Standard` 等 3 个）通过 Agent
     Skills 规范门被正常加载；其余非法形态（上游测试反例 `Bad_Name` 的下划线、首尾/连续
     连字符、超 64 字符）仍被拒——上游 `tests/service/skills/test_loader.py` 语义不变，
     本批不改任何上游测试文件。
+11. （v6）任意非空 skill 名称均可加载（含大写、下划线、空格、中文、超长名称）；frontmatter
+    `name` 无需与目录名一致，且这两种情况不再产生 `skill_load_error` 告警。空名称、空描述
+    等基础元数据校验保持不变。
 
 > **边界补记（2026-11-30，upstream-merge-v0.38.0 实施，非本批决策变更）**：第 6 条"上游测试
 > 套件不因定制变红"的机制性保证在 **0.35.x 基线**成立。上游 0.37+ 新增
@@ -226,6 +232,12 @@ LLM 工具名（仅 `load_skill` / `read_skill_resource` / `run_skill_script` �
 E1–E3；责任人 2026-11-23 裁决 E1（正则字符集加 `A-Z`，其余约束不动，上游测试文件不改）。
 E2（桌面端安装时规范化）留作长期方向，落地后本点按登记表 `removal_condition` 提请退役。
 
+**R12 记录⑥（v6，2026-12-09 用户需求变更：取消名称合法性检查）**：v5 只放大写仍会拒收
+下划线、空格、中文、超长等桌面端/用户自定义名称；且 `name == 目录名` 门会把目录名与展示名
+不同的技能变成 `skill_load_error` 告警。按用户要求，上游 `loader.py` 不再执行名称字符集、
+长度和目录名一致性检查，仅保留名称非空；inline 与文件技能共用同一元数据校验，因此同时生效。
+安全性边界不变：技能名不进入 LLM 工具名，catalog 仍做 `xml_escape`，脚本执行仍走 approval。
+
 ## 备选方案对比
 
 | 方案 | 优点 | 缺点 | 升级冲突面 | 结论 |
@@ -241,6 +253,7 @@ E2（桌面端安装时规范化）留作长期方向，落地后本点按登记
 | **E1（v5 选定）上游规范门字符集加大写** | 单点约 5 行；三端口径实际收敛；fork 行为锚可机检 | 与 Agent Skills 规范（小写 kebab）口径分叉，升级时单点对照 | 小（`loader.py` 低频演进区，0.26 以来未变动该正则） | **是**（R12 记录⑤） |
 | E2 桌面端安装时规范化 `name` | 源头统一三端、CLI 零改动 | 跨仓排期；存量已装技能不受益；规范化改变用户可见标识 | 零（CLI 侧） | 否（本轮不可交付，E1 的长期退役通道） |
 | E3 fork 宽松 fallback loader | 不动上游 | 重写/绕过上游 load 循环，重复建设；升级锚不稳 | 大（上游重构即漂移） | 否（过度设计） |
+| **E4（v6 选定）取消名称合法性与目录名一致性检查** | 单点删除；文件/inline 技能一致；消除对应加载告警 | 与 Agent Skills 规范门完全分叉，由行为锚测试固定 | 小（`loader.py` 名称校验区） | **是** |
 
 ## 上游改动清单（R2）
 
@@ -258,7 +271,8 @@ E2（桌面端安装时规范化）留作长期方向，落地后本点按登记
 | 10 | `src/chrys/service/hooks/docs/configuration.md` | 信任模型段补 `.aixcoding/skills/` 提及 | 改 1 行 | 同上 |
 |    | **实施备案**：0.34 已重构该段（仅描述 hooks 自身信任门，不再列举技能目录清单），无可补位置——该项自然取消，上游接触面净减少 | | | |
 | 11 | `src/chrys/service/hooks/docs/project-hooks.md` | 两处目录清单补提及 | 约 +4 | 同 C167 口径（Goals 列表提及处注释行，登记 C171） |
-| 12 | `src/chrys/service/skills/loader.py`（v5） | `VALID_NAME_RE` 字符集加 `A-Z`（结构不变）+ 上方注释与 `validate_skill_metadata` 错误文案同步（"lowercase letters" → "letters"）；其余约束（64 长度、首尾/连续连字符、`name == 目录名`）与上游测试文件不动 | 约 +5 | 正则定义上方 1 行 + 错误文案上方 1 行 `# AIxCoding skills: …` |
+| 12 | `src/chrys/service/skills/loader.py`（v5/v6） | v5 字符集加大写；v6 删除 `VALID_NAME_RE`、`MAX_NAME_LENGTH`、名称格式/长度检查与 `name == 目录名` 检查，仅保留名称非空 | v6 约 -18/+2 | 名称校验与目录名一致性两处各 1 行 `# AIxCoding skills: …` |
+| 13 | `tests/service/skills/test_loader.py`、`tests/service/skills/test_adapter.py`（v6） | 将下划线/名称目录不一致从失败反例改为接受与无告警断言；真实无效元数据仍用于验证告警链路 | 约 +30/-15 | 测试文件按上游风格，无定制 marker |
 
 **R1 细则二（逐行归属，必答）**：
 
@@ -273,11 +287,14 @@ E2（桌面端安装时规范化）留作长期方向，落地后本点按登记
   由上游 loader 解析并按类型安全传给三条 build 路径——字段只能定义在上游。**可接受折中**：
   与既有 `auto_load_user_agents_skills` 同构，语义内聚于 skills 配置面。
 - 清单 6–11 文档：`docs/` 描述上游+定制整体用户可见行为，用户只读上游 docs，无法外置。
-- 清单 12 正则与文案（v5）：两处均为 `validate_skill_metadata` 函数体内容，上游无校验挂点
-  机制可外置；外置只能 E3 全量接管 load 循环（已否决）。**可接受折中**：与上游规范门同址
-  放宽字符集，行为分叉面限定为一个正则字符类 + 一句文案。
+- 清单 12 名称校验（v5/v6）：均属 `validate_skill_metadata` / `load_file_skill` 函数体内容，
+  上游无校验挂点机制可外置；外置只能 E3 全量接管 load 循环（已否决）。**可接受折中**：
+  与上游规范门同址取消限制，行为分叉面限定为名称校验区。
+- 清单 13 上游测试：行为变更的直接回归断言只能随上游测试同文件维护；定制行为另由
+  `aixcoding/tests/skills/test_skill_name_charset.py` 锚定，不 import 上游测试设施。
 
-合计：约 43 行代码（挂点 15 + platform 12 + conftest 2 + schema 7 + loader 2 + 规范门 5（v5））/ 6 文件
+合计：v6 在 v5 基础上净删除约 16 行 loader 代码，并调整 2 个上游测试文件；其余构成不变
+（挂点 15 + platform 12 + conftest 2 + schema 7 + loader 名称校验区）/ 6 个上游产品文件
 + 约 37 行文档 / 6 文件（v4 起不动文档清单）。上游测试文件从 v1 的 5 个散点收敛为 conftest 1 处；
 对比旧版（40 行代码 + 238 行测试 + 约 90 行文档 + 64 行新上游文档）。
 
@@ -375,7 +392,7 @@ v4 增：桌面端安装存储的环境 × 账号枚举（排序、跳隐藏目�
 | skills-aixcoding-dirs:conftest-app-data-dir | tests/conftest.py | AIxCoding skills: keep the desktop app-data root inside the pinned sandbox | 2 | 两处 `dataclasses.replace` 的 `app_data_dir` patch 行（v4） | 中：随 C159-C160 | 随 C159-C160 |
 | C161 | src/chrys/service/profiles/agents/schema.py | AIxCoding skills: | 1 | `SkillsConfig` 开关字段区 | 低：上游重排字段区时冲突面小 | 〔配置契约变更〕本 design ADR 判定决策一反转（开关撤离 profile schema） |
 | C162 | src/chrys/service/profiles/agents/loader.py | AIxCoding skills: | 1 | `_parse_skills` 解析块 | 低：随 C161 | 随 C161 |
-| skills-aixcoding-dirs:loader-name-charset | src/chrys/service/skills/loader.py | AIxCoding skills: | 2 | `VALID_NAME_RE` 定义 + `validate_skill_metadata` 错误文案（v5，R12 记录⑤） | 低：上游演进该正则/文案时冲突面 ≤5 行（0.26 以来未变动）；`--strict` 报计数不符 | 〔政策变更〕桌面端安装时规范化 `name`（E2）落地后提请退役；〔上游等价〕上游自身放宽规范门时以上游为准 |
+| skills-aixcoding-dirs:loader-name-charset | src/chrys/service/skills/loader.py | AIxCoding skills: | 2 | `validate_skill_metadata` 名称非空校验 + `load_file_skill` 目录名一致性移除（v6，R12 记录⑥） | 低：上游演进名称校验区时冲突面 ≤20 行；`--strict` 报计数不符 | 〔政策变更〕桌面端安装时规范化 `name`（E2）落地后提请退役；〔上游等价〕上游自身取消规范门时以上游为准 |
 
 <!-- 2026-11-11 备案：原 C167-C171（docs/en、docs/zh-Hans 四页与 project-hooks.md 的
      marker 登记）随文档改动整体还原而撤销——该批改动与 main_aixcoding_cli 上并行
@@ -406,9 +423,9 @@ v4 增：桌面端安装存储的环境 × 账号枚举（排序、跳隐藏目�
 9. **（v4）跨环境/跨账号合并**：同一机器多个环境（development/production）或多个账号安装同名
    技能时按枚举次序先到先得（环境目录按名排序、账号目录按名排序），可能加载"另一个账号"
    的技能。缓解：属同一 OS 用户的可读数据，不构成新的越权面；文档明示合并规则。
-10. **（v5）与 Agent Skills 规范口径分叉**：上游按规范（小写 kebab）实现，fork 放宽为同时接受
-    大写——上游未来收紧或改写规范门时需单点对照（登记 anchor + fork 行为锚测试双保险）。
-    回滚：revert 该约 5 行即恢复上游规范门（被拒技能回到 `skill_load_error`，与 0.35.2 现状一致）。
+10. **（v5/v6）与 Agent Skills 规范口径分叉**：fork 从只接受大写进一步改为接受任意非空名称，
+    且不要求目录名一致；上游未来恢复规范门时需单点对照（登记 anchor + fork 行为锚测试双保险）。
+    回滚：revert v6 的 loader 与测试改动即恢复 v5 行为（被拒技能重新产生 `skill_load_error`）。
 
 ## ADR 判定
 
@@ -441,6 +458,9 @@ v4 增：桌面端安装存储的环境 × 账号枚举（排序、跳隐藏目�
 > **2026-11-23 备案（v5 阻塞裁决，同一惯例）**：v5 的决策（规范门字符集加大写、E2/E3 否决）
 > 不另起 ADR——记录由 R12 记录⑤、「备选方案对比」E1–E3、「对上游隐式行为的假设」11 与
 > 风险 10 承载，测试行为锚为 `aixcoding/tests/skills` 的驼峰名接受与下划线拒绝两条用例。
+>
+> **2026-12-09 备案（v6，同一惯例）**：取消名称合法性检查的决策记录由 R12 记录⑥、
+> 「备选方案对比」E4、验收条件 11 与风险 10 承载；测试行为锚为任意非空名称与目录名不一致均接受。
 
 ## 验证方式（实施阶段执行，此处为计划）
 
@@ -458,3 +478,6 @@ v4 增：桌面端安装存储的环境 × 账号枚举（排序、跳隐藏目�
   `uv run pytest tests/service/skills/test_loader.py tests/service/skills/test_adapter.py -n0`
   （上游语义不变，`Bad_Name` 反例须仍绿）；冒烟确认本机实存 3 个驼峰技能从
   `skill_load_error` 变为可加载。
+- （v6）`uv run pytest tests/service/skills/test_loader.py tests/service/skills/test_adapter.py
+  aixcoding/tests/skills/test_skill_name_charset.py -n0`；覆盖任意非空名称、目录名不一致、
+  inline 下划线名称，以及真实无效元数据仍产生告警。

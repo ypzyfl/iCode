@@ -173,7 +173,7 @@ def test_load_file_skill_list_frontmatter_fails(tmp_path: Path) -> None:
     assert "mapping" in failure.reason
 
 
-def test_load_file_skill_name_dirname_mismatch_fails(tmp_path: Path) -> None:
+def test_load_file_skill_accepts_name_dirname_mismatch(tmp_path: Path) -> None:
     skill_dir = tmp_path / "actual-dir"
     skill_dir.mkdir()
     (skill_dir / "SKILL.md").write_text(
@@ -181,25 +181,23 @@ def test_load_file_skill_name_dirname_mismatch_fails(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    failure = _load(skill_dir)
+    skill = _load(skill_dir)
 
-    assert isinstance(failure, SkillLoadFailure)
-    assert "other-name" in failure.reason
-    assert "actual-dir" in failure.reason
+    assert isinstance(skill, Skill)
+    assert skill.name == "other-name"
+    assert skill.path == str(skill_dir)
 
 
-def test_load_file_skill_invalid_name_fails(tmp_path: Path) -> None:
-    skill_dir = tmp_path / "Bad_Name"
-    skill_dir.mkdir()
-    (skill_dir / "SKILL.md").write_text(
-        "---\nname: Bad_Name\ndescription: d\n---\nBody.\n",
-        encoding="utf-8",
-    )
+@pytest.mark.parametrize(
+    "name", ["Bad_Name", "skill name", "技能名称", "-leading", "trailing-", "double--hyphen", "a" * 65]
+)
+def test_load_file_skill_accepts_any_non_empty_name(tmp_path: Path, name: str) -> None:
+    skill_dir = _write_skill(tmp_path, name)
 
-    failure = _load(skill_dir)
+    skill = _load(skill_dir)
 
-    assert isinstance(failure, SkillLoadFailure)
-    assert "invalid skill name" in failure.reason
+    assert isinstance(skill, Skill)
+    assert skill.name == name
 
 
 def test_load_file_skill_missing_description_fails(tmp_path: Path) -> None:
@@ -211,6 +209,50 @@ def test_load_file_skill_missing_description_fails(tmp_path: Path) -> None:
 
     assert isinstance(failure, SkillLoadFailure)
     assert "description" in failure.reason
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_load_file_skill_rejects_blank_name(tmp_path: Path, name: str) -> None:
+    skill_dir = tmp_path / "blank-name"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        f'---\nname: "{name}"\ndescription: d\n---\nBody.\n',
+        encoding="utf-8",
+    )
+
+    failure = _load(skill_dir)
+
+    assert isinstance(failure, SkillLoadFailure)
+    assert "missing a `name`" in failure.reason
+
+
+@pytest.mark.parametrize(
+    ("description_length", "compatibility_length", "valid"),
+    [(1024, 500, True), (1025, 500, False), (1024, 501, False)],
+)
+def test_load_file_skill_preserves_description_and_compatibility_limits(
+    tmp_path: Path, description_length: int, compatibility_length: int, valid: bool
+) -> None:
+    skill_dir = tmp_path / "limits"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: limits\n"
+        f"description: {'d' * description_length}\n"
+        f"compatibility: {'c' * compatibility_length}\n"
+        "---\nBody.\n",
+        encoding="utf-8",
+    )
+
+    loaded = _load(skill_dir)
+
+    if valid:
+        assert isinstance(loaded, Skill)
+        assert len(loaded.description) == description_length
+        assert loaded.compatibility is not None and len(loaded.compatibility) == compatibility_length
+    else:
+        assert isinstance(loaded, SkillLoadFailure)
+        assert "invalid" in loaded.reason
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +309,7 @@ def test_discover_file_skills_collects_failures_and_dedupes_first_wins(tmp_path:
     _write_skill(tmp_path / "root-b", "demo", description="Loses dedup")
     bad_dir = tmp_path / "root-a" / "broken"
     bad_dir.mkdir()
-    (bad_dir / "SKILL.md").write_text("---\nname: not-broken\ndescription: d\n---\n", encoding="utf-8")
+    (bad_dir / "SKILL.md").write_text("---\nname: broken\n---\n", encoding="utf-8")
 
     skills, failures = discover_file_skills(
         [str(tmp_path / "root-a"), str(tmp_path / "root-b")],
@@ -278,7 +320,7 @@ def test_discover_file_skills_collects_failures_and_dedupes_first_wins(tmp_path:
     assert skills[0].description == "First wins"
     assert len(failures) == 1
     assert failures[0].skill_dir == str(bad_dir)
-    assert "not-broken" in failures[0].reason
+    assert "broken" in failures[0].reason
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # 需求：aixcoding 技能目录自动加载（skills-aixcoding-dirs）
 
-> 活文档（R10，不签认）；需求事实以本文为准，方案与决策见同目录 `design.md`（v5，已确认 2026-11-23）。
+> 活文档（R10，不签认）；需求事实以本文为准，方案与决策见同目录 `design.md`（v6，2026-12-09 用户需求变更）。
 > 2026-11-11 按 PR #107 合规处置终态回写。
 
 ## 背景
@@ -30,13 +30,18 @@ CLI 独立会话（用户直接运行 `aixcoding-cli`）看不到这些技能—
 5. （2026-11-18 增）桌面端已安装技能存储
    `<appData>/AIxCoding/<环境>/users/<用户>/private/skills/system/` 纳入自动加载，
    与插件端 `75407294` 同构：全部环境 × 全部账号、只认 `SKILL.md` 所在目录、只读。
+6. （2026-12-09 增）取消 skill 名称合法性检查：任意非空名称均可加载，frontmatter `name`
+   无需与目录名一致，且不再因此产生加载告警；名称/描述非空等基础校验保留。
 
 ## 范围
 
 - **改**：`src/chrys/service/skills/adapter.py`（挂点×2）、
   `src/chrys/foundation/platform/__init__.py`（`aixcoding_dir` + 2026-11-18 增
   `app_data_dir` 字段）、`src/chrys/service/profiles/agents/{schema,loader}.py`（开关契约）、
-  `tests/conftest.py`（重定向 patch×2 处，2026-11-18 起各多覆盖 `app_data_dir`）。
+  `tests/conftest.py`（重定向 patch×2 处，2026-11-18 起各多覆盖 `app_data_dir`）、
+  `src/chrys/service/skills/loader.py`（v6 名称校验）、`tests/service/skills/{test_loader,test_adapter}.py`
+  （v6 行为回归）、`aixcoding/tests/skills/test_skill_name_charset.py`（定制行为锚）、
+  `aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md`（用户文档）。
 - **增**：`src/chrys/service/aixcoding/skill_paths.py`（定制包；2026-11-18 起扩
   `desktop_installed_skill_paths`）、`aixcoding/tests/skills/test_aixcoding_skill_paths.py`
   （行为锚）。
@@ -69,6 +74,8 @@ CLI 独立会话（用户直接运行 `aixcoding-cli`）看不到这些技能—
 9. （2026-11-18 增）**安装 ≠ 启用**：桌面端禁用（`enabled: false`）的技能在 CLI 独立会话
    中同样可发现（责任人 2026-11-18 裁决）；不解析桌面端 `skill.json` /
    `active-candidates.json` 等内部状态文件。
+10. （2026-12-09 增）任意非空名称（含大写、下划线、空格、中文、超长）与目录名不一致均
+    能加载且不产生 `skill_load_error`；空名称、空描述仍被拒并产生告警。
 
 ## 约束
 

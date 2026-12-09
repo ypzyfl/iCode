@@ -1,6 +1,6 @@
 # 测试计划：aixcoding 技能目录自动加载（skills-aixcoding-dirs）
 
-> 活文档（R10，不签认）；实施中随验证结果更新。方案见同目录 `design.md`（v4 待重签），
+> 活文档（R10，不签认）；实施中随验证结果更新。方案见同目录 `design.md`（v6），
 > 决策见同目录 `design.md`「ADR 判定」节（批次 ADR 已于 2026-11-11 撤销并档；
 > v4 决策见 R12 记录④）。
 
@@ -41,6 +41,10 @@
 | 8f. app data 重定向覆盖（v4） | `test_platform_redirect_covers_app_data_dir`（机制回归：字段跟随 pin、`replace` 保留未指定字段） | 2 | 精确断言 |
 | 挂点降级 | `test_hook_swallows_missing_customization`（monkeypatch import 失败 → 不抛、返回基础路径） | 1 | 异常路径 |
 | 去重规范 | `test_paths_resolved_and_deduped`（profile path 与 aix cwd 根重叠时单条） | 1 | count 断言 |
+| v6 任意非空名称接受 | `test_any_non_empty_skill_name_is_accepted` + 上游 `test_load_file_skill_accepts_any_non_empty_name` | 1/上游 | 参数化行为锚 |
+| v6 目录名不一致接受且无告警 | `test_skill_name_need_not_match_directory` + `test_create_provider_loads_file_skill_with_name_directory_mismatch` | 1/上游 | 成员与空告警断言 |
+| v6 inline 下划线名称接受 | `test_create_provider_accepts_inline_skill_with_underscore` | 上游 | 成员与空告警断言 |
+| v6 基础元数据校验与告警链路保留 | 上游 empty-description / missing-description 用例 | 上游 | 失败与告警断言 |
 
 ## 异常与降级路径
 

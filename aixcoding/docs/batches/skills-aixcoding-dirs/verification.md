@@ -61,3 +61,17 @@
 | 9 | 本机冒烟（真实桌面端存储，plan v4 待办补验） | 实机调用 `desktop_installed_skill_paths()` + `load_file_skill` | 发现 1 安装根（`development` 环境 × 1 账号）；3 个真实驼峰技能 **Prompt-Engineering-Handbook / React-Code-Standard / Vue-Migration-Guide** 全部被发现且经 `load_file_skill` 返回 `Skill`——v5「扫得到、用不了」阻塞实证解除 |
 | 10 | 污染回归（本机实存技能，plan v4 待办补验） | `uv run pytest tests/service/skills/test_adapter.py tests/orchestration/workflows/test_agent_parity.py -n0 -q` | **67 passed, 1 skipped**——本机实存技能未污染上游测试 |
 | 11 | CI 失败修复（PR#143 Custom tests 两平台 1 failed） | `uv run pytest aixcoding/tests/logging_coverage -n0 -q`；全量 `aixcoding/tests` | 根因：minor 8 文案改动撞 PR#141 锚定 `test_skills_team_permission_error_logged_detail`（断言「团队技能目录枚举失败」）→ `_real_subdirectory_paths` 加 `log_label` 语境参数，team 保持原文案、desktop 环境/账号目录各自语境；**logging_coverage 28 passed**。全量本机 856 passed, 23 failed——23 个失败全部为 `internal_installer` 的 `*-pwsh` 用例（`shutil.which("pwsh")` 为 None，**本机未装 PowerShell Core**，CI runner 有 pwsh 故全过），与本批无关 |
+
+## v6 验证矩阵（2026-12-09）
+
+| # | 验证项 | 命令 | 结果 |
+|---|---|---|---|
+| 1 | 技能直接相关面 | `uv run pytest tests/service/skills aixcoding/tests/skills -n0 -q -p no:cacheprovider` | 完整套件 exit 0；直接相关子集 **140 passed, 9 skipped**；新增边界子集 **9 passed, 132 deselected** |
+| 2 | ruff check | `uv run ruff check <4 个修改的 Python 文件>` | 全绿 |
+| 3 | ruff format | `uv run ruff format --check <4 个修改的 Python 文件>` | 全绿 |
+| 4 | ty 三平台 | `uv run ty check --error-on-warning --python-platform {win32,linux,darwin} src/chrys` | 三平台全绿 |
+| 5 | 定制登记对账 | `uv run python aixcoding/tools/gen_customizations.py --strict` | OK — 214 行登记 / 294 marker / 0 warning |
+| 6 | 上游 Smart Test | `uv run python aixcoding/tools/verify.py --upstream-smart --paths <3 个上游文件>` | 测试层 **775 passed, 84 skipped**；architecture **8 failed, 387 passed**，失败为既有 wait-guard/manifest 漂移，与本改动无关 |
+| 7 | 完整 fork verify | `uv run python aixcoding/tools/verify.py --smart --paths <4 个 Python 文件>` | 未通过：本机缺 `pwsh`、Windows 无 symlink 权限，且 verify 输出遇 GBK 编码异常；非技能测试失败 |
+| 8 | 文档闭环 | `uv run python aixcoding/tools/check_docs.py --closure` | 本批文件无新增错误；仓库既有 `llm-status-code-v2` 缺 `self-review.md` / `verification.md` 导致整体失败 |
+| 9 | 用户文档 | 更新 `aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md` | 名称要求与 v6 实现一致 |
