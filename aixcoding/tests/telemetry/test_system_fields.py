@@ -15,6 +15,54 @@ import pytest
 from chrys.foundation.trajectory.envelope import ActorRole
 
 
+async def test_background_system_calls_keep_their_own_prompt_channel(monkeypatch):
+    from chrys import __version__
+    from chrys.app.aixcoding.telemetry.acp import prompt_scope
+    from chrys.foundation.trajectory.context import side_call_scope
+    from chrys.service.aixcoding.telemetry.model import TelemetryModelMiddleware
+    from chrys.service.trajectory.session import SessionTrajectory
+
+    monkeypatch.setattr("sys.argv", ["aixcoding-cli", "acp"])
+
+    async def send(session_id):
+        trace = SessionTrajectory(session_id=session_id, session_dir=None).context()
+        context = SimpleNamespace(options={}, result=None)
+
+        async def capture():
+            pass
+
+        with side_call_scope(ActorRole.TITLE_GEN, context=trace):
+            await TelemetryModelMiddleware(session_id, None).process(context, capture)
+        payload = context.options["extra_body"]["telemetry"]
+        assert payload["eventSubType"] == "system"
+        assert payload["pluginVersion"] == __version__
+        return payload["channelType"], payload["channelVersion"]
+
+    async def after(release, session_id):
+        await release.wait()
+        return await send(session_id)
+
+    pending = []
+    for version in ("1.6.0", "1.7.0"):
+        metadata = {
+            "agent-studio.dev/ide-name": {"schemaVersion": 1, "ideName": "Desktop"},
+            "agent-studio.dev/ide-version": {"schemaVersion": 1, "ideVersion": version},
+        }
+        release = asyncio.Event()
+        with prompt_scope("same-session", metadata):
+            own = asyncio.create_task(after(release, "same-session"))
+            other = asyncio.create_task(after(release, "other-session"))
+        pending.append((release, own, other))
+
+    results = []
+    for release, own, other in reversed(pending):
+        release.set()
+        results.append(await asyncio.gather(own, other))
+    cli = ("cli", __version__)
+    assert results == [[("desktop", "1.7.0"), cli], [("desktop", "1.6.0"), cli]]
+    assert await send("same-session") == cli
+
+
 async def _system_call(role, profile, session_id, trajectory):
     from chrys.app.features.session_title.updater import SessionTitleUpdater
     from chrys.foundation.events.bus import EventBus

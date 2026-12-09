@@ -148,9 +148,12 @@ class TelemetryModelMiddleware(ChatMiddleware):
         prompt = desktop_prompt.get()
         origin = scope.origin if scope is not None else None
         session_id = origin.session_id if origin is not None and origin.session_id else self._session_id
-        if prompt is not None and (prompt.closed or prompt.session_id != session_id):
+        if prompt is not None and prompt.session_id != session_id:
             prompt = None
-        channel = prompt.channel if prompt is not None else detect_channel()
+        # A background side call can outlive its prompt and still own its immutable channel.
+        channel = prompt.channel if prompt is not None and (side_call or not prompt.closed) else detect_channel()
+        if prompt is not None and prompt.closed:
+            prompt = None
         trace = current_trajectory()
         turn_id = trace.turn_id if trace is not None else None
         source = ModelSource(
