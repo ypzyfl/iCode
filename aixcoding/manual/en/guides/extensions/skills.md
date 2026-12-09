@@ -130,7 +130,7 @@ UTF-8 is recommended for `SKILL.md`. AIxCoding-CLI also detects common legacy en
 | Content | Loading requirements |
 | --- | --- |
 | frontmatter | Required; the top-level content must be a YAML mapping, without anchors (`&`) or aliases (`*`), at most 16,384 characters long and nested at most 64 levels deep |
-| `name` | Required; must exactly match the skill directory name; 1-64 characters long; may contain only lowercase letters, digits, and hyphens (`-`). Uppercase letters, underscores (`_`), and other characters are not allowed. Must not start or end with a hyphen or contain consecutive hyphens |
+| `name` | Required and must not be blank; character set and length are unrestricted, and it need not match the skill directory name. A short, stable name is recommended |
 | `description` | Required; text of at most 1,024 characters. Describe both the skill's purpose and when to use it to help the agent decide when to load it |
 | `compatibility` | Optional; text of at most 500 characters |
 | `license`, `allowed-tools` | Optional; AIxCoding-CLI reads their text without further validation |
@@ -145,7 +145,7 @@ The optional fields serve the following purposes:
 * `license`: Declares the skill's license. This can be a license name or the name of a license file in the skill directory.
 * `allowed-tools`: Declares tools that may be approved in advance under the Agent Skills specification. This field is still experimental. AIxCoding-CLI currently only reads and retains its value; it does not automatically grant tool permissions based on it.
 
-AIxCoding-CLI skill directories and the `SKILL.md` format follow the common Agent Skills specification. For details on these fields and the complete skill specification, see the official Agent Skills specification.
+AIxCoding-CLI skill directories and the `SKILL.md` format are based on the common Agent Skills specification, with the `name` character-set, length, and directory-name matching restrictions relaxed. For details on the other fields and the complete skill specification, see the official Agent Skills specification.
 
 #### Add scripts and resources
 

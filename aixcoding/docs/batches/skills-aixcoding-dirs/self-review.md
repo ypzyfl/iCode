@@ -133,3 +133,26 @@
 ### 未修项
 
 - 无 blocker/minor 未修。N1 已于 2026-11-23 修复并留档（见上）。
+
+## 2026-12-09 评审结论：通过（v6 独立子代理只读复审，0 blocker + 4 minor 已修复）
+
+- 评审范围：loader 名称校验移除、上游 loader/adapter 测试、定制名称行为锚、手册与批次文档。
+- 评审 AI：CodeBuddy `code-explorer` 子代理（独立会话，只读，medium thoroughness）。
+- 结论：核心实现完整，未发现无关告警测试被削弱；4 条 minor 均已处置。
+
+### Minor 处置
+
+- **M1 用户手册仍宣称旧名称限制（已修）**：同步更新
+  `aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md`，明确名称非空白、不限字符集/长度、
+  无需与目录名一致。
+- **M2 保留校验覆盖不足（已修）**：补充空/纯空白名称、描述 1024 与兼容性 500 字符边界、
+  inline 空名称告警回归。
+- **M3 plan 仍把 v5 阻塞写成当前状态（已修）**：标记为 v5/v6 已解决的历史阻塞，并补 v6 状态。
+- **M4 需求/测试计划文档遗漏（已修）**：requirements 补全测试与手册文件，test-plan 头部更新到 v6。
+
+### 验证与未修项
+
+- 直接相关套件通过；ruff、format、ty 三平台、定制登记对账通过。
+- 仓库既有 `llm-status-code-v2` 文档闭环缺失与 architecture wait-manifest 漂移仍未处理，
+  与本改动无关，见 verification.md v6 矩阵。
+- 无本改动 blocker/minor 未修。
