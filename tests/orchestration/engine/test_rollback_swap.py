@@ -542,7 +542,9 @@ async def test_committed_rollback_reports_file_outcomes_when_the_chat_cannot_reo
     assert "unselected.txt" in error.message
     assert error.display_message is not None and error.display_hint is not None
     localizer = Localizer("zh-Hans")
-    renderer = SimpleNamespace(_render_display=localizer.render)
+    renderer = SimpleNamespace(
+        _render_display=localizer.render, _with_unified_code=BackendEventHandler._with_unified_code
+    )
     display = BackendEventHandler._render_display_with_hint(renderer, error.display_message, error.display_hint)
     if failure == "build":
         assert "主文件夹不存在" in display
