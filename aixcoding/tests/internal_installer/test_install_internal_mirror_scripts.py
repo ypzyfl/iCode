@@ -679,7 +679,11 @@ class _PsMachine:
 
     def run_file(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         runner = self.tmp_path / "run.ps1"
-        runner.write_text(_PS_STUBS + "& $env:INSTALL_PS1 @args\n", encoding="utf-8")
+        # `-File` ends the process with the installer's own exit code; the call operator
+        # only returns from install.ps1 and would leave the runner at 0.
+        runner.write_text(
+            _PS_STUBS + "$global:LASTEXITCODE = 0\n& $env:INSTALL_PS1 @args\nexit $LASTEXITCODE\n", encoding="utf-8"
+        )
         return self._run(
             ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(runner), *args], env
         )
