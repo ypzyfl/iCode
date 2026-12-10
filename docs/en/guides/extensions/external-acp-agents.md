@@ -86,7 +86,7 @@ For example, if an API key is stored in the `EXTERNAL_AGENT_API_KEY` environment
 {{EXTERNAL_AGENT_API_KEY}}
 ```
 
-iCode reads the referenced environment variables when you save the profile, when you test the connection, and each time it starts the external agent. If a referenced variable does not exist or has an empty value, the profile cannot be saved, and the connection test or invocation fails.
+iCode resolves these references when you save the profile, when you test the connection, and each time it starts the external agent. If a referenced variable does not exist or has an empty value, the profile cannot be saved, and the connection test or invocation fails.
 
 Arguments and environment variable values can also use what a command prints, with `{{!command}}`, such as `{{!tokenprovider gettoken}}`. See [Get an API key from a command](../configuration/models.md#get-an-api-key-from-a-command) for what the command has to do. The command runs each time iCode starts the external agent, and a running agent keeps the value it started with. If the command fails the first time, the external agent does not start. The executable and working directory cannot use a command.
 
@@ -94,7 +94,7 @@ While the agent runs, other users of this computer may be able to see its argume
 
 ## Set the working directory
 
-iCode ignores leading and trailing whitespace in the text you enter for "Working Directory", including in YAML. If the field is empty or contains only whitespace, the external agent uses the current iCode session's working directory.
+When "Working Directory" is blank, the external agent uses the current iCode session's working directory.
 
 "Working Directory" accepts a relative or absolute path. Relative paths are resolved against the current session's working directory.
 
@@ -121,7 +121,7 @@ By default, the connection test fails if the external agent does not support the
 - **Last message segment**: Returns only the external agent's final reply segment. Suitable for most tasks.
 - **Full transcript**: Returns all message segments the external agent sends during the invocation. Suitable for tasks where the complete response sequence is needed.
 
-"Handshake Timeout (seconds)" limits how long iCode waits to start the process, complete ACP initialization, and open a session. "Idle Timeout (seconds; 0 disables)" limits how long iCode waits without receiving any activity during an invocation. Set it to `0` to allow an unlimited idle wait. The **Test** button waits at most 15 seconds: a Handshake Timeout longer than that does not extend the test, while a shorter one still ends the test sooner, so an agent that starts more slowly can fail the test yet still work when invoked.
+"Handshake Timeout (seconds)" limits how long iCode waits to start the process, complete ACP initialization, and open a session. "Idle Timeout (seconds; 0 disables)" limits how long iCode waits without receiving any activity during an invocation. Set it to `0` to allow an unlimited idle wait. The **Test** button does not use "Handshake Timeout (seconds)": it always waits at most 15 seconds, so an agent that starts more slowly can fail the test yet still work when invoked.
 
 ## Add the external ACP agent to the main agent
 
