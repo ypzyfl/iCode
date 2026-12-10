@@ -25,20 +25,20 @@ https://go.microsoft.com/fwlink?linkID=2082640
 
 1. 查看 Windows 系统下 Python3 的地址。在终端（cmd 或 PowerShell）执行：
 
-   ```
-   where python3
-   ```
+```
+where python3
+```
 
-   输出会列出 PATH 中所有名为 python3 的程序，其中大小为 0 KB、位于 `%LOCALAPPDATA%\Microsoft\WindowsApps\` 的那个就是占位程序。
+输出会列出 PATH 中所有名为 python3 的程序，其中大小为 0 KB、位于 `%LOCALAPPDATA%\Microsoft\WindowsApps\` 的那个就是占位程序。
 
 2. 删除 0 KB 的 Python3 占位程序：
 
-   ```
-   del "%LOCALAPPDATA%\Microsoft\WindowsApps\python3.exe"
-   ```
+```
+del "%LOCALAPPDATA%\Microsoft\WindowsApps\python3.exe"
+```
 
-   - 若提示文件被占用、无法删除：先查出占用该文件的进程 ID 并结束进程，再重新删除。查占用可在「运行」中执行 `resmon` 打开资源监视器，切换到「CPU」选项卡，在「关联的句柄」搜索框输入 `python3`，找到占用进程后右键「结束进程」（或执行 `taskkill /PID 进程ID /F` 结束），然后重新执行删除命令。
-   - 若提示拒绝访问：以管理员身份运行终端后再执行删除。
+- 若提示文件被占用、无法删除：先查出占用该文件的进程 ID 并结束进程，再重新删除。查占用可在「运行」中执行 `resmon` 打开资源监视器，切换到「CPU」选项卡，在「关联的句柄」搜索框输入 `python3`，找到占用进程后右键「结束进程」（或执行 `taskkill /PID 进程ID /F` 结束），然后重新执行删除命令。
+- 若提示拒绝访问：以管理员身份运行终端后再执行删除。
 
 3. 删除后在 AIxCoding-CLI 中再次发送消息，即可正常使用。
 

@@ -2,7 +2,7 @@
 
 AIxCoding-CLI supports theme files for customizing the appearance of the terminal user interface (TUI). This page describes the file format, common color fields, and loading rules. To edit and save themes through the interface, see [Customize themes](../guides/configuration/themes.md).
 
-## File Location and Naming
+## 1. File Location and Naming
 
 Store theme files in the following directory. Create it first if it does not exist.
 
@@ -25,12 +25,13 @@ When a `.yaml` file and a `.yml` file have the same theme name, AIxCoding-CLI pr
 
 After adding or editing a theme file, run `/reload` while the TUI is idle and the theme editor is closed, or restart AIxCoding-CLI. Then press **F9** and select the theme from the theme list, or name it in `ui.theme` in your [settings](settings.md). If you edited the theme in use, the screen updates right away. If you delete the file of the theme in use, the screen switches to the default `chrys` theme and your saved selection stays as it is, so the theme returns if you restore the file.
 
-## File Format
+## 2. File Format
 
 The following example defines a custom dark theme in `aixcoding-cli-ocean.yaml`:
 
 ```yaml
 # Overall palette
+
 primary: "#5c9ded"
 secondary: "#7aa2c7"
 accent: "#70c1b3"
@@ -44,6 +45,7 @@ surface: "#202c38"
 panel: "#263442"
 
 # Colors for specific areas
+
 variables:
   footer-background: "#18212b"
   footer-foreground: "#e6edf3"
@@ -51,9 +53,9 @@ variables:
   markdown-block-background: "#202c38"
 ```
 
-`primary` is the only required field. All other fields are optional. AIxCoding-CLI fills in omitted colors automatically; see [Default Color Rules](#default-color-rules).
+`primary` is the only required field. All other fields are optional. AIxCoding-CLI fills in omitted colors automatically; see [Default Color Rules](#4-default-color-rules).
 
-## Configuration Fields
+## 3. Configuration Fields
 
 A theme file has two parts:
 
@@ -122,7 +124,7 @@ Place the following fields under `variables` as well. Omitted fields use the def
 
 Use `scrollbar`, `scrollbar-hover`, and `scrollbar-active` to configure scrollbar colors in normal, hover, and drag states. `scrollbar-background` sets the track background for all three states; existing `scrollbar-background-hover` and `scrollbar-background-active` values can override the corresponding states individually.
 
-## Default Color Rules
+## 4. Default Color Rules
 
 For non-ANSI themes, omitted fields use the following defaults or are calculated from other colors. ANSI mode uses terminal colors, so do not use this table to infer its final displayed colors.
 
@@ -145,8 +147,10 @@ The following optional top-level fields adjust the automatically generated palet
 
 The top-level field `text_alpha` is also accepted and must be a finite number, but it currently does not change displayed colors.
 
-## Loading Failures
+## 5. Loading Failures
 
 If AIxCoding-CLI finds malformed YAML, a missing `primary` field, unknown top-level fields, or invalid field values while loading, it displays a warning and skips the file. Use the warning to check the corresponding file, correct it, and run `/reload` or restart AIxCoding-CLI to load it again. Other valid themes remain available, and with `/reload` a theme loaded earlier from that file also stays until you fix it.
 
 If a theme loads successfully but a `variables` value cannot be used in the corresponding interface style when applied, AIxCoding-CLI displays a warning. `/reload` keeps the theme already on screen; otherwise AIxCoding-CLI falls back to the default `chrys` theme. Neither overwrites the saved theme selection. Correct the file, then run `/reload` or restart AIxCoding-CLI to try again.
+
+---

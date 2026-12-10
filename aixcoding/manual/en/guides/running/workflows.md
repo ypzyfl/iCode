@@ -4,13 +4,13 @@ A workflow splits a task into nodes, with edges defining the execution order and
 
 This tutorial first introduces the terminal user interface (TUI) and basic operations through a built-in example, then shows how to write workflows through six standalone Python examples. For complete parameter descriptions and runtime rules, see the [Workflow reference](../../reference/workflows.md).
 
-## Run the built-in workflow in the TUI
+## 1. Run the built-in workflow in the TUI
 
-First, make sure a working model is configured, and prepare a local project directory. The built-in example below asks agents to read files in that directory and generate a project introduction, incurring model usage costs.
+First, [configure a working model](../configuration/models.md#configure-models) and choose a local working directory. The built-in example below asks agents to read files in that directory and generate a project introduction, incurring model usage costs.
 
 ### Select a workflow
 
-In a terminal, change to the chosen project directory and run `aixcoding-cli` to open the TUI. Enter `/workflow` in the input box to open the workflow picker, then select `demo-workflow` with the `builtin` source.
+In a terminal, change to the chosen working directory and run `aixcoding-cli` to open the TUI. Enter `/workflow` in the input box to open the workflow picker, then select `demo-workflow` with the `builtin` source.
 
 Alternatively, click “APP MODE: Chat” in the upper left and select “Workflow” to switch modes, then click “New Session” and select a workflow.
 
@@ -45,9 +45,11 @@ When the run ends with a result, click “Result” to the right of “■ Cance
 
 A workflow session can save multiple runs. Click the “Run 1”, “Run 2”, and subsequent run tabs above “Workflow”, “Info”, and the other tabs to browse each run. After quitting and reopening AIxCoding-CLI, first switch to “Workflow” through the app mode selector in the upper left. Press `F1` or click `f1 Sessions` at the bottom of the interface, then select a workflow session to view its historical inputs, outputs, and node records.
 
-## Create your first workflow
+Agent nodes use the folders you confirmed for the workflow session. Chat workspace folders are separate.
 
-Next, write your own workflow. Create a `.chrys/workflows/` directory in your project if it does not already exist. Save all the workflow files below in this directory.
+## 2. Create your first workflow
+
+Next, write your own workflow. Create a `.chrys/workflows/` directory in your working directory if it does not already exist. Save all the workflow files below in this directory.
 
 Create `.chrys/workflows/greeting.py`:
 
@@ -90,11 +92,11 @@ When a custom file is first loaded or has changed, the TUI asks you to review it
 
 After confirming trust, click “▶ Start”, enter `Alex`, and run. The final result should be `Hello, Alex!`; leaving the input empty produces `Hello, friend!`.
 
-## Use another Python environment
+## 3. Use another Python environment
 
-By default, workflows use the Python interpreter running AIxCoding-CLI. If a workflow needs third-party libraries, use inline script metadata to specify your own Python interpreter or virtual environment. Install dependencies yourself; AIxCoding-CLI does not install them automatically. See [Workflow reference: Execution environment](../../reference/workflows.md#execution-environment) for configuration details. The Python examples in this tutorial use only the standard library and need no additional environment setup.
+By default, workflows use the Python interpreter running AIxCoding-CLI. If a workflow needs third-party libraries, use inline script metadata to specify your own Python interpreter or virtual environment. Install dependencies yourself; AIxCoding-CLI does not install them automatically. See [Workflow reference: Execution environment](../../reference/workflows.md#4-execution-environment) for configuration details. The Python examples in this tutorial use only the standard library and need no additional environment setup.
 
-## Pass data and ask the user
+## 4. Pass data and ask the user
 
 ### Pass data between two nodes
 
@@ -164,6 +166,7 @@ async def describe(value: WorkflowValue, ctx: NodeContext) -> str:
 
 
 # Do not set a node deadline while waiting for a user response.
+
 report = wf.python("report", describe, timeout=None)
 ```
 
@@ -189,7 +192,7 @@ A list of questions returns one `Answer` per question, in order. `selected` hold
 
 For single-select questions, what an answer contains, and how to pass a selection downstream, see [Workflow reference: `NodeContext.ask`](../../reference/workflows.md#nodecontextask).
 
-## Define agent nodes
+## 5. Define agent nodes
 
 ### Use an AIxCoding-CLI agent
 
@@ -257,7 +260,7 @@ plan = wf.agent(
 
 For a regular AIxCoding-CLI agent, `instructions_suffix` is appended to the profile's existing `instructions` as part of the system prompt. The upstream `text` remains the user message.
 
-## Set timeouts and retries
+## 6. Set timeouts and retries
 
 Both Python and agent nodes support timeouts and retries: `timeout` limits the duration of each attempt, and `retry` sets the maximum number of attempts and the interval between retries.
 
@@ -285,9 +288,9 @@ Set `timeout=None` for no execution deadline. Time spent waiting for user answer
 
 Retrying may repeat model calls and file writes. When an attempt fails or times out, the retry continues its conversation, so tool calls that already finished do not run again. Operations that have already occurred are not automatically undone. Not every error is retried automatically; see [Workflow reference: Timeouts and retries](../../reference/workflows.md#timeouts-and-retries).
 
-Shell commands that an agent node moved to the background stop when its attempt ends, so a retry does not inherit them. See [Commands that keep running in the background](../configuration/tools.md#commands-that-keep-running-in-the-background).
+Shell commands that an agent node moved to the background stop when its attempt ends, so a retry does not inherit them. See [Commands that keep running in the background](../configuration/tools.md#5-commands-that-keep-running-in-the-background).
 
-## Define conditional branches
+## 7. Define conditional branches
 
 ### Select one branch with switch()
 
@@ -387,7 +390,7 @@ medium
 Medium text: hello
 ```
 
-## Process in parallel and combine results
+## 8. Process in parallel and combine results
 
 Create `.chrys/workflows/text_stats.py`:
 
@@ -472,12 +475,13 @@ Done. ## chars
 14
 
 ## words
+
 2
 ```
 
 `Done.` is added by `format_report()`. The default merge is useful for passing multiple agent analyses to a downstream summary node without writing a combine function.
 
-## Loop until a condition is met
+## 9. Loop until a condition is met
 
 Create `.chrys/workflows/count_up.py`:
 
@@ -545,7 +549,7 @@ The loop node is the start of this workflow, so the first iteration's entry node
 
 Create a new session in the TUI, select `count_up`, enter `0`, and run. The three iterations produce `1`, `2`, and `3`, with `3` as the final output. Open nodes inside the loop to inspect their inputs, outputs, and progress messages across iterations. Then run with `-10` to see the workflow fail after reaching the five-iteration limit.
 
-## Split a workflow into several files
+## 10. Split a workflow into several files
 
 When a workflow grows, move it into a folder of the same name and split it into several Python files and resource files. Create `.chrys/workflows/greeting_kit/` with two files. The entry file must have exactly the folder's name, `greeting_kit.py`:
 
@@ -587,13 +591,13 @@ Select `greeting_kit` in the TUI, confirm trust, and run it with `Alex`. The res
 
 See [Workflow reference: Workflow folders](../../reference/workflows.md#workflow-folders) for the full rules.
 
-## Run from the command line
+## 11. Run from the command line
 
 The CLI is suitable for workflows that need no human interaction. It does not support `ctx.ask()`, and its tool approval mode is fixed to `bypass`, which skips tool approval.
 
 ### List and run workflows
 
-Run this command in the project directory to list available workflows:
+Run this command to list available workflows. It searches the command’s current directory for local workflows:
 
 ```shell
 aixcoding-cli workflow list
@@ -651,4 +655,6 @@ With `--json`, the CLI suppresses node states and progress messages and writes a
 aixcoding-cli workflow run WORKFLOW_ID --input "Input text" --json
 ```
 
-For the complete JSON fields and exit codes, see the [Workflow reference](../../reference/workflows.md#command-line).
+For the complete JSON fields and exit codes, see the [Workflow reference](../../reference/workflows.md#7-command-line).
+
+---

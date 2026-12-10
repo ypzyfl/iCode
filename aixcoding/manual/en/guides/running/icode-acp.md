@@ -38,7 +38,7 @@ Open `http://localhost:7777` in the browser on the local machine and enter the p
 
 The AIxCoding-CLI interface should appear after sign-in. Send "hello" and check that you get a reply.
 
-The directory where the service started is the initial working directory. Click the directory path on the right side of the bottom border of the chat area to switch the working directory. `aixcoding-cli serve` does not accept the TUI's `--workdir`, `--agent`, `--model`, or `--session` options; switching agents and models and restoring sessions are all done in the page.
+The directory where you started the service is the initial working directory. Click the directory path at the right end of the conversation area's bottom border to [switch working directories](../daily-use/workspaces.md#2-change-the-working-directory-during-a-session). Use `aixcoding-cli serve -s <id>` to open a saved chat in each new browser connection. The session uses its saved working directory. If another tab or terminal has it open, close that instance and choose **Retry**, or choose **Start new session** to work separately.
 
 ### Stop using it
 
@@ -164,7 +164,7 @@ aixcoding-cli serve --host 0.0.0.0 --public-url http://192.168.1.20:7777 --auth-
 
 In a browser on the local machine, visit using the server's actual LAN IP, for example `http://192.168.1.20:7777`, and sign in. If it cannot connect, check that the local machine and the server can reach each other and that the server firewall allows clients to reach TCP port `7777`.
 
-## Finishing interactions in the client
+## 6. Finishing interactions in the client
 
 When a task fails, the error the client shows is the failure itself — for example, an out-of-balance model service account shows `Error code: 402 - Insufficient Balance` instead of a vague "Internal error". Clients that read AIxCoding-CLI error details can also tell you the failure category (such as insufficient balance, a wrong API key, or rate limiting) and whether a retry may succeed. When a sub-agent fails, the task continues: the agent receives the error and decides what to do next. Only clients that can display the failure and let you click "Retry" or "Abort" pause the sub-agent like the TUI and wait for your choice.
 
