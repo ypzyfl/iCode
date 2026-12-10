@@ -21,7 +21,9 @@ WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/aixcoding-ot
 @pytest.mark.parametrize("platform", ["linux", "macos", "windows"])
 @pytest.mark.parametrize("checksum_mode", ["native", "binary"])
 def test_resource_package_preserves_binary_and_build_facts(tmp_path, platform, checksum_mode):
-    data = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    # Fixed encoding: the workflow carries UTF-8 prose, and a CJK-locale Windows
+    # default codec cannot decode it (GBK saw 0x94 in a comment).
+    data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     steps = data["jobs"]["build-binaries"]["steps"]
     package = next((step for step in steps if step.get("id") == "resource-package"), None)
     assert package is not None, "Package on the native runner before artifact transport"
@@ -94,8 +96,21 @@ def test_resource_package_preserves_binary_and_build_facts(tmp_path, platform, c
     if os.name == "nt":
         git = shutil.which("git")
         assert git is not None, "Git for Windows is required by the workflow collector"
-        bash = str(Path(git).resolve().parents[1] / "bin/bash.exe")
-        assert Path(bash).is_file(), "Use Git Bash explicitly, avoiding the Windows WSL launcher"
+        # `git` may resolve to <root>/cmd/git.exe or <root>/mingw64/bin/git.exe
+        # (runner images reorder PATH); walk up to whichever ancestor actually
+        # carries a Git Bash instead of assuming a fixed depth.
+        git_exe = Path(git).resolve()
+        bash = None
+        for ancestor in [*git_exe.parents, git_exe.parent]:
+            for candidate in (ancestor / "bin/bash.exe", ancestor / "usr/bin/bash.exe"):
+                if candidate.is_file():
+                    bash = str(candidate)
+                    break
+            if bash is not None:
+                break
+        assert bash is not None, (
+            f"Use Git Bash explicitly, avoiding the Windows WSL launcher (git={git!r}, ancestors={[str(p) for p in git_exe.parents]})"
+        )
     collected = subprocess.run([bash, "-e", "-c", collector], cwd=tmp_path, capture_output=True, text=True, check=False)
     assert collected.returncode == 0, collected.stderr
     delivered = tmp_path / "release"
