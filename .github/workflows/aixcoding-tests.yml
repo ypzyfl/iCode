@@ -24,6 +24,7 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   # ci-gate-domains batch: domain-scope filter — single-implementation
@@ -128,7 +129,23 @@ jobs:
         # short summary — the DPAPI acceptance evidence (windows-matrix).
         env:
           PYTEST_ADDOPTS: "-rA"
-        run: uv run pytest aixcoding/tests -m "not integration and not gc_calibration"
+        shell: bash
+        run: |
+          uv run pytest aixcoding/tests -m "not integration and not gc_calibration" 2>&1 | tee pytest-ci.log
+          exit "${PIPESTATUS[0]}"
+      - name: Publish failure diagnostics to the PR (temporary debugging aid)
+        if: failure() && runner.os == 'Linux' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          {
+            echo "CI diagnostics: Custom tests (ubuntu-latest) failed at $GITHUB_SHA"
+            echo '```'
+            tail -n 300 pytest-ci.log
+            echo '```'
+          } > diag.md
+          gh pr comment "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --body-file diag.md
 
   guard:
     # Security guard rule pack validation (batches/guard-hooks): install into the
