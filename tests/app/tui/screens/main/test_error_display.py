@@ -131,6 +131,7 @@ def _turn_error() -> Error:
     return Error(code="executor_error", message=_RAW, display_message=_DNS, display_hint=_HINT)
 
 
+# AIxCoding gateway status v2: a fixture carrying the gateway's unified code
 def _facts(code: str = "S00QQ001") -> FailureFacts:
     return FailureFacts(kind=ErrorKind.RATE_LIMITED, retryable=True, status_code=429, unified_code=code)
 
