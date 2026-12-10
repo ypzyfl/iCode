@@ -86,9 +86,9 @@ Prompt shortcuts are prompts you save as Markdown files in `~/.chrys/shortcuts` 
 
 When you type a name, built-in commands come first, then skills, then prompt shortcuts.
 
-## 5. skill commands
+## 5. Skill commands
 
-skills loaded at runtime can be invoked using `/skill-name`. When you submit a skill command, AIxCoding-CLI asks the agent to use that skill for the current turn's task.
+Skills loaded at runtime can be invoked using `/skill-name`. When you submit a skill command, AIxCoding-CLI asks the agent to use that skill for the current turn's task.
 
 You can optionally add a task description after the skill name. It is submitted along with the skill command, and the skill's instructions determine how it is handled.
 
@@ -97,7 +97,7 @@ For example, with a skill named `review` loaded:
 - `/review`: invoke the skill.
 - `/review Check the current changes for potential issues`: invoke the skill and describe the task.
 
-skill commands are not built-in AIxCoding-CLI commands. If a skill has the same name as a built-in command, the built-in command takes precedence.
+Skill commands are not built-in AIxCoding-CLI commands. If a skill has the same name as a built-in command, the built-in command takes precedence.
 
 For instructions on installing and using skills, see [Install and use skills](../guides/extensions/skills.md#4-use-skills).
 

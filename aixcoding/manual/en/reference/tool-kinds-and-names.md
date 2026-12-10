@@ -2,7 +2,7 @@
 
 AIxCoding-CLI uses tool kinds (`tool_kind`) to group tools with similar purposes or sources, and tool names (`tool_name`) to identify individual tools. A kind can contain multiple tools. For example, `filesystem.write` includes `write_file` and `edit_file`.
 
-In the terminal user interface (TUI), enter `/runtime` in the input field, or click the tool count at the right end of the status bar above the input field, to open the "Runtime Details" dialog. The "Tools" tab lists built-in tools grouped by kind, then each extension's tools under its id, then context management tools and sub-agent tools; the "MCP" tab lists MCP tool names grouped by server. skill tools are not listed in the dialog. An agent can only call tools that are currently loaded.
+In the terminal user interface (TUI), enter `/runtime` in the input field, or click the tool count at the right end of the status bar above the input field, to open the "Runtime Details" dialog. The "Tools" tab lists built-in tools grouped by kind, then each extension's tools under its id, then context management tools and sub-agent tools; the "MCP" tab lists MCP tool names grouped by server. Skill tools are not listed in the dialog. An agent can only call tools that are currently loaded.
 
 ## 1. Overview of kinds and names
 

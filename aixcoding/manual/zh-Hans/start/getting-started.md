@@ -38,7 +38,7 @@ Linux x86-64 安装包要求 glibc 2.17 或更高版本，ARM64 安装包要求 
 curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash
 ```
 
-默认安装生产包；安装测试包时运行 `bash install.sh --channel test`。
+默认安装生产包；安装测试包时运行 `curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash -s -- --channel test`。
 
 ### Windows
 

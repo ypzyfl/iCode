@@ -38,7 +38,7 @@ You can also install online. macOS and Linux users can run the same command:
 curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash
 ```
 
-By default the production package is installed; to install a test build, run `bash install.sh --channel test`.
+By default the production package is installed; to install a test build, run `curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash -s -- --channel test`.
 
 ### Windows
 
@@ -74,7 +74,7 @@ AIxCoding-CLI keeps its data in `~/.chrys` (`%APPDATA%\chrys` on Windows): your 
 
 ## 2. Start AIxCoding-CLI in a working directory
 
-Start this tutorial in a working directory managed with Git or one that you can safely restore. Before asking an agent to modify files, save any unsaved content and record existing changes with a Git commit. This lets you distinguish the agent's changes and restore the previous state if needed.
+Start this tutorial in a project managed with Git or one that you can safely restore. Before asking an agent to modify files, save any unsaved content and record existing changes with a Git commit. This lets you distinguish the agent's changes and restore the previous state if needed.
 
 In a terminal, go to the working directory and start AIxCoding-CLI:
 
