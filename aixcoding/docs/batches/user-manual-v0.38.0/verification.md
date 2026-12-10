@@ -321,5 +321,5 @@ push → origin/docs/user-manual-v0.38.0（新建分支，已设跟踪）exit 0
   - S-2：en `start/getting-started.md` "working directory managed with Git" 还原为 "project managed with Git"（与中文"项目"对齐）
   - B-2：批次文档回写（requirements 目标/验收项、plan 状态与待办、design R2 剥离备注与两条风险加注；design 不重签，重签事宜待责任人裁定）
   - B-3：PR 描述修正——#308 系上游 openJiuwen-ai/iCode 编号（镜像机器人），主干追平载体为 upstream-merge-v0.38.0 批次；补变更导览与回滚方式（由责任人网页更新）
-  - S-3（Buddy 键名退役）/S-4（离线安装包获取地址）：待责任人裁决，本批次未修
+  - S-3：中文 `reference/settings.md` Buddy 键对齐官方——表格行改 `model.role.buddy`/`CHRYS_MODEL_PROFILE_BUDDY` 并补迁移说明段（英文侧此前已是新键，评审“英文同”表述有误）；S-4：中英 `start/getting-started.md` 补离线安装包下载页获取地址与 `install.sh --from` 离线安装用法（2026-12-09 责任人裁决：两项均修）
 

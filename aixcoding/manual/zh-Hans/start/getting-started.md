@@ -6,7 +6,7 @@
 
 ## 1. 安装 AIxCoding-CLI
 
-AIxCoding-CLI 为 macOS、Linux 和 Windows 提供预构建的离线安装包。安装包已包含 Python 和运行依赖，无需另行安装 Python。
+AIxCoding-CLI 为 macOS、Linux 和 Windows 提供预构建的离线安装包。安装包已包含 Python 和运行依赖，无需另行安装 Python。离线安装包与安装脚本均从下载页 `http://aicoding.s.bocsys.cn/homepage/#/homeDown/index` 获取，请按平台与版本下载对应文件。
 
 以下命令中的 `<version>` 和 `<architecture>` 是占位符，请替换为下载文件名中的实际值。
 
@@ -39,6 +39,8 @@ curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bas
 ```
 
 默认安装生产包；安装测试包时运行 `curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash -s -- --channel test`。
+
+在无法联网的机器上也可以离线安装：将下载页取得的 `install.sh` 与离线安装包复制到同一目录，运行 `bash install.sh --from ./aixcoding-cli-<架构>-v<版本>-offline.tar.gz`（支持 `.tar.gz` 与 `.zip`，可用 `--sha256 <摘要>` 校验安装包）。
 
 ### Windows
 

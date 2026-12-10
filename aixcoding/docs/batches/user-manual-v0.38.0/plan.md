@@ -30,7 +30,7 @@ design.md 与 self-review.md 已于 2026-12-01 由责任人签认。**2026-12-09
 - [x] `verify.py --smart` 放行方式（2026-12-01 责任人裁决：接受串行 835 passed 为放行证据，本机并行为红属环境噪音，Linux CI 为最终把关；不再追求本机并行全绿）
 - [x] wheel 重建 + 重装测试环境 + 捆绑校验 + 新内容抽查（2026-12-01：捆绑 65=65 逐文件 MD5 一致；`check_wheel.py` 本机被 SAC 拦子进程（WinError 4551，0.35.1 批次已知限制），以手动实装校验替代——重装 `icode-wheel-test\.venv` 0.35.1→0.35.2、`--version` 烟测通过、实装捆绑文档 64 md + index.yaml 且 0.38.0 标记全命中）
 - [x] F8 实机验证（2026-12-01 责任人自测通过：目录 32 章无 RSI、工作目录章新小节在、构建信息 0.38.0、路由表无 `rsi_optimizer`）
-- [x] 对批次六件套与 git diff 的正式双 AI 评审——2026-12-09 完成（CodeBuddy 子代理 GLM，同模型族不同会话），裁决 Request changes：B-1/B-2/B-3 须合并前处置、S-1/S-2 已修复，S-3/S-4 待责任人裁决
+- [x] 对批次六件套与 git diff 的正式双 AI 评审——2026-12-09 完成（CodeBuddy 子代理 GLM，同模型族不同会话），裁决 Request changes：B-1/B-2/B-3 须合并前处置，S-1～S-4 已全部修复（B-3 由责任人在网页更新 PR 描述）
 - [x] 责任人签认 design.md（含 `docs/` 镜像 R2 批准）与 self-review.md（2026-12-01 签认）
 - [x] 提交与推送（2026-12-01 责任人授权）：分支 `docs/user-manual-v0.38.0`（基于 `main_aixcoding_cli@a0529a56`，先 pull 快进 67 提交），提交 `2c0958b7` 共 **121 文件**（manual 58 + docs 57 + 批次 6，+3601/−1209），显式排除 `aixcoding-launch.py`；已推送 origin 并建立跟踪
 - [x] 建 PR（base=`main_aixcoding_cli`）与 CI 复核（含 `check_wheel.py` Linux 正式输出）——PR #171 已建；CI 双门禁绿，Custom tests/ci skipped 属 docs-only 路径规则；`check_wheel.py` Linux 正式输出仍待 CI 侧取得

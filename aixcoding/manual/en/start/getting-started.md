@@ -6,7 +6,7 @@ Enter `/workspace new <name>` to create a workspace for related folders and conv
 
 ## 1. Install AIxCoding-CLI
 
-AIxCoding-CLI provides prebuilt offline packages for macOS, Linux and Windows. Each package already bundles Python and all runtime dependencies, so you do not need to install Python separately.
+AIxCoding-CLI provides prebuilt offline packages for macOS, Linux and Windows. Each package already bundles Python and all runtime dependencies, so you do not need to install Python separately. Get the offline packages and the install script from the download page `http://aicoding.s.bocsys.cn/homepage/#/homeDown/index`, choosing the files that match your platform and version.
 
 In the commands below, `<version>` and `<architecture>` are placeholders. Replace them with the actual values from the filename you downloaded.
 
@@ -39,6 +39,8 @@ curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bas
 ```
 
 By default the production package is installed; to install a test build, run `curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash -s -- --channel test`.
+
+To install on a machine without network access, copy `install.sh` and the offline package from the download page into the same directory and run `bash install.sh --from ./aixcoding-cli-<architecture>-v<version>-offline.tar.gz` (`.tar.gz` and `.zip` are supported; use `--sha256 <digest>` to verify the package).
 
 ### Windows
 
