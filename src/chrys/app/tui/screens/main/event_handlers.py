@@ -74,6 +74,7 @@ from chrys.foundation.events.types import (
     ApprovalCancelled,
     ApprovalModeUpdated,
     ApprovalRequest,
+    ApprovalResponse,
     ApprovalReviewed,
     AskUserTimedOut,
     BackgroundTasksChanged,
@@ -342,6 +343,7 @@ class BackendEventHandler:
                 debug=callbacks.debug,
                 handle_approval_response=callbacks.handle_approval_response,
                 publish_auto_fulfill_blocked=self._publish_auto_fulfill_blocked,
+                publish_no_preview=self._publish_no_preview,
                 handle_ask_user_response=callbacks.handle_ask_user_response,
                 publish_hook_confirmation_answer=callbacks.publish_hook_confirmation_answer,
                 question_inline_preferred=callbacks.question_inline_preferred,
@@ -800,6 +802,11 @@ class BackendEventHandler:
     async def _publish_auto_fulfill_blocked(self, event: ApprovalReviewed) -> None:
         await self._services.bus.publish(
             ApprovalAutoFulfillBlocked(request_id=event.request_id, session_id=event.session_id)
+        )
+
+    async def _publish_no_preview(self, event: ApprovalRequest) -> None:
+        await self._services.bus.publish(
+            ApprovalResponse(request_id=event.request_id, session_id=event.session_id, approved=False, no_preview=True)
         )
 
     def format_tool_info(
@@ -2176,6 +2183,8 @@ class BackendEventHandler:
         if not s.in_pending_submit_publish and (
             event.code
             in {
+                "session_workspace_changed",
+                "workspace_registry_unreadable",
                 "workspace_leave_confirmation_required",
                 "workspace_selection_failed",
                 "workspace_primary_missing",
@@ -2184,6 +2193,9 @@ class BackendEventHandler:
         ):
             if s.agent_loading:
                 self.cancel_agent_load()
+            if event.code in {"session_workspace_changed", "workspace_registry_unreadable"}:
+                # A resident sidebar must replace the rejected snapshot before the next selection.
+                self._callbacks.refresh_workspace()
             s.notify(display_full, title=_WARNING_TITLE.bind(), severity="warning", timeout=8)
             s.debug("Error", f"[{event.code}] {full_msg[:60]}")
             return

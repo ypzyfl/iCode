@@ -814,6 +814,7 @@ async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.
             turn_context=MagicMock(),
             mcp_cache=MagicMock(),
             allow_user_interaction=False,
+            allow_git_writes=lambda: False,
             checkpoints=checkpoints,
             usage_publisher=MagicMock(),
             fire_pre_compact=_noop_async,

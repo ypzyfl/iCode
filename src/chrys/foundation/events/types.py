@@ -170,11 +170,20 @@ class UserMessage(Event):
 
 @dataclass
 class SideQuestionRequested(Event):
-    """Ask once beside the main turn, without adding to its history."""
+    """Ask once beside the main turn, without adding to its history.
+
+    ``thread_id`` empty asks a brand-new side question (the thread root is
+    this request's ``request_id``); non-empty follows up on that thread, which
+    the engine admits only while it knows the thread. ``queued`` is the
+    engine's receipt: the request entered the single pending slot instead of
+    starting to run, because another side question is still running.
+    """
 
     request_id: str = ""
     question: str = ""
+    thread_id: str = ""
     accepted: bool = field(default=False, compare=False)
+    queued: bool = field(default=False, compare=False)
 
 
 @dataclass
@@ -196,6 +205,13 @@ class SideQuestionHistoryRequested(Event):
     entries: tuple[SideQuestionEntry, ...] = field(default=(), compare=False)
     accepted: bool = field(default=False, compare=False)
     failed: bool = field(default=False, compare=False)
+    presence_only: bool = field(default=False, compare=False)
+    """Only whether any entry exists: ``entries`` then holds at most one, unordered."""
+
+
+@dataclass(kw_only=True)
+class InvocationSideQuestionStarted(InvocationEvent):
+    """A queued side question dequeued and began running on the backend."""
 
 
 @dataclass(kw_only=True)
@@ -344,6 +360,8 @@ class ApprovalResponse(Event):
     reason: str = ""
     modified_args: dict[str, Any] | None = None
     remember_choice: ReuseChoice = ""
+    no_preview: bool = False
+    """Nobody was asked: the frontend could not work out what the write would change (``ApprovalRequest.may_fail_unasked``)."""
 
 
 @dataclass
@@ -989,6 +1007,11 @@ class ApprovalRequest(Event):
     verdict flags it (the ACP server always does; the TUI does by default), or
     show it at once with an "Evaluating" spinner.
     """
+    may_fail_unasked: bool = False
+    """A frontend that cannot work out what the write would change may answer ``no_preview`` instead of asking.
+
+    Only where the agent may read that file without asking: the call's error tells what is in it.
+    """
 
 
 @dataclass
@@ -1585,7 +1608,7 @@ class SessionRestore(Event):
     # so ACP clients can narrow, swap, or clear scope on load.
     working_dirs: list[str] | None = None
     workspace_snapshot: RegistrySnapshot | None = None
-    """Registry snapshot already read at the entry point for this open."""
+    """Snapshot used by the entry point. A changed membership or primary directory requires a new open."""
     opened_cwd: str = ""
     """Validated workspace primary directory supplied by the TUI precheck for the same snapshot."""
 

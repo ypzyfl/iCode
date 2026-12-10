@@ -20,9 +20,9 @@ from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.errors import NoWidget
-from textual.events import Click, MouseScrollDown, MouseScrollUp
+from textual.events import Click, MouseEvent, MouseScrollDown, MouseScrollUp
 from textual.message import Message
-from textual.messages import Prune
+from textual.messages import Prune, UpdateScroll
 from textual.widget import Widget
 from textual.widgets import Button, Static, Tab, TabbedContent, Tabs, Tree
 
@@ -50,7 +50,8 @@ from chrys.app.tui.widgets.chrome.file_scanner import WorkdirPathScanResult, Wor
 from chrys.app.tui.widgets.chrome.status_bar import StatusTrail, TrailCount
 from chrys.app.tui.widgets.chrome.suggestion_list import SuggestionItem
 from chrys.app.tui.widgets.loading import RunningTitle
-from chrys.app.tui.widgets.sidebar.panel import SidebarPanel, TabOverflowMark
+from chrys.app.tui.widgets.sidebar.panel import SidebarPanel
+from chrys.app.tui.widgets.tab_overflow import TabOverflowMark
 from chrys.app.tui.widgets.welcome import WelcomeWidget
 from chrys.foundation.config.settings import Settings
 from chrys.foundation.events.bus import EventBus
@@ -67,10 +68,23 @@ if TYPE_CHECKING:
     from rich.segment import Segment
     from textual.pilot import Pilot
     from textual.screen import Screen
+    from textual.strip import Strip
     from textual.widgets.tree import TreeNode
 
     from chrys.app.tui.widgets.sidebar.workspaces import SavedWorkspaceSession, WorkspacePanel
     from chrys.foundation.models.workspace import Workspace
+
+
+def visible_widget_rows(widget: Widget) -> list[Strip]:
+    """Screen cells in the visible portion of a widget, in reading order."""
+    try:
+        geometry = widget.screen._compositor.find_widget(widget)
+    except NoWidget:
+        return []
+    region = geometry.region.intersection(geometry.clip)
+    return [
+        row.crop(region.x, region.right) for row in widget.screen._compositor.render_strips()[region.y : region.bottom]
+    ]
 
 
 def cache_workspace_page(
@@ -363,6 +377,20 @@ async def show_sidebar_tab(pilot: Pilot, main: Widget, tab_id: str) -> None:
         pilot=pilot,
         description=f"sidebar {tab_id} shown",
     )
+
+
+async def hide_sidebar_tab_before_layout(pilot: Pilot, sidebar: SidebarPanel, away_tab: str) -> None:
+    """Switch to *away_tab* and run a pending scroll frame before hide layout commits.
+
+    Delivers Textual's ``UpdateScroll`` handler synchronously with no intervening
+    yield before hiding and flushing the scroll frame, leaving the previously active
+    tab absent from the compositor's visible/full map while still present in the
+    last full reflowed map so switching straight back omits both ``Show`` and ``Resize``.
+    """
+    screen = pilot.app.screen
+    await screen._on_update_scroll(UpdateScroll())
+    sidebar.focus_tab(away_tab)
+    screen._on_timer_update()
 
 
 def _call_screen_hook(screen: object, name: str, *args: object) -> object | None:
@@ -944,6 +972,17 @@ def hold_prompt_fields_confirm_window(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(input_bar_module, "monotonic", lambda: 0.0)
 
 
+def wheel_step(event_type: type[MouseEvent], widget: Widget) -> MouseEvent:
+    """A wheel step over *widget* as the terminal sends it: screen coordinates, no widget named."""
+    visible = widget.screen.find_widget(widget).visible_region
+    if not visible:
+        raise AssertionError(f"{widget!r} is out of sight, so the pointer cannot be over it")
+    x, y = visible.x + min(1, visible.width - 1), visible.y
+    return event_type(
+        None, x=x, y=y, delta_x=0, delta_y=1, button=0, shift=False, meta=False, ctrl=False, screen_x=x, screen_y=y
+    )
+
+
 async def click_when_settled(
     pilot: Pilot, target: Widget | str, *, offset: tuple[int, int] = (0, 0), **modifiers: bool
 ) -> None:
@@ -1013,8 +1052,8 @@ async def click_sidebar_tab(pilot: Pilot, sidebar: Widget, tab: Tab) -> None:
             await click_when_settled(pilot, tab, offset=(visible.x - tab.region.x, 0))
             return
         side = "left" if label.x < view.x else "right"
-        mark = sidebar.query_one(f"#sidebar-tabs-overflow-{side}", TabOverflowMark)
-        assert mark.active, f"{tab.label_text} is cut on the {side} but that mark is not lit"
+        mark = sidebar.query_one(f".-{side}", TabOverflowMark)
+        assert mark.shown, f"{tab.label_text} is cut on the {side} but that mark is not lit"
         before = strip.scroll_x
         await click_when_settled(pilot, mark)
         await wait_for(
@@ -1219,9 +1258,9 @@ class DismissInputBarStub:
         self.suggestions_active = False
         self.suggestion_mode: str | None = None
         self.submitted_drafts: list[str] = []
-        """The drafts handed to the input bar's own submit path (``InputBar.submit_input``)."""
+        """The drafts handed to the input bar's own submit path (``InputBar.submit_from_input``)."""
 
-    def submit_input(self) -> None:
+    def submit_from_input(self) -> None:
         self.submitted_drafts.append(self.value)
 
     def set_suggestions_active(self, active: bool, *, mode: str | None = None) -> None:
@@ -1260,6 +1299,7 @@ class SuggestionScreen:
         )()
         self.state = MainScreenState()
         self.state.runtime.profile = "Code"
+        self.state.runtime.profile_name = "Code"
         self._set_workspace_cwd("")
         self.services = MainScreenServices(bus=EventBus(), state_store=object())
         self.is_attached = True

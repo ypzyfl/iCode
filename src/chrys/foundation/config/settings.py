@@ -694,11 +694,16 @@ _LABEL_UI_THEME = msg("settings.ui.theme.label", fallback="Theme")
 _LABEL_UI_LOCALE = msg("settings.ui.locale.label", fallback="UI Language")
 _LABEL_UI_CHAT_IMAGE_GRAPHICS = msg("settings.ui.chat.image_graphics.label", fallback="Full-color images")
 _LABEL_UI_EDITOR_KEYMAP = msg("settings.ui.editor.keymap.label", fallback="Editor keymap")
-_LABEL_WORKSPACE_MRU_MAX_ENTRIES = msg("settings.workspace.mru_max_entries.label", fallback="Recent workspaces to keep")
+_LABEL_WORKSPACE_MRU_MAX_ENTRIES = msg(
+    "settings.workspace.mru_max_entries.label", fallback="Recent working directories to keep"
+)
 _LABEL_APPROVAL_TIMEOUT_SECONDS = msg(
     "settings.approval.timeout_seconds.label", fallback="Human approval timeout (seconds)"
 )
 _LABEL_APPROVAL_DEFAULT_MODE = msg("settings.approval.default_mode.label", fallback="Default approval mode")
+_LABEL_APPROVAL_ALLOW_GIT_WRITES = msg(
+    "settings.approval.allow_git_writes.label", fallback="Allow file edits in Git repositories"
+)
 _LABEL_APPROVAL_AUTO_REVIEW = msg("settings.approval.auto_review.label", fallback="Automatic review strategy")
 _LABEL_UI_APPROVAL_DEFER_WHILE_JUDGING = msg(
     "settings.ui.approval.defer_while_judging.label",
@@ -719,10 +724,10 @@ _LABEL_MUTATIONS_SNAPSHOT_SKIP_BINARY = msg(
     "settings.mutations.snapshot.skip_binary.label", fallback="Skip binary files in snapshots"
 )
 _LABEL_WORKSPACE_CHANGE_NOTICE_ENABLED = msg(
-    "settings.workspace.change_notice.enabled.label", fallback="Workspace change notices"
+    "settings.workspace.change_notice.enabled.label", fallback="File change notices"
 )
 _LABEL_WORKSPACE_CHANGE_NOTICE_MAX_ENTRIES = msg(
-    "settings.workspace.change_notice.max_entries.label", fallback="Workspace change notice entries"
+    "settings.workspace.change_notice.max_entries.label", fallback="File change notice entries"
 )
 _LABEL_ROLLBACK_SNAPSHOTS_KEEP = msg("settings.rollback.snapshots_keep.label", fallback="Rollback snapshots to keep")
 _LABEL_OTEL_ENABLED = msg("settings.otel.enabled.label", fallback="OpenTelemetry export")
@@ -1157,6 +1162,19 @@ class Settings:
             risk=Risk.DANGEROUS,
             # Falling through could land on a persisted ``bypass``.
             invalid_policy=InvalidPolicy.SAFE_DEFAULT,
+        ),
+    )
+
+    approval_allow_git_writes: bool = field(
+        default=True,
+        metadata=spec(
+            key="approval.allow_git_writes",
+            label=_LABEL_APPROVAL_ALLOW_GIT_WRITES,
+            env="CHRYS_APPROVAL_ALLOW_GIT_WRITES",
+            coerce=bool_coercer(),
+            apply=Apply.LIVE,
+            group="approval",
+            kind=Kind.BOOL,
         ),
     )
 
