@@ -215,3 +215,49 @@ uv run pytest -n 0 tests/architecture/test_layering.py -q
 - `verifier` 最终增量复审：**0 blocker，有条件通过**；剩余为文档/测试追踪 minor。
 - 上述 minor 已在本轮修复：补 `ExchangeRecorder.failed` 端到端测试、统一码表/TUI 注释、清理 stale pending 与失效前向引用。
 - 完整 Smart Test 仍受既有 `internal_installer` 与 safe-delete 环境问题阻断，未作为通过证据。
+
+## 2026-12-11 分支摘取复验（feat/llm-status-code-retry）
+
+摘取分支基于 `main_aixcoding_cli`（`24afbf7f`），12 个提交按拓扑序自 `llm-status-code`（`a627d513`）
+cherry-pick（`-x` 记录来源），剔除 CSAS 请求头与 skills 放宽两类无关内容；本复验在独立 worktree
+`D:\project\iCode-statuscode-retry` 完成，HEAD `a36378d2`（含摘取状态与管线文档提交）。
+
+### 1. 静态门禁（7/7 通过）
+
+- `ruff check src/ tests/ aixcoding/tests/`：通过。
+- `ruff format --check`（同范围）：3095 files already formatted。
+- `ty check --error-on-warning`：linux / darwin / win32 三平台均 0 error / 0 warning。
+- `gen_customizations.py --strict`：**check OK — 159 registration row(s) / 239 marker(s) across 28 design(s), 27 retired id(s), 0 warning(s)**（行数较 2026-12-10 减少：随迁剔除的 CSAS/skills v6 登记不在本分支）。
+- `check_docs.py --closure`：**OK**（36 ADR / 60 design / 59 self-review）。
+
+### 2. 行为测试
+
+- 定制错误码/重试套件：`uv run pytest aixcoding/tests/llm aixcoding/tests/tui -m "not integration and not gc_calibration"` → **308 passed**。
+- 上游受影响面：`tests/app/tui/screens/main/test_error_display.py`、`tests/app/tui/screens/test_model_config_test_button.py`、`tests/orchestration/engine/test_rollback_swap.py`、`tests/foundation/i18n` → **417 passed, 4 skipped**。
+- 分层守卫 `tests/architecture/test_layering.py`：**223 passed**（与 2026-12-10 基线一致）。
+- 等待清单守卫 `tests/architecture/test_trajectory_wait_inventory.py`：**57 passed**（manifest 随 `queue_code` 改名同步，无 reopened wait）。
+- 登记守卫 `aixcoding/tests/tools/test_gen_customizations.py`：**40 passed**。
+- Smart Test（`--smart --paths`，30 个改动路径）：**23499 passed / 26 failed**。26 个失败全部位于改动面之外（importer 关联选中）：1 例（rg 嵌套 glob 语法）系新 worktree 缺 vendored ripgrep，补装 `rg.exe` 后复绿；其余 25 例为同机既有环境限制——Windows 长路径（WinError 206）21 例、长文件名 owner-only 文件（Errno 3）2 例、长 cwd fallback 1 例、workflow worker 字节码私有缓存为空 1 例；**基线树（`feat/llm-csas-client-headers`，不含本分支改动）同机逐例复现 25 failed / 7 passed**，与本分支零关联。完整 `tests/architecture` 套件因上述环境失败未由 Smart Test 续跑，已由分层与等待清单两项定向补跑覆盖。
+
+### 3. i18n
+
+- `scripts/i18n.py extract → update → check`：全部通过（exit 0）；POT/PO 与随迁版本内容零漂移（第二次运行仅产生 autocrlf 行尾幻影，已还原，无内容变化）。
+
+### 4. 只读审计（独立 Verifier，8 项全部 PASS）
+
+- 42 文件白名单精确吻合（29 源码/测试/资源 + 12 批次文档 + 1 新增管线文档）。
+- 14 个无关关键词零残留（`internal_installer` ×4 为随迁存量环境描述，与源分支逐字一致）。
+- `csas` 词逐行裁决：仅剩响应头读码链路 `x-csas-status-code`（含容错拼写），零请求头注入内容。
+- 无新增测试豁免：quarantine / skip / xfail / closure-exemptions 零命中。
+- 签认字段完整性（R10）：四份 design/self-review 的签认内容与源分支逐字一致，本分支零额外改动。
+- 对源分支总差异面全部落在既定允许项：16 个 OUT 文件逆向差异（与 `main_aixcoding_cli` 逐字节一致）+ v2 三文档 CSAS 段删除 + 摘取状态块 + `error-pipeline.md` 新增。
+- marker↔登记一致性：4 处 gateway status v2 测试 marker 与 design 登记表逐一对账（skills 无新增 marker）。
+- `error-pipeline.md` 七节口径与实现一致（§4.5.1 逐码表 44 行与 `codes.py::_unified_retryable` 零偏差）。
+- 结论：**0 blocker / 0 minor，通过**。
+
+环境记账（新增，与本批无关，供后续批次知悉）：本机 Windows 长路径/长文件名限制导致
+`tests/service/tools/test_search_paths.py`（21 例）、`tests/service/tools/test_search_explicit_paths.py`
+（2 例）、`tests/service/workflows/test_store.py`（1 例）、`tests/service/state/test_fork_session.py`
+（1 例）确定性失败；`tests/orchestration/workflows/test_package_trust.py`（1 例）字节码私有缓存为空
+——均经基线树同机复现确认。另：新 worktree 初始化需运行 `scripts/fetch_rg.sh` 补 vendored ripgrep，
+否则 rg 语法类用例以 PATH 旧版兜底而红。
