@@ -22,6 +22,15 @@ R2 清单已批准，具体文件、行数与登记点以 `design.md` 当前 R2 
 已补齐，相关套件 267 passed。`event_handlers.py` 已按实际快照修正为 `+46/−13`，排队拒绝判定纳入 R2
 描述；责任人已于确认意见⑦追认，`verifier` 最终增量复审 0 blocker。
 
+**2026-12-11 分支摘取（本批次内容随迁）**：按责任人指令，从 `llm-status-code`（`a627d513`）将
+错误码与重试全部内容摘取到新分支 `feat/llm-status-code-retry`（基于 `main_aixcoding_cli` `24afbf7f`）：
+12 个提交按拓扑序 cherry-pick（`-x` 记录来源），剔除混入的 CSAS 请求头与 skills 放宽两类无关内容，
+本批文档随迁时删除对应段落（plan 待办与状态块 / self-review 评审节 / verification 验证节）；
+`design`/`self-review` 签认字段逐字未动，`e0f150b6` 中 skills 批次两处 hunk 未随迁。
+新增完整管线文档 `aixcoding/docs/batches/llm-status-code-adaptation/error-pipeline.md`
+（活文档；吸收 retry-logic / desktop-wire-reference-v3 草稿并按最终实现修正 3 处口径）。
+本分支的验证与审计证据见 `verification.md` 追加节；未推送。
+
 ## 待办
 
 - [x] `requirements.md`（需求 + 裁决 + 验收）
