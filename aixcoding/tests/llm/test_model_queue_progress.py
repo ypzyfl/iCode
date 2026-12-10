@@ -905,12 +905,12 @@ async def _noop_async(*args: Any, **kwargs: Any) -> None:
     return None
 
 
-async def test_tui_handler_keeps_the_retry_card_on_a_retryable_rejection() -> None:
-    """A QUEUE_FULL refusal is not a queue position: the retry card stays up.
+async def test_tui_handler_clears_stale_banner_but_keeps_the_retry_card_on_legacy_queue_full() -> None:
+    """Legacy QUEUE_FULL keeps the card but clears the old banner and cancel button.
 
-    The refusal means the retried attempt did not queue again, and ``on_retry``
-    re-shows the card with the same gateway message moments later — dropping it
-    here would only flicker (design v1.9 A3).
+    Without a unified code, QUEUE_FULL remains retryable. The refusal means the
+    retried attempt did not queue again, so ``show_queue_status(-1, 0)`` retires
+    the stale banner without dropping the card that ``on_retry`` re-shows.
     """
     from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
     from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
@@ -932,11 +932,20 @@ async def test_tui_handler_keeps_the_retry_card_on_a_retryable_rejection() -> No
 
     await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_FULL"))
 
-    assert calls == []
+    assert calls == [("show", -1, 0)]
 
 
-async def test_tui_handler_keeps_retry_card_for_retryable_unified_queue_rejection() -> None:
-    """S00QQ002 is retryable even though its legacy QUEUE_TIMEOUT name is terminal under v1."""
+@pytest.mark.parametrize(
+    ("error_code", "legacy_code", "http_code"),
+    [
+        pytest.param("S00QQ001", "QUEUE_FULL", 429, id="S00QQ001-QUEUE_FULL"),
+        pytest.param("S00QQ002", "QUEUE_TIMEOUT", 408, id="S00QQ002-QUEUE_TIMEOUT"),
+    ],
+)
+async def test_tui_handler_clears_stale_banner_but_keeps_retry_card_for_retryable_unified_queue_rejection(
+    error_code: str, legacy_code: str, http_code: int
+) -> None:
+    """Both unified queue refusals keep the card while clearing the stale banner and cancel button."""
     from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
     from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
 
@@ -957,17 +966,17 @@ async def test_tui_handler_keeps_retry_card_for_retryable_unified_queue_rejectio
     rejection = GatewayQueueStatus(
         session_id="s1",
         position=-1,
-        rejected="QUEUE_TIMEOUT",
-        raw={"error_code": "S00QQ002", "err_code": "QUEUE_TIMEOUT", "code": 408},
+        rejected=legacy_code,
+        raw={"error_code": error_code, "err_code": legacy_code, "code": http_code},
     )
 
     await handler.on_queue_status(rejection)
 
-    assert calls == []
+    assert calls == [("show", -1, 0)]
 
 
-async def test_tui_handler_keeps_retry_card_for_unknown_non_r_rejection() -> None:
-    """An unknown non-R code follows the same retryable prefix policy as known codes."""
+async def test_tui_handler_clears_stale_banner_but_keeps_retry_card_for_unknown_non_r_rejection() -> None:
+    """An unknown non-R code keeps the card but still clears the stale banner and cancel button."""
     from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
     from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
 
@@ -994,7 +1003,7 @@ async def test_tui_handler_keeps_retry_card_for_unknown_non_r_rejection() -> Non
 
     await handler.on_queue_status(rejection)
 
-    assert calls == []
+    assert calls == [("show", -1, 0)]
 
 
 async def test_tui_handler_clears_retry_card_for_unknown_r_rejection() -> None:
@@ -1028,8 +1037,8 @@ async def test_tui_handler_clears_retry_card_for_unknown_r_rejection() -> None:
     assert calls == ["drop", ("show", -1, 0)]
 
 
-async def test_tui_handler_yields_the_retry_card_on_a_terminal_rejection() -> None:
-    """A QUEUE_TIMEOUT refusal keeps the existing behavior: the card yields, the note clears."""
+async def test_tui_handler_yields_the_retry_card_on_legacy_queue_timeout_without_unified_code() -> None:
+    """Legacy QUEUE_TIMEOUT without a unified code keeps the terminal drop+show behavior."""
     from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
     from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
 

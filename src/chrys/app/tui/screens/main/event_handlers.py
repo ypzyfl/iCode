@@ -2450,12 +2450,14 @@ class BackendEventHandler:
         if (event.session_id or "") != self._ui().chat_session_id():
             return
         # AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card.
-        # A QUEUE_FULL refusal means the retried request did NOT queue again, and
-        # on_retry re-shows the card with the same gateway message moments later —
-        # dropping it here would flicker. A unified code follows the prefix policy
-        # even when the table does not know it yet; without one, only known legacy
-        # codes qualify and a terminal refusal still clears the banner.
+        # A retryable refusal means the retried request did NOT queue again. Clear the
+        # stale queue banner and cancel button, but keep the card: on_retry re-shows it
+        # with the same gateway message moments later, and dropping it here would flicker.
+        # A unified code follows the prefix policy even when the table does not know it
+        # yet; without one, only known legacy codes qualify and a terminal refusal still
+        # clears the banner.
         if retryable_rejection(event.rejected, event.raw):
+            self._ui().show_queue_status(-1, 0)
             return
         # A release is still applied when the turn already ended: dropping a note is always safe.
         if event.position >= 0 and (not self.agent_running or self._predates_active_run(event)):
