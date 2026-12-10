@@ -31,6 +31,7 @@ AIxCoding-CLI 支持通过主题文件自定义终端用户界面（Terminal Use
 
 ```yaml
 # 整体配色
+
 primary: "#5c9ded"
 secondary: "#7aa2c7"
 accent: "#70c1b3"
@@ -44,6 +45,7 @@ surface: "#202c38"
 panel: "#263442"
 
 # 指定区域的配色
+
 variables:
   footer-background: "#18212b"
   footer-foreground: "#e6edf3"

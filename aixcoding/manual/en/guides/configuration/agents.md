@@ -1,8 +1,8 @@
 # Configure agents
 
-AIxCoding-CLI uses agent profiles to define an agent's name, instructions, model, available tools, sub-agents, and other settings. This guide explains how to create, clone, edit, reset, switch, and delete agent profiles in the terminal user interface (TUI), and how to configure models and sub-agents for an agent.
+AIxCoding-CLI uses agent profiles to define an agent's name, instructions, model, available tools, sub-agents, and other settings. This guide explains how to create, clone, edit, switch, and delete agent profiles in the terminal user interface (TUI), and how to configure models and sub-agents for an agent.
 
-## Open the agent configuration window
+## 1. Open the agent configuration window
 
 Open the **Agent Configuration** window in any of these ways:
 
@@ -20,14 +20,14 @@ Add a tab name after `/agents` to open that tab directly:
 | `/agents instructions` | Instructions |
 | `/agents tools` | Tools |
 | `/agents sub-agents` | Sub-Agents |
-| `/agents skills` | Skills |
+| `/agents skills` | skills |
 | `/agents mcp` | MCP |
 | `/agents memory` | Memory |
 | `/agents compaction` | Compaction |
 
 While a task is running, the **Agent Configuration** window opens in read-only mode. You cannot edit or save profiles. Wait for the task to finish before changing the configuration.
 
-## Manage agent profiles
+## 2. Manage agent profiles
 
 ### Create an agent profile
 
@@ -45,7 +45,7 @@ The following steps create an agent of the **Built-in** type.
 4. Configure the other tabs as needed:
     - **Tools**: Select the built-in tools and the [Python extensions](../extensions/python-extensions.md) the agent can call. See [Configure tools](./tools.md).
     - **Sub-Agents**: Add sub-agents this agent can call. See [Configure sub-agents for an agent](#configure-sub-agents-for-an-agent).
-    - **Skills**: Configure where the agent loads skills from. See [Install and use skills](../extensions/skills.md).
+    - **skills**: Configure where the agent loads skills from. See [Install and use skills](../extensions/skills.md).
     - **MCP**: Connect MCP servers and configure the MCP tools the agent can use. See [Connect MCP servers](../extensions/mcp.md).
     - **Memory**: Add files or folders to load into context automatically. See [Configure memory](./memory.md).
     - **Compaction**: Adjust how context is compacted as the conversation grows. New agent profiles use the default context compaction settings, which usually do not need changing. To change them, see [Configure context compaction](./compaction.md).
@@ -75,7 +75,7 @@ Use cloning to create a new profile based on an existing agent. Cloning creates 
 
 **Notes:**
 
-- You cannot change **Name** or **Agent Type** for the built-in agents included with AIxCoding-CLI, such as Code Agent and Q&A Agent. Other settings can be adjusted as needed.
+- You cannot change **Name** or **Agent Type** for the built-in agents included with AIxCoding-CLI, such as Code Agent and Q&A Agent. Their system and compaction prompts are also read-only; clone the agent to customize these prompts. Other settings can be adjusted as needed.
 - After editing a profile, click **Save** to apply the changes. Changes left unsaved when you close the agent configuration window do not take effect.
 - If you edit the agent used by the current session, the saved configuration takes effect for subsequent requests.
 
@@ -96,27 +96,15 @@ To delete a custom agent:
 
 If you delete the agent currently in use, AIxCoding-CLI automatically switches to another available main agent when you close the configuration window.
 
-### Reset a built-in agent profile
+### Built-in prompts and updates
 
-The built-in agents included with AIxCoding-CLI cannot be deleted.
+The system and compaction prompts of Code, QA, Explore, and General are read-only and update with AIxCoding-CLI. Other settings, including models, tools, skills, MCP servers, memory files, and compaction token budgets, remain editable.
 
-When you edit and save a built-in agent, AIxCoding-CLI creates a user profile file with the same name, such as `Code.yaml`, in the [user agent profile directory](../../reference/agent-profile.md#user-agent-profile-directory). This file stores both your changes and the other settings in effect at that time. For example, if you only add an MCP server, the saved profile contains that server and retains the current values of the other settings.
+You can drag to select and copy prompt text without opening a notice. A single click or an attempt to edit a built-in prompt opens a notice; choose **Clone and edit** to create an editable custom agent. The copy keeps the current settings and prompts; click **Save** to keep it. Custom agents do not receive built-in prompt updates.
 
-At startup, AIxCoding-CLI gives precedence to the user profile file with the same name, instead of merging user and built-in settings field by field. As a result, after an AIxCoding-CLI upgrade, updates to built-in defaults such as agent instructions are not automatically applied to that agent.
+On upgrade, user configuration files for built-in agents containing nonempty system or compaction prompts are preserved as custom agents such as **Code Agent (Modified)**. If that name is taken, AIxCoding-CLI adds a number. Built-in agents retain their other user settings and use the current built-in prompts. Empty or whitespace-only prompts do not create a backup. Backups are not selected automatically; select one if you want to keep using its previous prompts.
 
-To adopt the built-in defaults from the current version, reset the built-in agent. Resetting preserves only skills, MCP server, memory, and [extension](../extensions/python-extensions.md) settings. Instructions, compaction, and all other settings return to the current version's built-in defaults.
-
-To reset an agent:
-
-1. Select the built-in agent to reset in the list on the left.
-2. Click **Reset**, then click **Reset** again in the confirmation window.
-3. If **Save** is enabled, click it to apply the reset. If it is disabled, the current configuration already matches the reset result described above, so there is nothing to save.
-
-Reset changes remain pending in the configuration window until saved. Closing the window discards unsaved changes.
-
-After a reset, if the user profile file with the same name no longer exists, future upgrades use the new built-in configuration directly. If the file remains because it preserves custom skills, MCP server, memory, or extension settings, you still need to reset the agent again after future upgrades to adopt updated built-in defaults.
-
-## Configure models and sub-agents
+## 3. Configure models and sub-agents
 
 ### Set the model an agent uses
 
@@ -168,7 +156,7 @@ A sub-agent returns its final reply to the agent that called it. Text it writes 
 - After adding, removing, or editing sub-agent settings, you must click **Save** for the changes to take effect. Closing the agent configuration window without saving discards the changes.
 - An agent cannot list itself as a sub-agent, and the same sub-agent cannot be added more than once to a profile.
 
-## Switch the current agent
+## 4. Switch the current agent
 
 You can switch the current agent through the input field or the status bar:
 
@@ -176,3 +164,5 @@ You can switch the current agent through the input field or the status bar:
 - **Through the status bar**: Click the agent name in the status bar above the input field to open the agent picker, then select the agent to use.
 
 After switching, AIxCoding-CLI immediately uses the selected agent for subsequent requests. The current agent is grayed out in the list, with a hollow circle before its name. The list shows only profiles that can serve as main agents.
+
+---

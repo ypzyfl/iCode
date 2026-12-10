@@ -1,27 +1,28 @@
 # Write and use shortcuts
 
-A shortcut is a prompt you save once as a Markdown file and reuse by typing `/` and its name. Choosing it fills the prompt into the input field, where you can edit it before you send it. A shortcut can also take arguments, switch the agent or model for the session, and fill in the output of shell commands when it is sent. Shortcuts work in the AIxCoding-CLI window; `aixcoding-cli run` and editors connected through `aixcoding-cli acp` send `/name` as plain text.
+A shortcut is a prompt you save once as a Markdown file and reuse by typing `/` and its name. Choosing it fills the prompt into the input field, where you can edit it before you send it. A shortcut can also take arguments, switch the agent or model for the session, and fill in the output of shell commands when it is sent. Shortcuts work in the AIxCoding-CLI window; `aixcoding-cli run` sends `/name` as plain text.
 
-## Where shortcut files go
+## 1. Where shortcut files go
 
-AIxCoding-CLI reads shortcuts from two places:
+AIxCoding-CLI looks for shortcut files in these locations.
 
 | Folder | macOS and Linux | Windows |
 | --- | --- | --- |
 | Your shortcuts | `~/.chrys/shortcuts` | `%APPDATA%\chrys\shortcuts` |
-| The project's shortcuts | `.chrys/shortcuts` in the working directory and its parent directories up to the repository root | Same |
+| Working directory shortcuts | `.chrys/shortcuts` in the working directory and its parent directories up to the Git repository root | Same |
+| Workspace shortcuts | Each reference folder’s own `.chrys/shortcuts` | Same |
 
 New and changed files show the next time you type `/`, or after `/reload`.
 
-A project's `.chrys/shortcuts` must stay inside the repository: if it is a link to a folder outside it, AIxCoding-CLI skips it.
+AIxCoding-CLI skips shortcut directories that link outside the Git repository. Outside a Git repository, AIxCoding-CLI checks the working directory itself. For [reference folders](../daily-use/workspaces.md#3-workspaces), AIxCoding-CLI reads only each folder’s own shortcut directory.
 
-The file name is the shortcut's name: `review.md` is `/review`. A file in a subfolder keeps the folder in its name: `git/commit-msg.md` is `/git/commit-msg`. When two folders hold a shortcut with the same name, the first one read is used: your own shortcuts, then the nearest project folder.
+The file name is the shortcut's name: `review.md` is `/review`. A file in a subfolder keeps the folder in its name: `git/commit-msg.md` is `/git/commit-msg`. When two folders hold a shortcut with the same name, the first one read is used: your own shortcuts, then the closest matching directory, starting at the working directory, and then the reference folders, in workspace folder order.
 
 Some files are not loaded: a name with spaces (it could not be typed after `/`), a file or folder whose name starts with `.`, and a subfolder that is a link. If a shortcut you expect is missing, check its file name.
 
 To see which shortcuts are loaded and where each comes from, enter `/runtime` and open the **Shortcuts** tab.
 
-## Write a shortcut
+## 2. Write a shortcut
 
 A shortcut file is Markdown with optional settings at the top, between `---` lines:
 
@@ -54,7 +55,7 @@ In the prompt you can use:
 - No placeholder at all: what you type after the name is added at the end of the prompt, after a blank line.
 - `` !`command` ``: runs `command` in the session's working directory when the prompt is sent, and puts its output in its place.
 
-## Use a shortcut
+## 3. Use a shortcut
 
 1. Type `/` in the input field. Shortcuts are listed in the **Prompt Shortcuts** group.
 2. Choose one, or type its name, with or without arguments (`/review error handling`), and press **Tab** or **Enter**.
@@ -82,3 +83,5 @@ Once you choose a shortcut, the input field holds that shortcut's prompt until y
 If the shortcut sets an `agent` or `model` that differs from the one in use, a card above the input field shows the change, such as `Code → QA`. When you send the prompt, the session switches to it first and stays on it for the rest of the session, also if the prompt itself is then not sent. A new session (`/new` or `/clear`) starts on the agent and model new sessions use: the agent you last chose with `#` (or started with) and your default model.
 
 To send the prompt without switching, click **✕ Don't switch** on the card. Choosing an agent with `#` or a model with `$` yourself also replaces the card's switch. If the agent or model named in the file is not found, the card says so and the prompt is sent with the current one. An agent that is set to its own model always runs that model: if the shortcut names a different one, a notice says it was not applied and the prompt is sent on the agent's model, and the session does not keep the shortcut's model for later.
+
+---

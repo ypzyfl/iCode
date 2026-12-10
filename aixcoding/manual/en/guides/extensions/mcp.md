@@ -6,7 +6,7 @@ Before connecting an MCP server, confirm that its source is trustworthy. The ser
 
 To give agents tools written as a few Python functions, without running a server, see [Python extensions](./python-extensions.md).
 
-## Add an MCP server configuration
+## 1. Add an MCP server configuration
 
 Enter `/agents mcp` in the input field to open the current agent's "MCP" tab. Added server configurations apply only to the current agent; they are not automatically applied to other agents.
 
@@ -39,10 +39,10 @@ Next, complete the HTTP or STDIO settings according to the server's connection m
 2. Enter the server URL. The URL must begin with `http://` or `https://`.
 3. If the server requires authentication, add names and values under "Headers". Use `{{ENV_VAR}}` to reference environment variables set before starting AIxCoding-CLI, for example:
 
-   ```text
-   Name: Authorization
-   Value: Bearer {{MCP_API_TOKEN}}
-   ```
+```text
+Name: Authorization
+Value: Bearer {{MCP_API_TOKEN}}
+```
 
 4. If the current network requires this server to connect without using the system proxy, enable "Bypass proxy".
 5. Keeping TLS certificate verification enabled is recommended. To connect to a self-signed server you have confirmed is trustworthy, you can enable "Skip TLS verification". When enabled, AIxCoding-CLI does not verify the HTTPS server certificate and cannot confirm that it is connecting to the intended server.
@@ -53,11 +53,35 @@ HTTP redirects must keep the request method and stay on the same origin (scheme,
 
 1. Set "Transport" to `STDIO`.
 2. In "Command", enter the program name or path used to start the server, along with any required arguments. The TUI splits this line and saves it into the `command` and `args` fields in the agent YAML. When editing YAML by hand, put the executable in `command` and each argument in `args` as a separate item. On Windows, if `command` is `python` or `python3`, AIxCoding-CLI skips the placeholder that only offers Python from the Microsoft Store and runs the next program of that name on `PATH`. python.org's traditional installer adds no `python3`, and puts `python` on `PATH` only if you choose that when installing: otherwise write the full path of its `python.exe`.
-3. Add any environment variables the process needs. Enter values directly or use `{{ENV_VAR}}` to reference environment variables set before starting AIxCoding-CLI.
+3. Leave "Working Directory" blank to start the server in the [current session's working directory](../daily-use/workspaces.md). If the server needs to start in another folder to find its scripts or configuration, enter that folder here (`cwd` in the agent YAML).
+4. Add any environment variables the process needs. Enter values directly or use `{{ENV_VAR}}` to reference environment variables set before starting AIxCoding-CLI.
 
 An STDIO connection starts the specified program on the local machine. If the startup command downloads or runs third-party packages or scripts, confirm that their sources are trustworthy and review the relevant content first.
 
-## Configure instructions, tools, and request options
+#### Choose a working directory
+
+AIxCoding-CLI ignores leading and trailing whitespace in this field, including in YAML. A value containing only whitespace is treated as blank.
+
+| What you enter | Where the server starts |
+| --- | --- |
+| Blank | The current session's working directory |
+| `tools/mcp` | The `tools/mcp` folder inside the session's working directory |
+| `~/mcp-server` | The `mcp-server` folder inside your home folder |
+| An absolute path, such as `/opt/mcp-server` or `D:\mcp-server` | The specified folder |
+
+For example, with the session's working directory at `/work/demo`, set the server's "Working Directory" to `tools/mcp` and "Command" to `python server.py` to run `/work/demo/tools/mcp/server.py` from `/work/demo/tools/mcp`. That folder and script must already exist, and `python` must be available on `PATH`.
+
+Relative paths can use `..` to point outside the session's working directory, for example `../shared-mcp`.
+
+After you change the session's working directory with `/chdir`, a blank Working Directory setting uses the new directory, and relative paths start from it. For example, if you enter `tools/mcp` and switch from working directory A to working directory B, the server uses working directory B's `tools/mcp` folder. Locations specified with `~/` or an absolute path stay the same.
+
+If the command is a relative path such as `./bin/server`, AIxCoding-CLI looks for the program in the server's working directory. If you enter only a program name such as `python`, AIxCoding-CLI searches `PATH`.
+
+On Windows, include the slash after a drive letter in both Working Directory and the command: write `D:\server` and `D:\server\server.exe`, not `D:server` or `D:server\server.exe`.
+
+Working Directory can use `{{ENV_VAR}}` to reference environment variables set before starting AIxCoding-CLI, for example `{{MCP_HOME}}/weather`. A missing or empty variable fails that server's connection. `{{!command}}` and shell syntaxes such as `$HOME` or `%APPDATA%` are not supported; use `~/` for your home folder.
+
+## 2. Configure instructions, tools, and request options
 
 The following settings apply to both HTTP and STDIO servers.
 
@@ -70,7 +94,7 @@ The following settings apply to both HTTP and STDIO servers.
 
 - **Available Tool Scope**: Controls which server tools the agent may use. Choose "All server tools", "Only selected tools", or "No tools".
 
-When selecting "Only selected tools", enter a list of tool names separated by `,`. If you do not yet know which tool names the server provides, select "All server tools" first, then follow the steps in [Test and save](#test-and-save) to view the tool names in the connection report.
+When selecting "Only selected tools", enter a list of tool names separated by `,`. If you do not yet know which tool names the server provides, select "All server tools" first, then follow the steps in [Test and save](#3-test-and-save) to view the tool names in the connection report.
 
 ### Tool loading
 
@@ -89,7 +113,7 @@ With Claude Opus 5.5, Fable 5.1 and Sonnet 5.5, on-demand loading has a cost. Th
 - **Tool Name Prefix**: Adds a prefix to this server's tool names, joining the prefix and original name with `_`. For example, the prefix `github` displays the tool `search` as `github_search`. Use a prefix to avoid conflicts when different servers or built-in tools share the same tool name.
 - **MCP Request Timeout (seconds)**: Limits how long a single MCP request can wait. Leave blank to use the default shown in the interface.
 
-## Test and save
+## 3. Test and save
 
 1. **Enable or disable the server**: To enable an MCP server, keep "Enabled" checked at the bottom left of its configuration card. To keep the configuration but temporarily disable the server, uncheck it. A disabled server does not provide tools, prompt templates, or usage instructions to the agent.
 2. **Test the server connection**: Click "Test" at the bottom right of the server configuration card. AIxCoding-CLI attempts to connect and displays the server's identity, advertised capabilities, and usage instructions in a connection report, along with the tools and prompt templates available under the current configuration.
@@ -98,9 +122,14 @@ With Claude Opus 5.5, Fable 5.1 and Sonnet 5.5, on-demand loading has a cost. Th
 If the test fails:
 
 - For HTTP servers, check the URL, authentication headers, environment variables, and proxy and TLS settings.
-- For STDIO servers, first inspect the executable, working directory, process exit code, and tail of standard error shown in the connection error. Then check the command, arguments, and environment variables, and confirm that the command can start in the indicated working directory. AIxCoding-CLI shows only a limited amount of standard error output. For complete logs, enable logging as described in the server's documentation. Remove sensitive information such as tokens and credentials before sharing diagnostics.
+- For an STDIO working directory error, check that the path after `Working directory:` is an existing folder you can enter. If the field is blank, check the current session's working directory. Correct the path or permissions and retry.
+- For other STDIO connection errors, inspect the executable, process exit code, and standard error output when shown. Check the command, arguments, and environment variables, and confirm that the command runs in the indicated working directory.
 
-## Reconnect with /reload
+For failures while loading the agent, press **F6** to view AIxCoding-CLI's connection error logs. AIxCoding-CLI captures only a limited amount of the server's standard error output; for complete server logs, follow the server's own logging instructions. Remove tokens, credentials, and other sensitive information before sharing diagnostics.
+
+## 4. Reconnect with /reload
+
+While an agent and its local sub-agents load, matching MCP configurations share one connection attempt, including a failed attempt. The loading dialog names the sub-agent and MCP server being prepared. A failed server is not retried for each sub-agent during that load; fix the server and use `/reload` to try again. Server names and connection settings must match to share an attempt; the same address alone is not sufficient.
 
 `/reload` tries a new connection to each enabled MCP server of the current agent and its sub-agents, while the existing connections stay open. The next request uses the tools, prompt templates, and usage instructions each server now reports. Every server has its own result, so a failure on one doesn't affect the others:
 
@@ -122,7 +151,7 @@ Two results are normal:
 
 Saving in the settings or agent dialogs doesn't force a reconnect: a server whose configuration didn't change keeps its connection.
 
-## Verify MCP tool calls
+## 5. Verify MCP tool calls
 
 Close the agent configuration window and submit a low-risk task that needs one of the server's tools. For example, if the server provides a read-only search tool, ask the agent to search for a specific piece of data.
 
@@ -131,3 +160,5 @@ The conversation should show the corresponding MCP tool call card and return dat
 If a tool returns an image, audio clip, or file that AIxCoding-CLI can't decode, the agent receives a short note in place of that item, along with the rest of the result. A link the tool returns reaches the agent as text (its name, address, and description).
 
 If the connection test succeeds but tools are unavailable in the conversation, check that the server is enabled, that the tools appear in the connection report, and that they are included in "Available Tool Scope".
+
+---
