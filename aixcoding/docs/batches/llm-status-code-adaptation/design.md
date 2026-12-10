@@ -2,8 +2,8 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-03
-- 确认意见：追认 v1.8（RUNNING 放行帧、排队帧原样透传、重试卡片让位）及登记表后 5 个 TUI 上游点；裁决见文末 B 节（未知 408 保守不重试、terminal_queue_rejection 保留、reference 追认入库、同键以网关为准不变）；2026-12-07 复核追认 v1.9 A3 的上游改动（event_handlers.py::on_queue_status 内可重试拒绝守卫 + verdict_for 导入）：该改动落盘早于签认日期，属事后补签，内容与实施一致
+- 确认日期：2026-12-10
+- 确认意见：追认 v1.8（RUNNING 放行帧、排队帧原样透传、重试卡片让位）及登记表后 5 个 TUI 上游点；裁决见文末 B 节（未知 408 保守不重试、terminal_queue_rejection 保留、reference 追认入库、同键以网关为准不变）；2026-12-07 复核追认 v1.9 A3 的上游改动（event_handlers.py::on_queue_status 内可重试拒绝守卫 + verdict_for 导入）：该改动落盘早于签认日期，属事后补签，内容与实施一致；确认 v1.10 残余修复：可重试排队拒绝保留重试卡，但清除排队横幅与取消排队按钮；批准 event_handlers.py +2 行改动。
 
 ## 方案概述
 
@@ -86,7 +86,7 @@ src/chrys/service/aixcoding/gateway_status/
 | `src/chrys/foundation/errors/facts.py`    | `failure_facts()` 构建前 duck-read 异常的 `aixcoding_gateway_failure` 属性（`getattr` + 形状校验 + 全吞错），命中则填 `status_code`（统一码）与两个新字段                                 | +8   | 读取块 1 处   |
 | `src/chrys/app/acp/errors.py`             | `failure_fields()` 透出 `httpStatus`（数值统一码，取 `status_code`）、`providerCode`（`err_code`）、`requestId`（`trace_id`）；缺失字段不发（对齐桌面 `acpRequestErrorDetails` 的可选读取） | +10  | 字段组装处 1 处 |
 | `tests/architecture/trajectory_wait_manifest.json` | 生成物刷新（2026-11-30 增补）：guard 网关分支新增 `await _notify` 使 wait 清单重开（3 条行号漂移 + 1 条新增），按 AGENTS.md"随变更刷新生成物"义务再生成；新增条目沿用既有 `_notify` 委托条目的 unresolved 规则，逐条复核后确认无既有规则需回填 | 再生成 | 无（生成物，无标记） |
-| `src/chrys/app/tui/screens/main/event_handlers.py` | `on_queue_status` 新增可重试拒绝守卫（v1.9 增补 A3，2026-12-03 签认）：`event.rejected` 经 `gateway_status.codes.verdict_for` 判定为可重试（QUEUE_FULL 等）时直接返回——重试请求没排上队，撤卡会与紧随 `on_retry` 的重挂卡相冲；终态拒绝维持既有撤卡行为。注意：QUEUE_FULL 分支新增 `await _notify` 预期同样重开 wait 清单，生成物随实施刷新 | +6 | 守卫块 1 处 |
+| `src/chrys/app/tui/screens/main/event_handlers.py` | `on_queue_status` 可重试拒绝守卫（v1.9 增补 A3，2026-12-03 签认）：`event.rejected` 经 `gateway_status.codes.verdict_for` 判定为可重试时保留重试卡。**v1.10 残余修复（2026-12-10，责任人已签认）**：不再直接返回，先调用 `show_queue_status(-1, 0)` 清除已失效的排队横幅与取消按钮，再返回；终态拒绝维持既有撤卡行为。预计 +2 行 | +6（v1.9）；v1.10 +2 | 守卫块 1 处 |
 
 **R1 自查（必答）**：业务逻辑（识别/映射/翻译/日志）已全部外置到定制模块 `gateway_status/` 与  
 `llm_queue/` 扩展；上游三点均为"字段载体 + 透出"最小接线。三点无法再集中：`FailureFacts` 由  
@@ -449,3 +449,32 @@ v1.6 口径，本次不改）。
   回退属契约收缩、需桌面端知悉。③ 不约束未来工作模式。④ 不新增对上游非公开行为的依赖（假设节为现状锁定）。
 - → **A3 与 v1.8 A2 同档（wire 词表变更按判定应出 ADR），呈请责任人裁决**（建议不出：由本节 A3 与
   wire 交接文档承载，与 v1.8 先例一致）；A1 / A2 维持不出。
+
+## 增补（v1.10，2026-12-10 责任人签认；8 位错误码适配残余修复）
+
+**背景**：v1.9 为避免重试卡闪烁，让可重试排队拒绝直接返回，却保留了此前已经显示的队首横幅。
+`S00QQ001 / QUEUE_FULL` 与 `S00QQ002 / QUEUE_TIMEOUT` 均会触发该分支，导致错误重试卡与
+“已排到队首 / 取消排队”同时展示；拒绝后请求已不在队列，横幅与按钮均属失效状态。
+
+**修复规则**：同一次请求的展示状态互斥——正在排队时只展示排队信息；排队被拒绝后只展示重试卡；
+下次真实排队帧到达时撤下重试卡并恢复排队信息。
+
+**实现**：`event_handlers.py::on_queue_status` 的可重试拒绝分支先执行
+`self._ui().show_queue_status(-1, 0)`，再返回。该调用经既有 presenter / view adapter 将
+`WaitingRow._queue_note` 清空，并同步隐藏取消排队按钮；不调用 `drop_retry_note()`，保留重试卡，
+避免撤卡后立即重挂造成闪烁。真实排队帧仍走既有“先撤重试卡、再展示排队”分支。
+
+**R1 / R2**：不新增定制模块或上游文件，只在已登记的上游守卫块增加一条既有视图调用；
+符合少而集中的最小接线。R2 变化仅涉及既有 `event_handlers.py` 行的语义修正，预计 +2 行，
+沿用该文件既有 `AIxCoding llm-status-code-adaptation` 标记归属。
+
+**备选与裁决**：只改组件层、在重试卡存在时强制隐藏排队横幅，会掩盖后端未清理的状态，且取消按钮
+仍可能残留，否决；把 `S00QQ002` 改回终态会改变已签统一码重试策略，否决。采纳清理排队状态、
+保留重试卡的最小修复。
+
+**测试**：覆盖 `S00QQ001 / QUEUE_FULL` 与 `S00QQ002 / QUEUE_TIMEOUT` 的 handler 行为，断言不撤
+重试卡、调用 `show_queue_status(-1, 0)`；覆盖真实 `WaitingRow.set_queue_note("")` 时取消按钮隐藏；
+覆盖后续真实排队帧恢复“撤重试卡 + 展示排队”的既有链路。
+
+**ADR 判定**：不改变 wire 契约、重试策略或对外数据结构，无新增否决备选所需的长期决策；
+不出 ADR。本节由责任人签认后替代 v1.9“可重试拒绝不清横幅”的旧展示规则。

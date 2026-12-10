@@ -75,8 +75,18 @@
 | QUEUE_FULL 收到即推（2026-12-03 裁决） | 扩展 `test_queue_full_translates_but_stays_retryable`：on_status 先收到 `rejected=QUEUE_FULL` 事件（raw body / message / traceId 齐）再 raise |
 | QUEUE_TIMEOUT 收到即推保持 | 既有推送用例原样跑绿即锁定（`test_model_queue_frames.py` 既有 QUEUE_TIMEOUT 通知断言） |
 | ACP 拒绝透传（QUEUE_FULL 载荷） | `test_queue_notify.py` 新增：rejected=QUEUE_FULL → payload 含 `status=QUEUE_FULL` + raw spread + sessionId/requestId，不去重（每次尝试各推） |
-| TUI 可重试拒绝不撤卡 | handler 级真实 `on_queue_status` + 替身 UI：rejected=QUEUE_FULL → 撤卡/清横幅均未调用；rejected=QUEUE_TIMEOUT → 既有撤卡行为 |
+| TUI 可重试拒绝不撤卡（v1.9 原始口径） | handler 级真实 `on_queue_status` + 替身 UI：rejected=QUEUE_FULL → 不撤重试卡；v1.10 起同时要求清横幅（见下节） |
 | 收到即推的时序 | 同一失败内 `GatewayQueueStatus`（rejected）先于 `InvocationRetryAttempt`（真实 guard，wire 策略桩记录次序） |
 | 既有行文案不回归 | 既有用例原样跑绿（时间字段为追加式，子串断言不破——§既有测试更新说明 同口径） |
 | 追加（2026-12-07，PR #162 F2）：未武装 tracker 链路下 guard 自身首帧/放行行也带时间 | `test_guard_lines_stamp_the_first_frame_and_release`（无 `on_status` 直喂 guard，两行 `接收时间=` 可解析且带时区） |
 | 追加（2026-12-07，PR #162 F1）：未知拒绝码不保留卡片/横幅 | `test_unknown_refusal_retires_the_card_instead_of_keeping_it`；`QUEUE_FULL` / `QUEUE_TIMEOUT` 两例锁定既有分支不变 |
+
+## 覆盖矩阵（v1.10，2026-12-10 责任人已签认）
+
+| 验收标准 | 用例 |
+|---|---|
+| `S00QQ001 / QUEUE_FULL` 拒绝后保留重试卡、清除排队状态 | handler 级真实 `on_queue_status`：断言不调用 `drop_retry_note`，调用 `show_queue_status(-1, 0)` |
+| `S00QQ002 / QUEUE_TIMEOUT` 拒绝后保留重试卡、清除排队状态 | 同上，参数化统一码与 legacy 拒绝码 |
+| 清空排队文案时隐藏“取消排队”按钮 | 真实 `WaitingRow.set_queue_note("")`：`queue_note == ""` 且取消按钮 `display` 为 False |
+| 后续真实排队帧恢复互斥展示 | 既有 handler 链路：先 `drop_retry_note()`，再以新 position 调用 `show_queue_status` |
+| 终态拒绝与未知码既有行为不回归 | 既有 `test_unknown_refusal_retires_the_card_instead_of_keeping_it` 等用例保持通过 |

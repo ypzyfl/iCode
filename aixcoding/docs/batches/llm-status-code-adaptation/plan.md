@@ -4,6 +4,10 @@
 
 ## 状态
 
+**2026-12-10：8 位错误码适配残余修复（v1.10，责任人已签认并实施）**——责任人裁决不新开管线，归入本批次。
+design v1.10 / requirements / test-plan 已落盘：可重试排队拒绝保留重试卡，但清除失效排队横幅与取消按钮。
+已实施上游 +2 行修复及回归测试；针对性回归 46 passed，最终门禁结果见 verification.md。
+
 **2026-12-03：新需求进入并获裁决（排队帧时间落盘 + 排队拒绝收到即推）**——分支 `feat/queue_datelog_disk`（责任人指令创建）。
 已呈开工判定单；责任人同日裁决：**QUEUE_TIMEOUT 与 QUEUE_FULL 收到即经 ACP 推送桌面端**（否则桌面拿不到状态会误判卡死）。
 按裁决起草 v1.9：requirements / design 增补节 / test-plan / 本清单；**责任人已签认 design v1.9（2026-12-03，确认日期落盘）**，
@@ -41,6 +45,9 @@ design.md 的 v1.8 增补节与新 ADR 已备好，**待责任人重签后才开
 - [x] 带外 HTTP 错误观察增补（方案 A，口头批准）：`gateway_status/outband.py` + 启动任务接线
       + `get_http_policy` 导出 + 8 个锚定测试；21 passed / ruff / ty 三平台 / --strict 全绿
 - [x] 守卫测试更新（PR #153 三个"默认零触碰拦截"守卫按新契约反转，见 verification.md §10）
+- [x] **v1.10** 责任人签认 design.md 增补节与 R2 语义修正（2026-12-10）
+- [x] **v1.10** 实施 `on_queue_status` 清理排队状态、保留重试卡（上游 +2 行）
+- [x] **v1.10** 补 QUEUE_FULL / QUEUE_TIMEOUT / 取消按钮显隐 / 重新入队回归测试
 - [ ] 带外观察增补的提交推送（逐条授权）
 - [ ] PR #157 CI 全量复核（govern 修复后的重跑结果）
 - [ ] `desktop-integration.md` 随 PR 交付，桌面团队对接确认（零改动）
