@@ -1,0 +1,579 @@
+name: Windows ARM64 offline build validation
+
+on:
+  push:
+    branches: [feat/windows-arm64-offline-validation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-arm64-offline-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: 73ad3d447ebb8d9662f24cc3cec1c43ce93dbc61
+  PYTHON_BUILD_STANDALONE_RELEASE: "20261026"
+  PYAPP_VERSION: "0.29.0"
+  VCPKG_COMMIT: e182cb4dd2df2ab02f66a1aabd5f35bbdc9522c7
+  TARGET: aarch64-pc-windows-msvc
+  TRIPLET: arm64-windows-static-md
+  UV_NO_PROGRESS: "1"
+  UV_COLOR: never
+
+jobs:
+  wheel:
+    name: Build shared project wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      - name: Build once for both runners
+        run: |
+          ./scripts/fetch_rg.sh --all
+          uv build --wheel
+          cd dist
+          sha256sum icode_tui-*.whl | tee wheel.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validation-wheel-${{ github.run_attempt }}
+          path: |
+            dist/icode_tui-*.whl
+            dist/wheel.sha256
+          if-no-files-found: error
+
+  cold:
+    name: Cold ARM64 build
+    needs: wheel
+    runs-on: windows-11-arm
+    timeout-minutes: 150
+    env:
+      PHASE: cold
+    outputs:
+      isolate-grpcio: ${{ steps.grpc-evidence.outputs.isolate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+          path: source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: validation-wheel-${{ github.run_attempt }}
+          path: wheel
+      - &resolve-fixed-inputs-and-cache-locations
+        name: Resolve fixed inputs and cache locations
+        id: inputs
+        shell: pwsh
+        env:
+          INPUT_HASH: ${{ hashFiles('source/.python-version', 'source/uv.lock', 'source/scripts/offline_build_constraints.txt') }}
+        run: |
+          if (!$env:ImageVersion -or !$env:INPUT_HASH) { throw "Missing runner image or source hashes" }
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') {
+            throw "Expected a native Windows ARM64 runner"
+          }
+          $uvCache = Join-Path (Split-Path $env:RUNNER_TEMP -Qualifier) "\uv"
+          $vcpkgCache = Join-Path $env:RUNNER_TEMP "validation-vcpkg-cache"
+          $python = (Get-Content -Raw source/.python-version).Trim()
+          if ($python -notmatch '^3\.\d+\.\d+$') { throw "Invalid CPython pin: $python" }
+          New-Item -ItemType Directory -Force $vcpkgCache, evidence | Out-Null
+          "UV_CACHE_DIR=$uvCache" >> $env:GITHUB_ENV
+          "VCPKG_BINARY_SOURCES=clear;files,$vcpkgCache,readwrite" >> $env:GITHUB_ENV
+          "CPYTHON_VERSION=$python" >> $env:GITHUB_ENV
+          "CPYTHON_URL=https://github.com/astral-sh/python-build-standalone/releases/download/$env:PYTHON_BUILD_STANDALONE_RELEASE/cpython-$python+$env:PYTHON_BUILD_STANDALONE_RELEASE-$env:TARGET-install_only_stripped.tar.gz" >> $env:GITHUB_ENV
+          "uv=$uvCache" >> $env:GITHUB_OUTPUT
+          "vcpkg=$vcpkgCache" >> $env:GITHUB_OUTPUT
+          "key=arm64-validation-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:ImageVersion-$python-$env:INPUT_HASH-$env:VCPKG_COMMIT-$env:TRIPLET" >> $env:GITHUB_OUTPUT
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        with:
+          toolchain: stable
+          targets: ${{ env.TARGET }}
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.7"
+          enable-cache: false
+          cache-local-path: ${{ steps.inputs.outputs.uv }}
+      - &record-runner-compiler-and-wheel-identity
+        name: Record runner, compiler and wheel identity
+        shell: pwsh
+        run: |
+          $wheels = @(Get-ChildItem wheel -Filter 'icode_tui-*.whl' -File)
+          if ($wheels.Count -ne 1) { throw "Expected one project wheel" }
+          $actualHash = (Get-FileHash $wheels[0].FullName -Algorithm SHA256).Hash
+          $expectedHash = ((Get-Content -Raw wheel/wheel.sha256).Trim() -split '\s+')[0]
+          if ($actualHash -ne $expectedHash) { throw "Project wheel checksum mismatch" }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          if (!$vs) { throw "MSVC installation not found" }
+          $compilers = @(Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Filter cl.exe -Recurse |
+            Where-Object { $_.Directory.Name -eq 'arm64' } |
+            ForEach-Object { "$($_.Directory.Parent.Name) $($_.VersionInfo.FileVersion)" } |
+            Sort-Object -Unique)
+          if (!$compilers) { throw "ARM64 MSVC compiler not found" }
+          [ordered]@{
+            source = $env:SOURCE_SHA
+            image = $env:ImageVersion
+            image_os = $env:ImageOS
+            msvc = $compilers
+            rust = @(rustc --version --verbose)
+            uv = (uv --version)
+            python = $env:CPYTHON_VERSION
+            wheel = (Get-Content -Raw wheel/wheel.sha256).Trim()
+          } | ConvertTo-Json | Set-Content evidence/inputs.json
+          Get-Content evidence/inputs.json
+      - name: Fetch cold input record
+        if: env.PHASE != 'cold'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cold-evidence-${{ github.run_attempt }}
+          path: cold-evidence
+      - &compare-fixed-inputs
+        name: Compare fixed inputs
+        if: env.PHASE != 'cold'
+        shell: bash
+        run: diff -u cold-evidence/inputs.json evidence/inputs.json
+      - &start-cache-restore-timer
+        name: Start cache restore timer
+        if: env.PHASE != 'grpcio'
+        id: cache-start
+        shell: bash
+        run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - name: Restore uv cache
+        if: env.PHASE != 'grpcio'
+        id: uv-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.uv }}
+          key: ${{ steps.inputs.outputs.key }}-uv
+      - name: Restore OpenSSL binary cache
+        if: env.PHASE != 'grpcio'
+        id: vcpkg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.vcpkg }}
+          key: ${{ steps.inputs.outputs.key }}-vcpkg
+      - &record-and-check-cache-hits
+        name: Record and check cache hits
+        if: env.PHASE != 'grpcio'
+        shell: bash
+        env:
+          CACHE_START: ${{ steps.cache-start.outputs.epoch }}
+          UV_HIT: ${{ steps.uv-cache.outputs.cache-hit }}
+          VCPKG_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+        run: |
+          printf 'restore\t%s\n' "$(( $(date +%s) - CACHE_START ))" | tee -a evidence/times.tsv
+          printf 'uv=%s\nvcpkg=%s\n' "$UV_HIT" "$VCPKG_HIT" | tee evidence/cache-hits.txt
+          if [[ "$PHASE" == cold ]]; then
+            [[ "$UV_HIT" != true && "$VCPKG_HIT" != true ]]
+          else
+            [[ "$UV_HIT" == true && "$VCPKG_HIT" == true ]]
+          fi
+      - &prepare-pinned-openssl
+        name: Prepare pinned OpenSSL
+        shell: pwsh
+        run: |
+          $timer = [System.Diagnostics.Stopwatch]::StartNew()
+          $vcpkg = Join-Path $env:RUNNER_TEMP "validation-vcpkg"
+          git init --quiet $vcpkg
+          if ($LASTEXITCODE -ne 0) { throw "git init failed" }
+          git -C $vcpkg fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git $env:VCPKG_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg fetch failed" }
+          git -C $vcpkg checkout --quiet FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg checkout failed" }
+          & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
+          & "$vcpkg\vcpkg.exe" install "--vcpkg-root=$vcpkg" "openssl:$env:TRIPLET" |
+            Tee-Object -FilePath evidence/vcpkg.log
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed" }
+          "OPENSSL_DIR=$(Join-Path $vcpkg "installed\$env:TRIPLET")" >> $env:GITHUB_ENV
+          "OPENSSL_STATIC=1" >> $env:GITHUB_ENV
+          "openssl$([char]9)$([int]$timer.Elapsed.TotalSeconds)" >> evidence/times.tsv
+      - &run-the-original-offline-build-with-verbose-dependency-logs
+        name: Run the original offline build with verbose dependency logs
+        if: env.PHASE != 'grpcio'
+        shell: bash
+        timeout-minutes: 105
+        run: |
+          start=$SECONDS
+          output="$PWD/offline-dist.tar.gz"
+          wheel=("$PWD"/wheel/icode_tui-*.whl)
+          [[ "${#wheel[@]}" == 1 && -f "${wheel[0]}" ]]
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          copy="$temp/validation-source"
+          mkdir "$copy"
+          git -C source archive HEAD | tar x -C "$copy"
+          cd "$copy"
+          uv run --no-project --python "$CPYTHON_VERSION" python - <<'PY'
+          from pathlib import Path
+
+          path = Path("scripts/build_offline_dist.sh")
+          script = path.read_text(encoding="utf-8")
+          original = 'uv pip install "${INSTALL_ARGS[@]}" -r "$(native_path "$REQUIREMENTS")" --quiet'
+          if script.count(original) != 1:
+              raise SystemExit("Expected exactly one matching locked dependency install")
+          instrumented = original.removesuffix(" --quiet").replace("uv pip", "uv -vv pip", 1)
+          path.write_text(script.replace(original, instrumented, 1), encoding="utf-8", newline="\n")
+          print(f"Original: {original}\nInstrumented: {instrumented}")
+          PY
+          cd "$GITHUB_WORKSPACE"
+          set +e
+          bash "$copy/scripts/build_offline_dist.sh" \
+            --dist-url "$CPYTHON_URL" --wheel "${wheel[0]}" --output "$output" 2>&1 |
+            awk '{ print systime() "\t" $0; fflush() }' | tee evidence/offline-build.log
+          status=("${PIPESTATUS[@]}")
+          set -e
+          printf 'offline_distribution\t%s\n' "$(( SECONDS - start ))" >> evidence/times.tsv
+          printf 'dependency_script=%s\ntimestamp=%s\nlog_capture=%s\n' "${status[@]}" | tee evidence/build-exit.txt
+          (( status[0] == 0 && status[1] == 0 && status[2] == 0 ))
+          awk '
+            /==> Installing dependencies \(source builds permitted\)/ { start = $1 }
+            /==> Installing chrys/ { done = $1 }
+            END {
+              if (!start || !done || done < start) exit 1
+              printf "dependencies\t%d\n", done - start
+            }
+          ' evidence/offline-build.log >> evidence/times.tsv
+      - &check-whether-grpcio-compiler-evidence-needs-a-separate-run
+        name: Check whether grpcio compiler evidence needs a separate run
+        if: env.PHASE == 'cold' && always()
+        id: grpc-evidence
+        shell: bash
+        run: |
+          isolate=true
+          if [[ -f evidence/offline-build.log ]] && awk '
+            /Building grpcio==/ { began = $1 }
+            /Built grpcio==/ { ended = $1 }
+            { gsub(/\\/, "/", $0) }
+            /cl(\.exe)?[[:space:]].*(src\/(core|cpp)\/|grpc_wrap\.cc)/ && began && !ended {
+              if (!first_compile) first_compile = $1
+              last_compile = $1
+            }
+            /==> Installing chrys/ { install_finished = 1 }
+            END { exit !(install_finished && began && ended >= last_compile && last_compile > first_compile && first_compile >= began) }
+          ' evidence/offline-build.log; then
+            isolate=false
+          fi
+          echo "isolate=$isolate" >> "$GITHUB_OUTPUT"
+      - &isolate-the-hash-locked-grpcio-build
+        name: Isolate the hash-locked grpcio build
+        if: env.PHASE == 'grpcio'
+        shell: bash
+        timeout-minutes: 105
+        run: |
+          start=$SECONDS
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          mkdir "$temp/grpc-python"
+          curl -fsSL "$CPYTHON_URL" | tar xz -C "$temp/grpc-python"
+          python="$temp/grpc-python/python/python.exe"
+          requirements="$temp/grpc-requirements.txt"
+          (
+            cd source
+            uv export --locked --no-dev --no-emit-project --format requirements-txt --quiet
+          ) > "$requirements"
+          locked="$temp/grpcio.txt"
+          "$python" - "$(cygpath -w "$requirements")" "$(cygpath -w "$locked")" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          requirements, target = map(Path, sys.argv[1:])
+          text = requirements.read_text(encoding="utf-8")
+          matches = re.findall(r"^grpcio==[^\n]+(?:\n[ \t]+--hash=[^\n]+)*", text, re.MULTILINE)
+          if len(matches) != 1 or "--hash=sha256:" not in matches[0]:
+              raise SystemExit("Expected exactly one hash-locked grpcio requirement")
+          target.write_text(matches[0] + "\n", encoding="utf-8")
+          PY
+          set +e
+          uv -vv pip install --python "$(cygpath -w "$python")" --no-deps --require-hashes \
+            --build-constraints "$(cygpath -w "$PWD/source/scripts/offline_build_constraints.txt")" \
+            -r "$(cygpath -w "$locked")" 2>&1 | awk '{ print systime() "\t" $0; fflush() }' | tee evidence/grpcio.log
+          status=("${PIPESTATUS[@]}")
+          set -e
+          printf 'grpcio_isolated\t%s\n' "$(( SECONDS - start ))" >> evidence/times.tsv
+          printf 'grpcio_install=%s\ntimestamp=%s\nlog_capture=%s\n' "${status[@]}" | tee evidence/build-exit.txt
+          (( status[0] == 0 && status[1] == 0 && status[2] == 0 ))
+      - &build-arm64-pyapp-executable
+        name: Build ARM64 PyApp executable
+        if: env.PHASE != 'grpcio'
+        shell: bash
+        env:
+          PYAPP_PROJECT_NAME: chrys
+          PYAPP_EXEC_SPEC: "chrys.app.cli.app:pyapp_main"
+          PYAPP_SELF_COMMAND: none
+          PYAPP_PASS_LOCATION: "true"
+          PYAPP_FULL_ISOLATION: "true"
+          PYAPP_SKIP_INSTALL: "true"
+          PYAPP_DISTRIBUTION_PATH_PREFIX: python
+          PYAPP_DISTRIBUTION_PYTHON_PATH: python.exe
+          PYAPP_DISTRIBUTION_SITE_PACKAGES_PATH: Lib/site-packages
+        run: |
+          start=$SECONDS
+          curl -fsSL "https://github.com/ofek/pyapp/releases/download/v$PYAPP_VERSION/source.tar.gz" | tar xz
+          wheel=(wheel/icode_tui-*.whl)
+          version=$(basename "${wheel[0]}")
+          version="${version#icode_tui-}"
+          export PYAPP_PROJECT_VERSION="${version%%-*}"
+          export PYAPP_PYTHON_VERSION="${CPYTHON_VERSION%.*}"
+          # Use a path relative to the Cargo project, as in the release build.
+          mv offline-dist.tar.gz "pyapp-v$PYAPP_VERSION/"
+          export PYAPP_DISTRIBUTION_PATH=offline-dist.tar.gz
+          (
+            cd "pyapp-v$PYAPP_VERSION"
+            cargo build --locked --release --target "$TARGET"
+            cp "target/$TARGET/release/pyapp.exe" ../aixcoding-cli.exe
+          )
+          printf 'binary\t%s\n' "$(( SECONDS - start ))" >> evidence/times.tsv
+      - &test-first-and-second-launch-with-offline-installation-settings
+        name: Test first and second launch with offline installation settings
+        if: env.PHASE != 'grpcio'
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          HTTP_PROXY: http://127.0.0.1:1
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ""
+          UV_OFFLINE: "1"
+          PIP_NO_INDEX: "1"
+        run: |
+          $timer = [System.Diagnostics.Stopwatch]::StartNew()
+          $env:PYAPP_INSTALL_DIR_CHRYS = Join-Path $env:RUNNER_TEMP "validation-app"
+          $exe = (Resolve-Path ./aixcoding-cli.exe).Path
+          $ruleName = "ARM64 offline validation $env:GITHUB_RUN_ID $env:GITHUB_JOB"
+          try {
+            $python = Join-Path $env:PYAPP_INSTALL_DIR_CHRYS 'python\python.exe'
+            foreach ($program in @($exe, $python)) {
+              New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -Action Block -Program $program | Out-Null
+            }
+            & $exe --version
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $python -PathType Leaf)) { throw "Offline first launch failed" }
+            & $exe --version
+            if ($LASTEXITCODE -ne 0) { throw "Offline second launch failed" }
+            & $exe acp --help | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Offline ACP help failed" }
+          } finally {
+            Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
+          }
+          "offline_smoke$([char]9)$([int]$timer.Elapsed.TotalSeconds)" >> evidence/times.tsv
+          Get-FileHash $exe | Format-List | Out-String | Set-Content evidence/executable-sha256.txt
+      - name: Save uv cache after a successful cold build
+        if: env.PHASE == 'cold'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.uv }}
+          key: ${{ steps.inputs.outputs.key }}-uv
+      - name: Save OpenSSL binary cache after a successful cold build
+        if: env.PHASE == 'cold'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.vcpkg }}
+          key: ${{ steps.inputs.outputs.key }}-vcpkg
+      - &report-wall-clock-measurements
+        name: Report wall-clock measurements
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f evidence/times.tsv ]]; then
+            {
+              echo "### $PHASE build"
+              echo '| Phase | Seconds |'
+              echo '| --- | ---: |'
+              awk -F '\t' '{print "| " $1 " | " $2 " |"}' evidence/times.tsv
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - &compare-cold-and-warm-measurements
+        name: Compare cold and warm measurements
+        if: env.PHASE == 'warm'
+        shell: bash
+        run: |
+          awk -F '\t' '
+            FNR == NR { cold[$1] = $2; order[++count] = $1; next }
+            { warm[$1] = $2 }
+            END {
+              print "### Cold vs. warm stage times (cache reuse pending log review)"
+              print "| Phase | Cold s | Warm s | Saved s | Saved % |"
+              print "| --- | ---: | ---: | ---: | ---: |"
+              for (i = 1; i <= count; i++) {
+                phase = order[i]
+                if (!(phase in warm)) { failed = 1; continue }
+                saved = cold[phase] - warm[phase]
+                percent = cold[phase] ? sprintf("%.1f%%", 100 * saved / cold[phase]) : "n/a"
+                printf "| %s | %d | %d | %d | %s |\n", phase, cold[phase], warm[phase], saved, percent
+              }
+              exit failed
+            }
+          ' cold-evidence/times.tsv evidence/times.tsv >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.PHASE }}-evidence-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: warn
+
+  warm:
+    name: Warm ARM64 build
+    needs: [wheel, cold]
+    runs-on: windows-11-arm
+    timeout-minutes: 150
+    env:
+      PHASE: warm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+          path: source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: validation-wheel-${{ github.run_attempt }}
+          path: wheel
+      - *resolve-fixed-inputs-and-cache-locations
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        with:
+          toolchain: stable
+          targets: ${{ env.TARGET }}
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.7"
+          enable-cache: false
+          cache-local-path: ${{ steps.inputs.outputs.uv }}
+      - *record-runner-compiler-and-wheel-identity
+      - name: Fetch cold input record
+        if: env.PHASE != 'cold'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cold-evidence-${{ github.run_attempt }}
+          path: cold-evidence
+      - *compare-fixed-inputs
+      - *start-cache-restore-timer
+      - name: Restore uv cache
+        if: env.PHASE != 'grpcio'
+        id: uv-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.uv }}
+          key: ${{ steps.inputs.outputs.key }}-uv
+      - name: Restore OpenSSL binary cache
+        if: env.PHASE != 'grpcio'
+        id: vcpkg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.vcpkg }}
+          key: ${{ steps.inputs.outputs.key }}-vcpkg
+      - *record-and-check-cache-hits
+      - *prepare-pinned-openssl
+      - *run-the-original-offline-build-with-verbose-dependency-logs
+      - *check-whether-grpcio-compiler-evidence-needs-a-separate-run
+      - *isolate-the-hash-locked-grpcio-build
+      - *build-arm64-pyapp-executable
+      - *test-first-and-second-launch-with-offline-installation-settings
+      - name: Save uv cache after a successful cold build
+        if: env.PHASE == 'cold'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.uv }}
+          key: ${{ steps.inputs.outputs.key }}-uv
+      - name: Save OpenSSL binary cache after a successful cold build
+        if: env.PHASE == 'cold'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.vcpkg }}
+          key: ${{ steps.inputs.outputs.key }}-vcpkg
+      - *report-wall-clock-measurements
+      - *compare-cold-and-warm-measurements
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.PHASE }}-evidence-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: warn
+
+  grpcio:
+    name: Isolated grpcio source build
+    # Leave the measurement runners uncontended. This job never restores their caches.
+    needs: [wheel, cold, warm]
+    if: ${{ !cancelled() && needs.wheel.result == 'success' && needs.cold.outputs.isolate-grpcio == 'true' }}
+    runs-on: windows-11-arm
+    timeout-minutes: 130
+    env:
+      PHASE: grpcio
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+          path: source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: validation-wheel-${{ github.run_attempt }}
+          path: wheel
+      - *resolve-fixed-inputs-and-cache-locations
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        with:
+          toolchain: stable
+          targets: ${{ env.TARGET }}
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.7"
+          enable-cache: false
+          cache-local-path: ${{ steps.inputs.outputs.uv }}
+      - *record-runner-compiler-and-wheel-identity
+      - name: Fetch cold input record
+        if: env.PHASE != 'cold'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cold-evidence-${{ github.run_attempt }}
+          path: cold-evidence
+      - *compare-fixed-inputs
+      - *start-cache-restore-timer
+      - name: Restore uv cache
+        if: env.PHASE != 'grpcio'
+        id: uv-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.uv }}
+          key: ${{ steps.inputs.outputs.key }}-uv
+      - name: Restore OpenSSL binary cache
+        if: env.PHASE != 'grpcio'
+        id: vcpkg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.vcpkg }}
+          key: ${{ steps.inputs.outputs.key }}-vcpkg
+      - *record-and-check-cache-hits
+      - *prepare-pinned-openssl
+      - *run-the-original-offline-build-with-verbose-dependency-logs
+      - *check-whether-grpcio-compiler-evidence-needs-a-separate-run
+      - *isolate-the-hash-locked-grpcio-build
+      - *build-arm64-pyapp-executable
+      - *test-first-and-second-launch-with-offline-installation-settings
+      - name: Save uv cache after a successful cold build
+        if: env.PHASE == 'cold'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.uv }}
+          key: ${{ steps.inputs.outputs.key }}-uv
+      - name: Save OpenSSL binary cache after a successful cold build
+        if: env.PHASE == 'cold'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.inputs.outputs.vcpkg }}
+          key: ${{ steps.inputs.outputs.key }}-vcpkg
+      - *report-wall-clock-measurements
+      - *compare-cold-and-warm-measurements
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.PHASE }}-evidence-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: warn
