@@ -17,8 +17,9 @@ from typing import Final
 CARRIER_ATTRIBUTE: Final = "aixcoding_gateway_failure"
 """The attribute a translated exception carries its :class:`GatewayFailure` under.
 
-Read by ``chrys.foundation.errors.facts.failure_facts`` (upstream wiring) and
-nothing else; renaming it is an R2-worthy change, not a refactor.
+Read by ``chrys.foundation.errors.facts.failure_facts`` and
+``chrys.foundation.errors.classify.classify_error`` (upstream wiring); renaming
+it is an R2-worthy change, not a refactor.
 """
 
 
@@ -31,13 +32,15 @@ class GatewayFailure:
     legacy errCode (``providerCode`` on the wire) and stays empty when the scene
     has none; ``unified_code`` is the 8-digit ``S00…`` code (``errorCode`` on the
     wire); ``trace_id`` is the gateway's traceId when the failure body named one
-    (``requestId``).
+    (``requestId``); ``retryable`` is the gateway verdict for the classifier's
+    upstream hook, or ``None`` when no verdict is available.
     """
 
     status: int | None
     err_code: str
     trace_id: str | None = None
     unified_code: str | None = None
+    retryable: bool | None = None
 
 
 def attach(exc: BaseException, failure: GatewayFailure) -> None:

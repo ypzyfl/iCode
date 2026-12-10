@@ -7,15 +7,17 @@ domain + three digits) while keeping the legacy errCode, the numeric status and
 the client-facing message unchanged. The table below is the client-side mirror
 of that contract; batch decisions live in the v2 design.
 
-Two indexes over one row set, so the two vocabularies can never disagree:
+The unified table and the frozen v1 table are deliberately separate:
 
-- ``_BY_UNIFIED``: ``S00…`` → verdict; the authoritative table.
-- ``_BY_LEGACY``: legacy errCode → verdict, kept exactly as the v1 table had it
-  (an old-format frame must classify byte-for-byte as before).
+- ``_BY_UNIFIED``: ``S00…`` → verdict; the authoritative current table.
+- ``_V1_VERDICTS``: legacy errCode → verdict, kept exactly as the v1 table had it
+  (an old-format frame must classify byte-for-byte as before). The reverse
+  legacy-to-unified index is derived from the current table's canonical rows.
 
 Transparent codes (``S00UM…`` / ``S00UN…``) are matched by prefix: the tail is
 the model's own error code or the nginx HTTP status, so they cannot be
-enumerated.
+enumerated. Every ``S00…`` code shares one retry policy: the ``S00R`` family is
+terminal and every other unified code is retryable.
 
 An 8-digit code the spec adds later that is missing here degrades to the numeric
 status's coarse kind instead of vanishing into ``unknown``.
@@ -59,14 +61,23 @@ class _Spec:
     legacy: str | None = None
 
 
-# Spec §3.1-§3.4. Order follows the codebook so a reviewer can diff it directly.
+# Spec §3.1-§3.5. Canonical rows precede their compatibility aliases.
+# Row retry values are the pre-v2 verdicts; ``verdict_for`` applies the unified
+# prefix policy to every ``S00…`` code.
 _GATEWAY_FAILURES: Final[tuple[_Spec, ...]] = (
-    # QA —— gateway business validation (before stream creation).
-    _Spec("S00QA001", 422, ErrorKind.REQUEST_REJECTED, False, "INVALID_REQUEST"),
-    _Spec("S00QA002", 422, ErrorKind.REQUEST_REJECTED, False),
-    _Spec("S00QA003", 422, ErrorKind.REQUEST_REJECTED, False),
-    _Spec("S00QA004", 404, ErrorKind.REQUEST_REJECTED, False, "INVALID_MODEL"),
+    # RA —— gateway business validation (the current reference codebook).
+    _Spec("S00RA001", 422, ErrorKind.REQUEST_REJECTED, False, "INVALID_REQUEST"),
+    _Spec("S00RA002", 422, ErrorKind.REQUEST_REJECTED, False),
+    _Spec("S00RA003", 422, ErrorKind.REQUEST_REJECTED, False),
+    # The reference says 400; the signed design keeps the existing 404 pending a ruling.
+    _Spec("S00RA004", 404, ErrorKind.REQUEST_REJECTED, False, "INVALID_MODEL"),
+    # UP —— model invocation failures. These canonical rows precede the QB aliases.
+    _Spec("S00UP001", 408, ErrorKind.REQUEST_REJECTED, True, "UPSTREAM_TIMEOUT"),
+    _Spec("S00UP002", 502, ErrorKind.SERVER_ERROR, True, "UPSTREAM_ERROR"),
+    _Spec("S00UP003", 408, ErrorKind.REQUEST_REJECTED, True, "UPSTREAM_STREAM_TIMEOUT"),
+    _Spec("S00UP004", 502, ErrorKind.SERVER_ERROR, True, "UPSTREAM_STREAM_ERROR"),
     # QB —— gateway system-level failures (timeouts included).
+    # S00QB001-004 and S00QB006 retain their old verdicts as compatibility aliases.
     _Spec("S00QB001", 408, ErrorKind.REQUEST_REJECTED, True, "UPSTREAM_TIMEOUT"),
     _Spec("S00QB002", 502, ErrorKind.SERVER_ERROR, True, "UPSTREAM_ERROR"),
     _Spec("S00QB003", 408, ErrorKind.REQUEST_REJECTED, True, "UPSTREAM_STREAM_TIMEOUT"),
@@ -78,12 +89,23 @@ _GATEWAY_FAILURES: Final[tuple[_Spec, ...]] = (
     # /cancel ran into its own failure: sending the same cancel again cannot help.
     _Spec("S00QB009", 500, ErrorKind.SERVER_ERROR, False, "CANCEL_FAILED"),
     _Spec("S00QB010", 408, ErrorKind.REQUEST_REJECTED, True, "MSG_SYSTEM_EXCEPTION_TIMEOUT"),
-    # A business-rule exception is terminal: the same request fails the same way.
+    _Spec("S00QB999", 500, ErrorKind.SERVER_ERROR, True, "MSG_BIZ_EXCEPTION_PREFIX"),
+    # Superseded by S00QB999; retained as a compatibility alias.
     _Spec("S00QB011", 500, ErrorKind.SERVER_ERROR, False, "MSG_BIZ_EXCEPTION_PREFIX"),
     # QPS / RPM throttling has no legacy errCode in the v1 vocabulary.
     _Spec("S00QB012", 429, ErrorKind.RATE_LIMITED, True),
     _Spec("S00QB013", 429, ErrorKind.RATE_LIMITED, True),
-    # QP —— authorization checks (before stream creation).
+    # RP —— authorization checks (the current reference codebook).
+    _Spec("S00RP001", 403, ErrorKind.AUTH_FAILED, False, "MODEL_PERMISSION_DENIED"),
+    _Spec("S00RP002", 403, ErrorKind.AUTH_FAILED, False, "URL_PERMISSION_DENIED"),
+    _Spec("S00RP003", 403, ErrorKind.AUTH_FAILED, False, "MODEL_TIME_WINDOW_VIOLATION"),
+    _Spec("S00RP004", 403, ErrorKind.AUTH_FAILED, False, "BLACKLIST_REJECT"),
+    _Spec("S00RP005", 403, ErrorKind.AUTH_FAILED, False, "API_ACCESS_DENIED"),
+    # QA/QP —— compatibility aliases for the superseded reference codebook.
+    _Spec("S00QA001", 422, ErrorKind.REQUEST_REJECTED, False, "INVALID_REQUEST"),
+    _Spec("S00QA002", 422, ErrorKind.REQUEST_REJECTED, False),
+    _Spec("S00QA003", 422, ErrorKind.REQUEST_REJECTED, False),
+    _Spec("S00QA004", 404, ErrorKind.REQUEST_REJECTED, False, "INVALID_MODEL"),
     _Spec("S00QP001", 403, ErrorKind.AUTH_FAILED, False, "MODEL_PERMISSION_DENIED"),
     _Spec("S00QP002", 403, ErrorKind.AUTH_FAILED, False, "URL_PERMISSION_DENIED"),
     _Spec("S00QP003", 403, ErrorKind.AUTH_FAILED, False, "MODEL_TIME_WINDOW_VIOLATION"),
@@ -95,12 +117,12 @@ _GATEWAY_FAILURES: Final[tuple[_Spec, ...]] = (
     _Spec("S00QQ002", 408, ErrorKind.REQUEST_REJECTED, False, "QUEUE_TIMEOUT"),
     _Spec("S00QQ003", 409, ErrorKind.REQUEST_REJECTED, False, "QUEUE_DUPLICATE"),
     _Spec("S00QQ004", 409, ErrorKind.REQUEST_REJECTED, False, "QUEUE_CANCELLED"),
-    # Spec marks this scene "未归码" (no numeric). Treated as an upstream failure,
-    # retryable like its QB siblings (design v2 §十, pending owner call).
+    # Spec marks this scene "未归码" (no numeric). Treated as an upstream failure;
+    # the non-R unified prefix policy makes it retryable.
     _Spec("S00QQ005", 502, ErrorKind.SERVER_ERROR, True, "QUEUE_CONTINUATION_ERROR"),
     _Spec("S00QQ006", 409, ErrorKind.REQUEST_REJECTED, False, "REQUEST_ALREADY_RUNNING"),
     _Spec("S00QQ007", 404, ErrorKind.REQUEST_REJECTED, False, "REQUEST_NOT_FOUND"),
-    # Shares the legacy name with S00QA001; reverse mapping keeps the first row.
+    # Shares the legacy name with S00RA001; reverse mapping keeps the first row.
     _Spec("S00QQ008", 400, ErrorKind.REQUEST_REJECTED, False, "INVALID_REQUEST"),
 )
 
@@ -180,17 +202,18 @@ def is_unknown_unified_code(code: str) -> bool:
 def verdict_for(err_code: str, status: int | None) -> GatewayVerdict:
     """The verdict for a gateway failure named by *err_code* carrying *status*.
 
-    An 8-digit code uses its table row (prefix rules for the transparent ones);
-    a legacy errCode uses the frozen v1 verdict; anything else degrades to the
-    numeric status's coarse kind, final for the kinds no retry fixes. A status
-    the body itself named wins over the row's (they agree per the spec).
+    An 8-digit code uses its table row (prefix rules for the transparent ones),
+    with the unified retry policy overriding the row; a legacy errCode uses the
+    frozen v1 verdict; anything else degrades to the numeric status's coarse
+    kind, final for the kinds no retry fixes. A status the body itself named
+    wins over the row's (they agree per the spec).
     """
     spec = _BY_UNIFIED.get(err_code)
     if spec is not None:
         return GatewayVerdict(
             spec.status if status is None else status,
             spec.kind,
-            spec.retryable,
+            _unified_retryable(spec.unified),
             unified_code=spec.unified,
             err_code=spec.legacy or "",
         )
@@ -208,15 +231,22 @@ def verdict_for(err_code: str, status: int | None) -> GatewayVerdict:
         )
     unified_code = err_code if err_code.startswith("S00") else None
     if status is None:
-        return GatewayVerdict(None, None, True, unified_code=unified_code)
+        retryable = _unified_retryable(unified_code) if unified_code is not None else True
+        return GatewayVerdict(None, None, retryable, unified_code=unified_code)
     kind = status_kind(status)
+    retryable = _unified_retryable(unified_code) if unified_code is not None else kind not in _FINAL_KINDS
     return GatewayVerdict(
         status,
         kind,
-        kind not in _FINAL_KINDS,
+        retryable,
         unified_code=unified_code,
         err_code="" if unified_code is not None else err_code,
     )
+
+
+def _unified_retryable(code: str) -> bool:
+    """The signed retry policy for every current or future ``S00…`` code."""
+    return not code.startswith("S00R")
 
 
 def _transparent_verdict(code: str) -> GatewayVerdict | None:

@@ -33,7 +33,9 @@
 - 初评 minor「带外 observer 把已知 S00 码误记为 legacy errCode」已修复：`outband.py` 改用 `is_legacy_code` 区分旧码与 8 位码，并补日志断言。
 - 复审提到的「未知 S00 码放在旧 `code` 字符串槽」按 design §B 不属于兼容范围：该槽只接受网关旧名，`error_code` / `err_code` 已覆盖未知 S00 码，无需扩大。
 
-### Minor（剩余，待责任人裁决）
+### Minor（2026-12-09 历史项，状态见后文最终复审）
+
+> 以下保留当时评审快照；其中“13/30 条”等描述已被 2026-12-10 的 44 码全表测试取代，不再作为当前覆盖结论。
 
 1. **码表不是 design 描述的单一事实来源**：`codes.py` 同时维护 `_GATEWAY_FAILURES` 与独立的 `_V1_VERDICTS`，存在后续漂移风险；需按 design 收敛或在 design 中明确接受双表。
 2. **测试覆盖缺口**：码表参数化仅覆盖 13/30 条；缺 `ExchangeRecorder.failed` 端到端锚点；缺 TUI“display 已含 raw → 只一行”正向用例；展示测试未分别用中英 renderer 验证；未知码缺 `translate/attach → failure_facts → failure_fields` 全链路断言。
@@ -65,3 +67,26 @@
   2. plugin/web 渠道无生产来源 → 渠道映射支持四值，closed/invalid 回退 CLI；增量复审确认当前无 plugin/web 生产路径，不构成 blocker。
 - 验证：拦截套件 **164 passed**，网关状态回归 **61 passed**，Ruff / Format / Ty 三平台通过。
 - 未修项：无新增 blocker；未来接入 plugin/web 客户端时补渠道来源链路测试。
+
+## 2026-12-10 重试规则增补评审（R2 已追认）
+
+- 开发：CodeBuddy 主会话协调；`worker-module` 实施生产代码，`worker-test` 补充测试。
+- 评审：CodeBuddy `verifier` 独立只读复审。
+- 技术结论：未发现技术 blocker。R 前缀规则、旧码兼容、carrier 传递、classify 严格 bool/全吞错、owner 终态否决、ACP/TUI 队列一致性均通过。
+- 治理 blocker：R2 行数与实际不一致。`event_handlers.py` 相对上游基线为 **+46/−13**，原清单为 **+37/−11**；设计已修正并补充排队拒绝判定描述，责任人已于确认意见⑦追认。
+- 复审 minor 均已修复：
+  1. 补充非 bool 与属性读取异常时不覆盖原判定的测试；
+  2. 首轮码表测试扩展为当时 39 个已知 S00 码；最终复审发现权威 UP/QB999 缺失，见后续最终复审记录。
+- 验证：相关定制套件 **244 passed**；上游回归 **806 passed**；分层守卫 **223 passed**；Ruff/Format/Ty 三平台/登记对账/文档校验通过。
+- 未解决：完整 Smart Test 受既有 `internal_installer` 与 safe-delete 环境问题阻断；R2 已追认，最终增量复审见后续记录。
+
+## 2026-12-10 最终增量复审：0 blocker
+
+- 复审 AI：CodeBuddy `verifier`，只读独立复审。
+- 权威码表 blocker 已修复：补齐 `UP001–004`、`QB999`，保留旧 QB 迁移码与 `QB011` 兼容别名；44 个已知码集合完整，`UP006` 不引入。
+- TUI 未知码 minor 已修复：raw 或首参中的未知非 R 统一码保留重试卡，未知 R 清除；无统一码时旧 legacy 行为不变。
+- 文档 minor 已修复：UN504 后缀、双表事实来源、TUI 注释、失效测试路径、历史 minor 状态与最终验证引用均已同步。
+- `ExchangeRecorder.failed` 端到端锚点已补齐，未 mock 被测钩子。
+- 最终验证：相关定制套件 **267 passed**；上游回归 **806 passed**；分层守卫 **223 passed**；Ruff/Format/Ty 三平台/登记对账/文档 closure 全部通过。
+- 收尾复审仅余 `plan.md` R2 计数描述过时 1 个文档 minor，已改为以 `design.md` 当前 R2 表为准。
+- 剩余风险：完整 Smart Test 仍受既有 `internal_installer` 与 safe-delete 环境问题阻断；未做真实网关 live E2E；`RA004=404` 与 `QQ005=502` 为已签认暂定值。

@@ -7,15 +7,16 @@
 ## 1. 需求来源
 
 - **权威契约**：网关团队《LLM 请求链路统一错误码说明（错误码 ↔ 错误信息一一对应）》
-  （2026-12-07 版）。
+  （2026-12-09_01 版，`reference/llm-telemetry-status_20261209_01.md`）。
 - **缺口兜底**：按 2026-12-08 版桌面端契约（责任人确认）：数值码 / 文案 / `providerCode` 全不变，
   ACP 只多 `errorCode`。
 - **落地方式**：沿用本仓库既有批次管线（ADR-0012），新批次、新分支，不在 0.38.0 分支上开发。
 
 ## 2. 核心准则（责任人 2026-12-08 裁决）
 
-1. **纯增量、向后兼容**：既有逻辑一律不动——数值状态码、错误文案、`providerCode`、`kind`、
-   `retryable`、重试时序、去重规则、排队三态帧全部保持现行为。只**新增** 8 位码这一维度。
+1. **纯增量、向后兼容**：数值状态码、错误文案、`providerCode`、`kind`、重试时序、退避序列、
+   去重规则、排队三态帧保持现行为。唯一语义变更是 2026-12-10 确认的重试规则：`S00R` 系列不重试，
+   其他 `S00…` 码均重试；旧版非 `S00…` 错误码的 `retryable` 不变。
 2. **旧版本必须继续工作**：未适配的调用方（桌面端旧版本）按原有 `providerCode` / `httpStatus` /
    数值码分支时结果与现在完全一致；新增字段不得改变任何既有字段的取值或出现与否。
 3. **错误日志必须记录新的 8 位码**：每条网关失败的技术日志（detail 通道与主日志）都要带上
@@ -29,8 +30,8 @@
 
 | 面 | 要做的事 |
 |---|---|
-| 流内（`stream_error` / `queue_rejected` 帧） | 识别 8 位码（帧内 `error_code` / `llm_code`，与既有 `err_code` 三种拼写并存）；码表按 8 位码索引，旧码名继续可用 |
-| 非流式（带外 4xx/5xx → 统一 HTTP 500） | 用响应头 `x-csas-status-code`（兼容拼写 `x-csas-staus-code`）与响应体 `code` 还原真实数值与 8 位码，避免 500 掩盖 403/409/422 的语义与重试决策 |
+| 流内（`stream_error` / `queue_rejected` 帧） | 识别 8 位码（帧内 `error_code`，与既有 `err_code` 并存）；码表按 8 位码索引，旧码名继续可用；`S00R` 不重试，其他 `S00…` 重试 |
+| 非流式（带外真实 4xx/5xx） | 用响应头 `x-csas-status-code`（兼容拼写 `x-csas-staus-code`）与响应体 `code` 还原真实数值与 8 位码；在真实 HTTP 状态之外，按统一前缀规则覆盖 `retryable` |
 | ACP 出口 | `_chrys/error`、`_chrys/retry_attempt`、`session/prompt` 失败响应**新增** `errorCode` 字段；既有字段一个不改 |
 | 排队拒绝帧 | 增加 `errorCode`，`status` / `code` / `message` / `traceId` 保持旧形态 |
 | 日志 | detail 通道与主日志记录 `S00…`（含网关 trap 字段 `detail` 原文时按既有 500 字符上限截断） |
@@ -40,7 +41,8 @@
 ### 3.2 不纳入（本轮明确不做）
 
 - 不改任何数值状态码、任何错误文案、`providerCode` 的取值与语义。
-- 不改重试策略、退避序列、去重规则、排队位置/放行帧结构。
+- 不改退避序列、重试预算、去重规则、排队位置/放行帧结构；仅按 2026-12-10 确认的
+  `S00R` 前缀规则覆盖新码的 `retryable`。
 - 不做桌面端接口文档（责任人 2026-12-08 决定：开发完毕后再出）。
 - 不含上一轮"展示模板 vs 网关原话"议题（该增补已回滚，见 §5）。
 
@@ -50,13 +52,13 @@
 
 | 域 | 8 位码示例 | 旧 errCode | 数值 | 现 kind / 可重试 | 变化 |
 |---|---|---|---|---|---|
-| QA | `S00QA001` | `INVALID_REQUEST` | 422 | — / 否 | 新增码 |
-| QA | `S00QA004` | `INVALID_MODEL` | 400 | `REQUEST_REJECTED` / 否 | 数值 404→400（**需裁决是否跟随**） |
-| QB | `S00QB001` | `UPSTREAM_TIMEOUT` | 408 | `REQUEST_REJECTED` / 是 | 新增码 |
+| RA | `S00RA001` | `INVALID_REQUEST` | 422 | — / 否 | R 前缀统一不重试 |
+| RA | `S00RA004` | `INVALID_MODEL` | 400 | `REQUEST_REJECTED` / 否 | 数值 404→400（**需裁决是否跟随**） |
+| QB | `S00QB001` | `UPSTREAM_TIMEOUT` | 408 | `REQUEST_REJECTED` / 是 | 非 R 前缀统一重试 |
 | QB | `S00QB012` / `S00QB013` | 限流 QPS / RPM（原无 errCode） | 429 | `RATE_LIMITED` / 是 | 新增码 |
-| QP | `S00QP001` | `MODEL_PERMISSION_DENIED` | 403 | `AUTH_FAILED` / 否 | 新增码 |
+| RP | `S00RP001` | `MODEL_PERMISSION_DENIED` | 403 | `AUTH_FAILED` / 否 | R 前缀统一不重试 |
 | QQ | `S00QQ001` | `QUEUE_FULL` | 429 | `RATE_LIMITED` / 是 | 新增码 |
-| QQ | `S00QQ005` | `QUEUE_CONTINUATION_ERROR` | —（未归码） | 现表无此项 | 新增码 + 需定 kind/可重试 |
+| QQ | `S00QQ005` | `QUEUE_CONTINUATION_ERROR` | —（未归码） | 现表无此项 | 新增码；非 R，按规则可重试 |
 | UM | `S00UM<模型错误码>` | `STREAM_DATA_ERROR`（模型侧） | 502 | `SERVER_ERROR` / 是 | 前缀规则，不可穷举 |
 | UN | `S00UN<HTTP码>` | `STREAM_GATEWAY_TIMEOUT` / `STREAM_DATA_ERROR` | 408 / 502 | `REQUEST_REJECTED` / `SERVER_ERROR` | 前缀规则 |
 
@@ -73,13 +75,15 @@
 | 2026-12-08 | 只要上游返回了错误文案就展示上游的，上游没返回才用模板；**不限状态码**（不针对 429 单点） | 责任人 2026-12-08 澄清；展示层纳入本批次（同日的 A′ 增补曾单独签认后回滚，本次以「上游文案优先」的通用口径重新纳入） |
 | 2026-12-08 | 非流式 HTTP 状态**不**统一为 500，与以前一致 | 责任人确认；`reference/` §6「统一 500」是目标契约而非现状，故不做状态归一，分类逻辑零改动 |
 | 2026-12-08 | 8 位码（含透传 `S00UM…`/`S00UN…`）在帧内统一用 `error_code` 字段 | 已与其他客户端商定，与需求文档示例一致；文档 6.4 表头的 `llm_code` 视为笔误，不再兼容 |
+| 2026-12-10 | `S00R` 系列不重试，其他 `S00…` 码均重试 | 责任人确认；按前缀统一处理，覆盖当前 RA/RP 及未来其他 R 场景；旧版非 `S00…` 错误码保持原行为 |
+| 2026-12-10 | `S00QB007`（用户主动停止）由服务端移除，不再出现 | 不作为特殊重试否决项；现有非 R 统一重试规则覆盖 |
 
 ## 6. 验收标准
 
-1. 流内 `stream_error` / `queue_rejected` 帧带 8 位码时：分类、kind、可重试与今天**逐字段一致**
-   （以现有测试为基线），且 detail 与主日志出现该 8 位码。
+1. 流内 `stream_error` / `queue_rejected` 帧带 8 位码时：`kind` 与今天一致，detail 与主日志出现该码；
+   `retryable` 按前缀规则判定：`S00R…` 为 `False`，其他 `S00…` 为 `True`。
 2. 非流式网关失败（HTTP 状态沿用真实 4xx/5xx）：`statusCode` 与今天相同、`providerCode` 保持旧名、
-   `errorCode` 为新码；`kind`/`retryable` 与今天逐字段一致（不做状态归一）。
+   `errorCode` 为新码；`kind` 不变，`retryable` 与流内使用同一前缀规则。
 3. 旧形态输入（只有旧 `err_code` / 只有数字 `code` / 无码）行为与今天完全一致（回归用例钉死）。
 4. ACP 三个通道只在原字段之外多一个 `errorCode`；旧字段取值逐字相同（行为锚定双向断言）。
 5. 上游未给错误文案时（无 carrier / message 为空）展示与今天完全一致：仍用类别模板。
@@ -92,5 +96,5 @@
 1. ~~流式帧字段名：`error_code` 与 `llm_code` 并存~~ —— 已裁决（2026-12-08）：**统一 `error_code`**。
 2. 响应头拼写：`x-csas-status-code` 与 `x-csas-staus-code` 并存，是否后者为笔误？
 3. 6.4 示例的 `error.code: 500` 与表格"上游 HTTP 码"、附 4.3"500 固定值"三者不一致。
-4. `S00QQ005`（`QUEUE_CONTINUATION_ERROR`）"未归码"：无数值状态时是否仍按 502 处理？
+4. ~~`S00QQ005`（`QUEUE_CONTINUATION_ERROR`）"未归码"：无数值状态时是否仍按 502 处理？~~ —— 已裁决：按 502 / `SERVER_ERROR`，2026-12-10 起按非 R 规则可重试。
 5. ~~网关统一 500 是否也覆盖排队被拒与 `/cancel`~~ —— 已由责任人确认：**不统一 500**，现状即真实状态。

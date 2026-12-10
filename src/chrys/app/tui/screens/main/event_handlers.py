@@ -138,7 +138,7 @@ from chrys.orchestration.engine.workspaces import WORKSPACE_REFERENCE_MISSING
 from chrys.orchestration.workdir_migration import MIGRATION_NOTICE
 
 # AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card (verdict source of truth)
-from chrys.service.aixcoding.gateway_status.codes import KNOWN_ERR_CODES, verdict_for
+from chrys.service.aixcoding.gateway_status import retryable_rejection
 from chrys.service.approval.policy import ApprovalMode
 from chrys.service.mutations.types import FileHashDiff
 from chrys.service.profiles.models.schema import DEFAULT_MAX_CONTEXT_TOKENS
@@ -2452,10 +2452,10 @@ class BackendEventHandler:
         # AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card.
         # A QUEUE_FULL refusal means the retried request did NOT queue again, and
         # on_retry re-shows the card with the same gateway message moments later —
-        # dropping it here would flicker. Only a code the mapping table knows to be
-        # retryable qualifies: an unknown code has no numeric status on this event,
-        # and a refusal the classifier ends is final, so the banner must not hang.
-        if event.rejected in KNOWN_ERR_CODES and verdict_for(event.rejected, None).retryable:
+        # dropping it here would flicker. A unified code follows the prefix policy
+        # even when the table does not know it yet; without one, only known legacy
+        # codes qualify and a terminal refusal still clears the banner.
+        if retryable_rejection(event.rejected, event.raw):
             return
         # A release is still applied when the turn already ended: dropping a note is always safe.
         if event.position >= 0 and (not self.agent_running or self._predates_active_run(event)):
