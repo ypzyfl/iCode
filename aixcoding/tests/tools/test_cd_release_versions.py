@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -29,15 +30,20 @@ def _run(script: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedPro
     return result
 
 
+# The release job packs the Windows asset with Info-ZIP zip, which neither Git for Windows
+# nor the hosted Windows image ships; the job itself only runs on ubuntu.
+_NEEDS_ZIP = pytest.mark.skipif(shutil.which("zip") is None, reason="Info-ZIP zip is not on PATH")
+
+
 @pytest.mark.parametrize(
     ("mode", "version", "ref", "release_tag", "expected_version"),
     [
-        ("update-release", "0.35.2", "main_aixcoding_cli_0.35.2", "v0.35.2", "0.35.2"),
-        ("create-release", "0.36.0", "main_aixcoding_cli_0.36.0", "v0.36.0", "0.36.0"),
-        ("update-release", "1.2.3", "main_aixcoding_cli_1.2.3_final", "v1.2.3", "1.2.3"),
+        pytest.param("update-release", "0.35.2", "main_aixcoding_cli_0.35.2", "v0.35.2", "0.35.2", marks=_NEEDS_ZIP),
+        pytest.param("create-release", "0.36.0", "main_aixcoding_cli_0.36.0", "v0.36.0", "0.36.0", marks=_NEEDS_ZIP),
+        pytest.param("update-release", "1.2.3", "main_aixcoding_cli_1.2.3_final", "v1.2.3", "1.2.3", marks=_NEEDS_ZIP),
         ("test", "0.35.2", "main_aixcoding_cli_0.35.2", "", "0.35.2-dev-e69d83a"),
         ("test", "0.35.2", "", "", "0.35.2-dev-e69d83a"),
-        ("upstream-tag", "0.35.2", "v0.35.2", "v0.35.2", "0.35.2"),
+        pytest.param("upstream-tag", "0.35.2", "v0.35.2", "v0.35.2", "0.35.2", marks=_NEEDS_ZIP),
     ],
 )
 def test_binary_versions_match_collected_release_assets(tmp_path, mode, version, ref, release_tag, expected_version):

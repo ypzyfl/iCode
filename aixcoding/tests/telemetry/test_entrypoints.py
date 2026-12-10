@@ -314,7 +314,17 @@ async def test_tui_restore_fork_and_rollback_replay_only_report_new_execution(
             composer = app.screen.query_one(InputBar)
             composer.value = "A new execution after rollback."
             await composer.action_submit()
-            await pilot.pause()
+            # The submit reaches the engine through the TUI worker's admission, so the new
+            # run task can be installed after the pause returns; its model request proves it.
+            try:
+                async with asyncio.timeout(10):
+                    while len(telemetry_provider.requests) < 5:
+                        await pilot.pause(0.05)
+            except TimeoutError as exc:
+                raise AssertionError(
+                    f"the execution submitted after the rollback never reached the model; "
+                    f"{len(telemetry_provider.requests)=} {diagnostics=}"
+                ) from exc
             await asyncio.wait_for(restored.wait_for_run_task(), 10)
             assert target.read_text(encoding="utf-8") == "v = 3\n"
     finally:

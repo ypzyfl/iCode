@@ -15,6 +15,7 @@ from aixcoding.tests.telemetry._responses import Script, blocking, mcp_item, res
 
 from chrys.foundation.events.types import InvocationMessage
 from chrys.orchestration.engine.run.bindings import TurnBindings
+from chrys.service.aixcoding.telemetry.context import collect_git_info
 from chrys.service.profiles.models.schema import API_STYLE_CHAT_COMPLETIONS, API_STYLE_RESPONSES, ModelProfile
 
 
@@ -424,6 +425,9 @@ async def test_stream_stall_fallback_starts_a_new_model_request(tmp_path, agent_
             await asyncio.Event().wait()
             yield b""
 
+    # The stall watchdog also covers the first pull's request preparation, which collects
+    # the workspace's Git facts: warm that cache so only the silent stream is measured.
+    collect_git_info(str(tmp_path))
     requests, _, terminal = await run_tool_reports(
         tmp_path,
         monkeypatch,
