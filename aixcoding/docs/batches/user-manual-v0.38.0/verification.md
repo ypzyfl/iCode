@@ -303,3 +303,23 @@ push → origin/docs/user-manual-v0.38.0（新建分支，已设跟踪）exit 0
 提交后工作区仅剩未跟踪的 `aixcoding-launch.py`（本地启动器，永不提交）。
 
 待办：建 PR（base=`main_aixcoding_cli`）与 CI 复核。
+
+## 2026-12-03 安装章节修订（补登）
+
+- commit 9bf7f8ed docs(user-manual): 安装章节瘦身、下载地址更新为现行域名并补回 macOS 在线安装指引
+- commit e321a336 docs(user-manual): 安装节删去不可浏览的根地址行，地址随安装命令自带（中英同步）
+
+两次修订各 2 文件（zh-Hans/en 的 `start/getting-started.md`），中文安装章节与桌面 `20261203\0.38.0更新后\AIxCoding-CLI用户手册.md` 逐字一致（2026-12-09 复核）。
+
+## 2026-12-09 PR 瘦身与评审处置（PR #171）
+
+- **docs/ 剥离**：责任人裁决 PR 不携带 `docs/` 镜像变更（main 侧已由 upstream-merge-v0.38.0 批次追平至官方 0.38.0，`pyproject.toml` version="0.38.0"）。commit 3119ca5d 将分支 docs/ 整目录还原为分叉点 `a0529a56` 版本；剥离后分支 vs 分叉点 docs/ 差异 = 0，PR diff = 64 文件（manual 58 + 批次 6），上游文件数 = 0。
+- **独立评审**（CodeBuddy 子代理 GLM，同模型族不同会话）：裁决 Request changes——B-1/B-2/B-3 须合并前处置，S-1～S-4 交责任人裁决；无 blocker 级缺陷。
+- **修复落地（2026-12-09 责任人选定范围：B-1/B-2/S-1/S-2）**：
+  - B-1：中英 `start/getting-started.md` 测试包安装命令改为管道式 `curl -fsSL http://aicoding.s.bocsys.cn/…/install.sh | bash -s -- --channel test`（原 `bash install.sh --channel test` 在管道式安装后必失败）
+  - S-1：5 个 en 文件共 15 处 `Skill`/`Skills` 句首/标题/`"Skills" tab` 大写还原（官方 v0.38.0 原文均大写，属品牌机械替换事故）
+  - S-2：en `start/getting-started.md` "working directory managed with Git" 还原为 "project managed with Git"（与中文"项目"对齐）
+  - B-2：批次文档回写（requirements 目标/验收项、plan 状态与待办、design R2 剥离备注与两条风险加注；design 不重签，重签事宜待责任人裁定）
+  - B-3：PR 描述修正——#308 系上游 openJiuwen-ai/iCode 编号（镜像机器人），主干追平载体为 upstream-merge-v0.38.0 批次；补变更导览与回滚方式（由责任人网页更新）
+  - S-3（Buddy 键名退役）/S-4（离线安装包获取地址）：待责任人裁决，本批次未修
+

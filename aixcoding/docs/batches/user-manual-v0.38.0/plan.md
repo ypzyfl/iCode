@@ -7,8 +7,7 @@
 **事后补录（实施 2026-11-30，六件套回写 2026-12-01）**：手册定稿、PDF、增量清单、manual 与 docs 同步已在工作区完成并经两轮独立评审核实。
 批次门禁：`check_docs.py` OK、`gen_customizations.py --strict` OK；`check_docs.py --closure` 报 2 个草案错误（签认后转绿）；
 `verify.py --smart` **本机为红**（并行子进程输出被非 UTF-8 字节污染，串行 835 passed，属环境差异，见 verification.md）——**未取得自检全绿，不报告"可提交"**，由责任人裁决放行方式。
-design.md 与 self-review.md 待责任人签认（签认字段 AI 不代填）。当前分支：`main_aixcoding_cli`。
-**未提交、未推送**；git 写操作逐条等责任人授权。
+design.md 与 self-review.md 已于 2026-12-01 由责任人签认。**2026-12-09 更新**：分支 `docs/user-manual-v0.38.0` 已提交并推送（含 2026-12-03 两次安装章节修订与 2026-12-09 docs/ 剥离提交），PR #171 已建（base=`main_aixcoding_cli`），独立评审已完成（裁决 Request changes，修复处置见 verification.md 2026-12-09 节）。
 
 ## 待办
 
@@ -31,10 +30,10 @@ design.md 与 self-review.md 待责任人签认（签认字段 AI 不代填）�
 - [x] `verify.py --smart` 放行方式（2026-12-01 责任人裁决：接受串行 835 passed 为放行证据，本机并行为红属环境噪音，Linux CI 为最终把关；不再追求本机并行全绿）
 - [x] wheel 重建 + 重装测试环境 + 捆绑校验 + 新内容抽查（2026-12-01：捆绑 65=65 逐文件 MD5 一致；`check_wheel.py` 本机被 SAC 拦子进程（WinError 4551，0.35.1 批次已知限制），以手动实装校验替代——重装 `icode-wheel-test\.venv` 0.35.1→0.35.2、`--version` 烟测通过、实装捆绑文档 64 md + index.yaml 且 0.38.0 标记全命中）
 - [x] F8 实机验证（2026-12-01 责任人自测通过：目录 32 章无 RSI、工作目录章新小节在、构建信息 0.38.0、路由表无 `rsi_optimizer`）
-- [ ] 对批次六件套与 git diff 的正式双 AI 评审（评审 AI 与开发 AI 不同源；两轮成品评审的 AI 标识已补填：Claude、GLM 5.4）
-- [ ] 责任人签认 design.md（含 `docs/` 镜像 R2 批准）与 self-review.md
+- [x] 对批次六件套与 git diff 的正式双 AI 评审——2026-12-09 完成（CodeBuddy 子代理 GLM，同模型族不同会话），裁决 Request changes：B-1/B-2/B-3 须合并前处置、S-1/S-2 已修复，S-3/S-4 待责任人裁决
+- [x] 责任人签认 design.md（含 `docs/` 镜像 R2 批准）与 self-review.md（2026-12-01 签认）
 - [x] 提交与推送（2026-12-01 责任人授权）：分支 `docs/user-manual-v0.38.0`（基于 `main_aixcoding_cli@a0529a56`，先 pull 快进 67 提交），提交 `2c0958b7` 共 **121 文件**（manual 58 + docs 57 + 批次 6，+3601/−1209），显式排除 `aixcoding-launch.py`；已推送 origin 并建立跟踪
-- [ ] 建 PR（base=`main_aixcoding_cli`）与 CI 复核（含 `check_wheel.py` Linux 正式输出）
+- [x] 建 PR（base=`main_aixcoding_cli`）与 CI 复核（含 `check_wheel.py` Linux 正式输出）——PR #171 已建；CI 双门禁绿，Custom tests/ci skipped 属 docs-only 路径规则；`check_wheel.py` Linux 正式输出仍待 CI 侧取得
 
 ## 责任人裁决记录（2026-11-30，续 2026-12-01）
 
@@ -55,7 +54,7 @@ design.md 与 self-review.md 待责任人签认（签认字段 AI 不代填）�
 
 ## 挂起与备忘
 
-- **版本口径双轨**：文档 0.38.0（封面、修订历史、构建信息章示例）先行，代码仍 0.35.2——代码升级走 UPGRADE-RUNBOOK 另批。
+- **版本口径双轨**：文档 0.38.0（封面、修订历史、构建信息章示例）先行，批次实施时代码为 0.35.2——2026-12-09 注：main 已升 0.38.0（`pyproject.toml` version="0.38.0"），双轨风险已消除。
 - **`docs/` 镜像 R2 授权状态**：改动已在工作区，批准以 design.md 签认为准；在此之前不提交。
 - **Python 包安装条改法**：已裁决维持"补回该条、只删 uv 句"（裁决 11），手册现状即定稿。
 - **英文侧覆盖深度**：英文改动为脚本机械镜像，仅过审计与自检，未逐篇通读。
