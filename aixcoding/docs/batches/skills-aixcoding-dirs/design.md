@@ -272,7 +272,7 @@ E2（桌面端安装时规范化）留作长期方向，落地后本点按登记
 |    | **实施备案**：0.34 已重构该段（仅描述 hooks 自身信任门，不再列举技能目录清单），无可补位置——该项自然取消，上游接触面净减少 | | | |
 | 11 | `src/chrys/service/hooks/docs/project-hooks.md` | 两处目录清单补提及 | 约 +4 | 同 C167 口径（Goals 列表提及处注释行，登记 C171） |
 | 12 | `src/chrys/service/skills/loader.py`（v5/v6） | v5 字符集加大写；v6 删除 `VALID_NAME_RE`、`MAX_NAME_LENGTH`、名称格式/长度检查与 `name == 目录名` 检查，仅保留名称非空 | v6 约 -18/+2 | 名称校验与目录名一致性两处各 1 行 `# AIxCoding skills: …` |
-| 13 | `tests/service/skills/test_loader.py`、`tests/service/skills/test_adapter.py`（v6） | 将下划线/名称目录不一致从失败反例改为接受与无告警断言；真实无效元数据仍用于验证告警链路 | 约 +30/-15 | 测试文件按上游风格，无定制 marker |
+| 13 | `tests/service/skills/test_loader.py`、`tests/service/skills/test_adapter.py`（v6） | 将下划线/名称目录不一致从失败反例改为接受与无告警断言；真实无效元数据仍用于验证告警链路 | 约 +30/-15 | 测试文件按上游风格，改动处保留 1 行 `# AIxCoding skills: …` 标记 |
 
 **R1 细则二（逐行归属，必答）**：
 
@@ -393,6 +393,7 @@ v4 增：桌面端安装存储的环境 × 账号枚举（排序、跳隐藏目�
 | C161 | src/chrys/service/profiles/agents/schema.py | AIxCoding skills: | 1 | `SkillsConfig` 开关字段区 | 低：上游重排字段区时冲突面小 | 〔配置契约变更〕本 design ADR 判定决策一反转（开关撤离 profile schema） |
 | C162 | src/chrys/service/profiles/agents/loader.py | AIxCoding skills: | 1 | `_parse_skills` 解析块 | 低：随 C161 | 随 C161 |
 | skills-aixcoding-dirs:loader-name-charset | src/chrys/service/skills/loader.py | AIxCoding skills: | 2 | `validate_skill_metadata` 名称非空校验 + `load_file_skill` 目录名一致性移除（v6，R12 记录⑥） | 低：上游演进名称校验区时冲突面 ≤20 行；`--strict` 报计数不符 | 〔政策变更〕桌面端安装时规范化 `name`（E2）落地后提请退役；〔上游等价〕上游自身取消规范门时以上游为准 |
+| skills-aixcoding-dirs:loader-name-tests | tests/service/skills/test_loader.py | AIxCoding skills: cover unrestricted non-empty names | 1 | v6 名称放宽行为锚：目录名不一致与任意非空名称均接受 | 低：上游测试区演进时冲突面小；`--strict` 报计数不符 | 〔政策变更〕v6 名称放宽决策反转时随 loader 主点一并退役 |
 
 <!-- 2026-11-11 备案：原 C167-C171（docs/en、docs/zh-Hans 四页与 project-hooks.md 的
      marker 登记）随文档改动整体还原而撤销——该批改动与 main_aixcoding_cli 上并行
