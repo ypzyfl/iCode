@@ -14,7 +14,17 @@ from chrys.service.aixcoding.llm_call_interception.hooks import build_http_hooks
 # separate branch and is not part of this tree; channel tests that need it
 # skip instead of failing the suite.
 _TELEMETRY_CONTEXT = "chrys.service.aixcoding.telemetry.context"
-_HAS_TELEMETRY = importlib.util.find_spec(_TELEMETRY_CONTEXT) is not None
+
+
+def _telemetry_available() -> bool:
+    """Probe without importing: find_spec raises when the parent package chain is absent."""
+    try:
+        return importlib.util.find_spec(_TELEMETRY_CONTEXT) is not None
+    except ImportError:
+        return False
+
+
+_HAS_TELEMETRY = _telemetry_available()
 
 if _HAS_TELEMETRY:
     from chrys.service.aixcoding.telemetry.context import Channel, DesktopPrompt, desktop_prompt
