@@ -8,7 +8,7 @@
 - 责任人：施利利
 - 状态：已确认
 - 确认日期：2026-11-12
-- 确认意见：
+- 确认意见：已确认
 
 > 修订记录：2026-11-11 初版（requirements 五问已全裁决；R12 索引＝0.28
 > `src/chrys/aixcoding/update_detection.py` 考古 + ADR-0022 配置契约）。
@@ -194,6 +194,726 @@
 > relaunch_argv 返回 None 时的唯一出路（不再执行注定失败的 argv0 回退）；
 > Windows 重启移出 try 块（重启失败不计失败 tally，与 POSIX 对齐）；
 > osascript 参数改 shlex.quote 传递（session_id 含单引号亦安全）。
+> 2026-12-03（二十一）**更新流程整体改造**（责任人 2026-12-03 连续三条消息
+> 定稿，原文：「1、升级流程改造 新流程：检查是否更新接口……下载地址进行新
+> 安装包的下载，下载完成后弹窗提示退出当前应用然后开始安装……安装完成后帮
+> 我自动打开。2）之前每天只会请求一次后端……现在需要每次都检查，然后对应
+> 其它的跳过本版本的更新，还有稍后更新的逻辑不变」；追认口径：「应该是点击
+> 立即更新后，然后进入下载过程，下好了之后弹窗确认退出当前软件并安装，只有
+> 这一条安装路径，其余情况维持现状」；第二弹窗「这里只有确认」）：
+>
+> ① **单一安装路径**：检查 manifest 的 `artifact.url` 即安装包直链——flow
+> 后台下载到 `<config_dir>/updates/<version>/`（包名取 URL basename），下载
+> 完成后弹**就绪弹窗**（"新版本已就绪，退出当前应用并安装？"，**仅一个
+> "退出并安装"按钮**，复用强更单按钮 + 严格模态 + Esc 吞掉手法，修订十七）
+> → 确认 → wrapper 从**本地包**安装（解压到临时目录 → 运行包内
+> `./aixcoding-cli install`）→ 成功后按修订二十的新终端窗口重启。**旧
+> "更新指令下载镜像 install.sh/ps1"通道整体退役**：`commands.py`
+> （mirror_root/install_script_url/_PINNED_MIRROR_ORIGIN）删除——修订二十①
+> 的 pin 问题随之天然消失（artifact.url 来自应答检查的同一服务端，天然
+> per-environment）；`aixcoding/release/install-internal-mirror.*` 保留
+> 初装用途，仅不再承担更新指令角色。§1.1 R-需求③、§3.4 的 install_url
+> 管道措辞、§3.6 全节均被本条取代（R10 原行不改写）。
+>
+> ② **检查频率改每次启动**：删除 24h 间隔闸（`CHECK_INTERVAL_SECONDS`
+> 退役），每次启动都真实调检测接口；`checked_at` 仍随 state 写入（仅观测，
+> 不再参与任何闸）。失败计数 D2、skip-today、skipped_version、缓存重显
+> （§3.2 末段）语义**维持现状**——§3.2 checked_at 行与 §3.5 第 4 步的
+> 「超 24h → 检测」措辞被本条取代。
+>
+> ③ **下载编排**：后台 daemon 线程承载（对齐既有 `_fetch_in_background`
+> 手法，httpx `trust_env=False` 同构）；下载开始/完成/失败以 TUI 通知
+> （notify toast）呈现，v1 不做交互式进度框；manifest `artifact.sha256`
+> 可选字段 → `AppUpdate.sha256`，下载后本地校验，不匹配则删包 + 通知
+> 失败（不计入 D2 失败计数——网络/文件失败不是安装失败）。下载失败 =
+> 通知 + 清理残包，不弹框不计数，下次启动重试。
+>
+> ④ **同版本包复用**：`<config_dir>/updates/<version>/` 下已有该版本的
+> 完整包（下载完成且 sha256 校验通过时落 `package.json` 元数据标记）→
+> 用户点"立即更新"时跳过下载直接进就绪弹窗；就绪弹窗为确认即装、无取消
+> 按钮且流程不可逆（TUI 随即退出），故**不持久化任何"就绪待确认"状态**——
+> 用户若在就绪弹窗弹出前退出程序，下次启动按第一弹窗重来（包仍在，
+> "立即更新"秒进就绪弹窗）。
+>
+> ⑤ **wrapper 本地包安装**（取代 §3.4 的 install_url 形态）：输入
+> `package_path` + `expected_sha256`（可选，wrapper 侧复验）+ 修订二十的
+> 新窗口重启与 D2 计数机制不变。POSIX：等父进程退出 → mktemp 解包
+> （tar.gz/zip 均支持）→ 包内 `./aixcoding-cli` 存在性检查 → 运行
+> `./aixcoding-cli install` → 新窗口重启；Windows：Expand-Archive →
+> `.\aixcoding-cli.exe install` → Start-Process。失败仍＝追加 tally +
+> 打印错误 + 停止（R-需求④）。
+>
+> ⑥ **本地调试逃生门**：`AIXCODING_UPDATE_FAKE_INSTALL=1` 时 wrapper 跳过
+> 解包/安装，写 `<config_dir>/update-fake-install-ok` 标记文件（含版本）
+> 后照常重启——保护开发机 `~/.local/bin` 真实安装，其余链路（下载 →
+> 就绪弹窗 → 退出 → wrapper → 新窗口重启）全真。mock 服务器配套：
+> `artifact_url` 运行时旋钮 + 静态假包路由（生成的含 `aixcoding-cli`
+> 假入口的 tar.gz/zip）。
+>
+> R2 清单（3 个上游文件及各自行数）未变、零登记号、零新增豁免（update
+> 目录级 RUF001/S603 已覆盖新代码），按 DEVELOPMENT §4.1 不触发重签，
+> 头部签认字段保持责任人 2026-11-12 本人落盘值。本条由 AI 追加、git
+> 留痕；新增网络等待按守卫要求随批刷新
+> `tests/architecture/trajectory_wait_manifest.json`（§4 第 2 行机制不变）。
+> 2026-12-04（二十二）**Windows「驱动器不存在」现场问题处置**（责任人
+> 2026-12-04 提交问题记录并裁决「可以」按建议修复；AI 先行核查确认
+> D1-D4 仍存在、D5 已随修订二十一并消除，§2 判定链整体消失）。按
+> 问题记录 §7 建议实施：
+>
+> ① **记账健壮化**：Windows catch 内 tally 行与 fake-install 分支的
+> marker 行改 `Add-Content -LiteralPath … -ErrorAction SilentlyContinue`
+> 并整体包 `try { } catch { }`——记账/marker 失败绝不掩盖安装失败；
+> POSIX fail 行追加 `2>/dev/null || true` 同思路。
+>
+> ② **通配符面收口**：`Expand-Archive` 与 `Get-FileHash` 的包路径改
+> `-LiteralPath`（`-Path` 对 `[]` 有字符集语义；SemVer 版本号不含，
+> 属预防性收口）。
+>
+> ③ **Windows fallback 目录用安装目录形态**：`_launcher_fallback_dirs()`
+> 分平台——Windows 查 `%LOCALAPPDATA%\chrys\bin`（候选名依次
+> `aixcoding-cli.exe`、`chrys.exe`），POSIX 保持 `~/.local/bin`、
+> `/usr/local/bin`（`\usr\local\bin` 无盘符死条目随之消失）。
+>
+> ④ **relaunch 目标校验与回退**：`_windows_relaunch_snippet()` 先判
+> 目标可用——含路径分隔符走 `[IO.File]::Exists()`（对失效盘返回 False
+> 而非抛 DriveNotFound），裸命令名走
+> `Get-Command -CommandType Application -ErrorAction SilentlyContinue`
+> → 可用才 `Start-Process`，否则打 `_MANUAL_RELAUNCH_HINT`；拒绝把
+> 已失效的绝对路径交给 Start-Process。
+>
+> ⑤ **Windows 安装目录优先于 PATH**：`relaunch_argv()` 在 win32 上
+> 先探测 fallback（安装目录）目录，PATH 命中次之——残留 PATH 旧条目
+> （映射盘/可移动盘）不再胜出；POSIX 顺序不变（PATH 命中通常即安装器
+> 的规范位置）。
+>
+> 问题记录的 §6 现场信息因旧版已被新流程替换而无法按原样采集，改按其
+> §8 用新 wrapper 复现验收；`config_dir` 本身落在失效盘属环境因素，
+> 客户端仅按 ① 把它变安静。零上游文件、R2 清单未变、零登记号、
+> 零新增豁免；按 DEVELOPMENT §4.1 不触发重签，头部签认字段保持责任
+> 人 2026-11-12 本人落盘值。本条由 AI 追加、git 留痕。
+> 2026-12-04（二十三）**评审意见处置（P1-P6）**（责任人 2026-12-04
+> 提交评审报告，AI 按报告建议逐条处置）：
+>
+> ① **P1（必改·回归）**：修订二十一新增的 manifest `artifact.sha256`
+> 未同步冻结 mock 契约的 `aixcoding/tests/mock/test_update_server.py`
+> ——两处集合断言红。改为含 `sha256` 的集合并断言等于
+> `fake_package_digest()`；另补两条专项（外域 `download_url` 不带
+> `sha256`——钉住 `effective_artifact_sha256` 的空摘要分支；
+> `artifact_sha256` 旋钮覆盖真摘要）。验收门禁清单补入
+> `aixcoding/tests/mock`（verification.md 两轮清单遗漏是该红项漏网
+> 的直接原因）。
+>
+> ② **P2（高危·安全）**：应答 `version` 未校验即拼进
+> `<config_dir>/updates/<version>/`，绝对路径可令 pathlib 丢弃前缀，
+> 叠加 `mkdir(parents)` 与 `_drop_package` 的删目录形成界外写/删。
+> `_parse_response` 现对 `version` 复用 `_is_strict_semver`（与请求侧
+> 及 mock 同严格度），并新增 `_is_http_url` 限制 `artifact.url` 为
+> 绝对 http(s)（产物会被执行，其余 scheme 一律拒绝）；不合法应答按
+> 解析失败静默跳过（fail-safe 语义不变）。`test_client.py` 补三条
+> 脏应答用例（绝对路径 version、穿越 version、file:// url）。
+>
+> ③ **P3（风险裁决，留痕）**：`artifact.sha256` 仍为可选字段——真实
+> 后端若不下发，首个真实更新将是「明文 HTTP 下载且零完整性校验后执行
+> 二进制」。评审建议升级为后端硬性要求；责任人裁决前客户端维持现状
+> （fail-safe 不阻断更新），风险登记于此并在 manual-testing.md 联调
+> 确认点保留。**待责任人裁决**：要求后端补 `sha256`，或显式接受残余
+> 风险。
+>
+> ④ **P4（低）**：fake-install 分支 `mkdir -p $(dirname …)` 补引号
+> （路径含空格时逃生门失效）。
+>
+> ⑤ **P5（低）**：摘要复验挪到解包之前（POSIX：先 hash 再 case 解包；
+> Windows：先 Get-FileHash 再 Expand-Archive）——篡改包不再白解压，
+> 失败退出更早。
+>
+> ⑥ **P6（低·一致性）**：三处无括号 `except A, B:`（client/flow/mock
+> server）统一为括号写法（PEP 758 语法合法但风格不一致）。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；P3 未决不影响本次
+> 处置不触发重签（DEVELOPMENT §4.1）。本条由 AI 追加、git 留痕。
+> 2026-12-04（二十四）**`artifact.sha256` 支持整体退役**（责任人裁决：
+> 「这个接口没看到返回，去掉吧」——真实后端 200 应答的 `artifact` 只有
+> `platform/architecture/url`，不下发摘要；P3 以示险关闭）。实施：
+>
+> ① **client**：`AppUpdate` 删除 `sha256` 字段与 `artifact.sha256` 解析；
+> 应答 `version` 的严格 SemVer 校验与 `artifact.url` 的 http(s) 限定
+> （修订二十三②，P2）**保留**——那是路径注入防线，与摘要无关。
+>
+> ② **flow**：删除下载后摘要校验分支、`_sha256_matches`、`_drop_package`
+> （唯一调用方即校验失败分支）与 `_VERIFY_FAILED_NOTICE`；包复用判定
+> 退化为「元数据版本匹配 + 文件仍存在」；`package.json` 不再记 `sha256`。
+>
+> ③ **runner**：`build_*_wrapper` / `build_wrapper` / `start_update_and_exit`
+> 删除 `expected_sha256` 参数与两平台复验块；本地包安装、`-LiteralPath`、
+> 记账健壮化（修订二十二）、重启校验与回退（修订二十二③④⑤）全部
+> 保持。
+>
+> ④ **mock**：manifest 不再携带 `artifact.sha256`，`artifact_sha256`
+> 运行时旋钮与 `fake_package_digest()` 删除（遗迹清理，mock 回到与真实
+> 契约一致的空摘要形态）；假包路由保留（下载链路仍可本地演练）。
+>
+> ⑤ **测试**：client/flow/runner/mock 四处摘要用例删除或改为「无摘要
+> 步骤」断言；P2 脏应答三条、P4/P5（P5 随摘要删除而失效）、修订二十二
+> 全部用例保留。验收：auto_update + mock 174 passed, 2 skipped；本地
+> 全链路演示实跑通过（检查 → 下载 → 本地包安装 → 重启）。
+>
+> **残余风险（明示接受）**：更新包无内容完整性校验，检查与下载均为
+> 明文 HTTP；首个真实更新等于「执行明文下载的二进制」。责任人已知情
+> 并裁决去掉，风险登记于此，后续如后端补摘要另起修订恢复。
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由
+> AI 追加、git 留痕。
+> 2026-12-04（二十五）**第二轮评审 N1/N2 处置**（评审结论：P1-P6 全部
+> 闭环、可直接提交；N1/N2 低优先级，本次顺手关闭）：
+>
+> ① **N1（UX 一致性）**：缓存回退路径（新检查失败 → 缓存判定仍有新版本）
+> 构造的 `AppUpdate` 恒无下载地址，用户点「立即更新」后原先只写一条
+> detail 日志便静默结束（强更单按钮场景尤其费解）。`_confirm_update` 在
+> 「无 URL 且无已下载包」分支改为 `_notify` 新文案「暂时无法获取更新包，
+> 本次不更新，将在下次启动时重试。」（与下载失败文案区分：那是下载
+> 出错，这是根本没有可下载地址）；`test_flow.py` 补
+> `test_cached_fallback_confirm_without_a_package_notifies` 钉住
+> 「展示 → 确认 → 有通知 → 不下载 → 不进就绪框 → 不启动安装」。
+>
+> ② **N2（文件名碰撞）**：`_safe_url_basename` 的保留名单加入
+> `package.json`（与 `.`/`..` 并列）——URL basename 恰为元数据文件名时，
+> 包文件会被 `_write_package_meta` 覆盖、复用路径再把 JSON 当包解压失败
+> 并计入 D2 tally。改后此类 URL 退化为固定名 `aixcoding-update-package`，
+> 包与元数据互不侵占；`test_flow.py` 补保留名单元用例。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由
+> AI 追加、git 留痕。
+> 2026-12-06（二十六）**安装输出不再污染旧终端**（责任人现场反馈：更新后
+> 新窗口开了新版，但旧控制台停在 install 输出 + GTK 警告后、看似未结束）。
+> 根因不是 install 脚本：wrapper 的 stdout/stderr 继承旧终端（修订廿一的有意
+> 设计），install 输出与新终端模拟器的 GTK/AT-SPI 启动警告都顺着这条继承链
+> 打进已回到提示符的 shell——shell 不会为 detached 子进程重打提示符。实施：
+>
+> ① **runner 日志**：新增 `install_log_path(config_dir, version)` ＝
+> `<config_dir>/updates/<version>/install.log`（与包同目录、稳定可查）。
+> `build_posix_wrapper` 把 install 的 stdout/stderr 收到该日志（`>{log} 2>&1`），
+> 成功静默、失败把日志 `cat` 回 stderr 并打印日志路径；`build_windows_wrapper`
+> 用 `*>` 收全部流，catch 里 `Get-Content` 回显 + 打印路径。日志写入失败不影响
+> install 判定与 D2 计数（best-effort，`|| true` / try-catch）。
+>
+> ② **GTK 警告**：`_posix_relaunch_snippet` 四个 Linux 终端模拟器启动命令与
+> macOS osascript 启动命令补 `>/dev/null 2>&1`——只静音启动器自身的噪音，
+> 新窗口里 TUI 的终端不受影响；无窗口路径的手工提示仍走 stderr。
+>
+> ③ **不动的部分**：`spawn_wrapper` 的 fd 继承保持（失败回显要靠它抵达旧
+> 终端）；install 命令本身、D2 计数、重放与回退逻辑、修订廿二全部处置不变。
+>
+> ④ **测试**：`test_runner.py` 的 `_build` / windows shape 传入新参数；新增
+> 成功时日志落盘断言、失败回显专项用例（捕获 stderr 验证日志内容与路径
+> 提示）、shape 断言重定向与四分支静音；`sh -n` 语法回归保持。
+>
+> **残留说明**：旧终端仍不会由程序主动关闭（那是用户自己的 shell，设计上
+> 不接管）；按回车即可回到干净提示符。零上游文件、R2 清单未变、零登记号、
+> 零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（二十七）**第三轮评审（wrapper 输出治理）后续处置**（评审清单 1-9）：
+>
+> ① **Windows 回显二次包装修订 1**：catch 里 `Get-Content | Write-Error` 改为
+> `Get-Content | ForEach-Object { [Console]::Error.WriteLine($_) }`——逐行原样写出，
+> 不带 `Write-Error:` 记录包装与调用位置，且不受 `$ErrorActionPreference` 影响。
+> 失败摘要也由 `Write-Error` 改为 `[Console]::Error.WriteLine`。
+>
+> ② **解压警告不再误判 2**：POSIX 的 `unzip` / `tar` 返回 1 表示"有警告但已解出"，
+> 原 `|| ok=0` 会把包已解开的情况判为失败并计入 D2。现改为只在解压器缺失
+> （`command -v` 失败）时 `ok=0`，返回非 0 只往日志记一行，最终以
+> `[ -f "$work/aixcoding-cli" ]` 为判据。Windows 侧 `Expand-Archive` 仍 `-ErrorAction
+> Stop`（无 warning 退出码语义）。
+>
+> ③ **Windows 支持 tar 包**：owner 确认线上包 zip / tar 均可能。Windows 10+ 自带
+> `tar.exe`，`build_windows_wrapper` 按包路径后缀分派：`.zip` 走 `Expand-Archive`，
+> 其余走 `tar -xzf`；tar 的非 0 退出同样只记日志，以 `Test-Path` 的 exe 为判据。
+>
+> ④ **日志策略统一 4**：wrapper 启动时 `: > log`（POSIX）/ `Set-Content`（Windows）
+> 截断一次，之后解压 stderr 与 install 输出统一 `>>` / `>>*` 追加——解压告警不再
+> 被安装阶段冲掉，重试也从干净日志开始。
+>
+> ⑤ **失败输出顺序 5**：统一为 失败句 → 日志内容 → 日志路径 → 提示符提示。
+> `_FAILURE_MESSAGE` 相应从 "see the output above" 改为 "see the output below"。
+>
+> ⑥ **第 3 项（version 校验）不重复修**：复核发现 `client.py:_parse_response` 已做
+> `_is_strict_semver(version)` + `_is_http_url(download_url)` 双重校验（修订二十三），
+> 缓存回退的 `state.latest` 亦源自同一出口（`flow.py:276-282`），链路闭合；评审清单
+> 里"只校验非空字符串"是修订前基线。
+>
+> ⑦ **测试**：新增解压返回 1 容错 e2e（纯 shell tar 桩，避开真 tar 的沙箱警告）、
+> Windows tar 分派 shape、失败回显顺序断言；POSIX shape 的 `script.count("cat ")`
+> 子串计数改为断言具体片段。
+>
+> **后续未处理（低优先级，评审 6-9）**：启动器静默失败的联调判据与日志路径已补入
+> `manual-testing.md` §6；`updates/` 按版本累积不清理（8）暂缓——需先定义保留策略与
+> 与 D2 计数目录的隔离，避免误删正在用的包。
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（二十八）**Windows 包格式契约冻结（方案 A）**。owner 提出
+> "不能保证每台 Windows 环境一致"——根因是 wrapper 依赖宿主工具，探测分支只会越堆越脆。
+> 发布侧本就有平台↔格式契约（`install-internal-mirror.ps1:55` 硬编码 Windows zip、
+> `INSTALL.md:52` "Windows ZIP 离线安装包"），故把不确定性从 wrapper 拿掉：
+>
+> ① **撤销修订二十七③**：Windows 不再按后缀尝试 `tar -xzf` / `tar.exe`，只走
+> `Expand-Archive`（PowerShell 5.0+ 内置，Windows 10+ 随系统保证）。`artifact.url`
+> 非 `.zip` 时直接 `throw` "包格式与平台不符：Windows 仅支持 .zip 离线包；
+> 收到 …；请核对 artifact.url"，不再做环境探测。
+>
+> ② **日志编码单一来源**：去掉 `Set-Content -LiteralPath log -Value ''` 预写
+> （PS 5.1 写 UTF-16LE、PS 7 写 UTF-8，与 `>>*` 的控制台编码可能不一致），改为
+> `Remove-Item -LiteralPath log` 删旧日志；文件由首次 `>>*` 写入时按当前 PowerShell
+> 自身编码创建，全程一致，重试从空日志开始。
+>
+> ③ **异常原因不再被吞**：catch 在失败句后增加
+> `[Console]::Error.WriteLine($_.Exception.Message)`。契约违规发生在 install 之前，
+> 日志为空/不存在，否则用户只看到通用失败句看不到原因。
+>
+> ④ **POSIX 不改**：`tar` 是 POSIX 强制项、`unzip` 分支是超集，保留 zip/tar 双支持。
+>
+> ⑤ **测试**：删 Windows tar 分派用例，改为契约外格式明确报错断言；shape 断言
+> `Remove-Item` 且无 `Set-Content`、异常消息回显。
+>
+> ⑥ **待实机确认收窄为一项**：Windows 只需确认 `.zip` 包内根目录直接含
+> `aixcoding-cli.exe`；不再需要确认 `tar.exe` 是否存在、也不再有 PS 5.1/7 编码混用。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（二十九）**递归查找包内可执行文件**。owner 问"能支持递归找一下吗"——
+> 把修订二十八⑥的最后一项实机确认也消掉：包内 `aixcoding-cli(.exe)` 无论直接在
+> 根目录还是套一层 `dist/`，wrapper 都能找到。
+>
+> ① **POSIX**：`exe=$(find "$work" -type f -name aixcoding-cli -print 2>>log | head -n 1)`，
+> `find` 是 POSIX 强制工具（无新依赖），`head -n 1` 取首个匹配（避开非 POSIX 的
+> `-quit`）；`chmod` 与 `cd "$(dirname "$exe")"` 都基于实际找到的路径。
+>
+> ② **Windows**：`Get-ChildItem -LiteralPath $work -Recurse -Filter 'aixcoding-cli.exe'
+> -File -ErrorAction SilentlyContinue | Select-Object -First 1`，PowerShell 3.0+ 内置
+> （无新依赖）；`Push-Location (Split-Path -Parent $exe.FullName)` 在 exe 所在目录执行。
+>
+> ③ 找不到时仍走原有 `throw` / `fail` 路径（tally + 失败回显 + 日志路径），语义不变。
+>
+> ④ **测试**：`_make_fake_package(nested=True)` 造 `dist/aixcoding-cli` 包，新增 e2e
+> 验证嵌套包安装成功；两平台 shape 加递归查找与 exe 目录执行断言。实机确认项归零。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（三十）**第四轮复审处置（8 项，1 必修 + 2 建议 + 5 低）**：
+>
+> ① **必修：失败路径泄漏临时目录**。`fail` 现以
+> `[ -n "$work" ] && rm -rf "$work" 2>/dev/null || true;` 开头——所有失败分支
+> （含 install 失败）先清理再 `exit 1`；原尾部独立 `rm -rf "$work"` 不可达，已删除。
+> 新增 e2e 断言失败后 `$TMPDIR` 无 `aixcoding-update.*` 残留。
+>
+> ② **建议：根目录优先**。`exe="$work/aixcoding-cli"` / `$exe = Join-Path $work
+> 'aixcoding-cli.exe'` 先判根目录，未命中才递归——`find` / `Get-ChildItem` 的遍历
+> 顺序随文件系统而异，包内多同名文件时不能交给它裁决。
+>
+> ③ **建议：更正二十六①的日志语义**。原文"日志写入失败不影响 install 判定与
+> D2 计数（best-effort）"表述不准确。统一为：**install 日志写入失败即安装失败**
+> （POSIX `: > log || fail`；Windows install 前 `[IO.File]::Open` 可写探测，避免
+> `>>*` 静默吞输出而 `$LASTEXITCODE` 仍为 0 的假成功）；**只有 D2 tally 写入是
+> best-effort**（`|| true` / try-catch）。两平台语义一致。
+>
+> ④ **低：zip e2e**。线上包为 zip，新增 `test_wrapper_installs_zip_package`
+> （`zipfile` 构造 + 真跑 wrapper），补上此前只有 tar.gz e2e 的缺口。
+>
+> ⑤ **低：失败文案中文化**。`_FAILURE_MESSAGE` 改 `更新失败——输出见下方。`
+>
+> ⑥ **低：手册判据**。`ps aux | grep aixcoding-cli` → `pgrep -f aixcoding-cli`。
+>
+> ⑦ **低：fail 回放早期残留日志**（未修，登记为已知边界）。早期失败（mktemp /
+> mkdir / 截断本身失败）时本次日志尚未建立，`fail` 仍可能 `cat` 到上一版本残留；
+> 概率极低且修复需在日志生命周期引入阶段标记，收益不抵复杂度。install 阶段失败
+> 无此问题——日志已在启动截断。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-06（三十一）**终审建议随本次提交**（无必修项，4 建议 + 1 风险提示）：
+>
+> ① **日志路径 resolve**（终审 1）：`install_log_path` 返回
+> `(config_dir / "updates" / version / "install.log").resolve()`。核实生产链路
+> `config_dir = get_platform().config_dir = real_path(...)` 已是绝对路径——前提
+> 不成立，但零成本防御：避免未来相对路径调用方在 install 的 `cd` 之后把日志
+> 写进临时解压目录并被清理。
+>
+> ② **手册退役内容**（终审 2）：`manual-testing.md §4.3` 标注作废——原文是
+> mirror `install.sh` + `exec` 旧通道与旧失败文案（修订 21 / 修订 30 已替换），
+> 改为指向现行链路与 §6 排障；同源残留一并清理——§3.1 原称"`artifact.url` 是
+> 死字段"与本次改造核心直接矛盾，已改为下载地址说明；§3.2/§3.3 标注作废，
+> §2 mirror pin 的"已知症状"改为退役说明；§6 mirror 400 条目同步改写。
+>
+> ③ **Windows 冒烟项**（终审 3）：manual-testing §6 新增"安装日志不可写"判据
+> （把 updates\<version> 置只读），CI 只做字符串断言不覆盖该分支。
+>
+> ④ **异常原因保留**（终审 4）：`throw ('安装日志不可写：' + $_.Exception.Message)`，
+> 回显保留真实 IO 原因。
+>
+> ⑤ **zip-slip 风险登记**（终审风险提示）：§11 风险表加第 8 行——解压返回 1
+> 容错与无摘要校验叠加，恶意 zip-slip 条目可能被跳过后继续执行；对策依赖
+> 发布通道可信，完整性需先恢复 `artifact.sha256` 契约。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-07（三十二）**失败闸整体退役 + 每次检查都有可见日志 + 跳出版本在
+> 新鲜应答上生效**（owner 裁决：①移除"连续失败就不检查"；②每次请求都要能看到
+> 请求日志；③拿到检查结果后先比对是否跳过当前版本，跳过则不弹、否则弹框）。
+>
+> ① **D2 失败闸退役**：`state.py` 删除 `FAILURES_FILE_NAME` /
+> `SKIP_TODAY_FILE_NAME` / `FAILURES_THRESHOLD` 与 `failures_path` /
+> `skip_today_path` / `read_failure_tally` / `drop_failure_tally` /
+> `skip_today_active` / `create_skip_today` / `drop_skip_today` / `is_today` /
+> `_local_date`；`flow.py` 删除两道闸与 `_SKIP_NOTICE` / `_notify_skipped`；
+> `runner.py` 两个 wrapper 去掉 `failures` 入参与 tally 追加（POSIX
+> `date +%s >> …`、Windows `Add-Content -LiteralPath …`）。**语义**：安装失败
+> 仍然打印错误、不自动重启（R-需求④ 不变），但不再影响下一次启动的检查；
+> 失败也不再有任何计数落盘。§3.2「双临时文件」、§3.4 失败计数段、§3.5 第 2 步、
+> §11 风险 1、§1.2 D2 裁决行、§7 `test_flow.py` 行被本条取代（原行不改写）。
+>
+> ② **每次检查都有可见日志**（跨批：logging-coverage 口径放宽）：`client.py`
+> 每次检查在 `aixcoding.update` 主通道**必有**一条 INFO——
+> `更新检查请求：GET <完整 URL（含四参数）>`（发送前即打，超时/断连也有）；
+> 结果行只覆盖 200 / 204 / 304：`更新检查响应：HTTP <status>，候选版本 <v>（当前 <v>）`
+> 或 `HTTP <status>（服务端无更新）`；**失败分支（网络异常 / 400 / 500 / garbage）
+> 只有请求行 + 原 WARNING，没有结果行**。headers 与响应 body 仍只在 detail 卷。
+> **面板前提**：F6 Log Viewer 显示 `aixcoding.*` 记录需要 `[logging] panel = true`
+> （默认 false）；文件卷 `aixcoding-logs/aixcoding.log` 始终记录，`httpx` 自身的
+> INFO 行同样会出现。logging-coverage 批次 design 的"技术细节仅 detail"表述按本条
+> 收窄为"每次检查的请求行上主通道，结果行覆盖成功与无更新"。
+>
+> ③ **统一显示判定（顺带修缺陷）**：`flow.py` 把 `_should_ask(state)` 提前到
+> 新鲜检查之后、弹框之前——新鲜应答与缓存回退共用同一条规则（`latest` 非空、
+> 不等于运行版本、不等于 `skipped_version`）。修复点：此前**新鲜 200 应答不比对
+> `skipped_version`**，服务器持续下发同一版本时每次启动都会重复弹框（与修订九
+> "已跳过的不再提醒"相悖）。**`forceUpgrade` 与 `skipped_version` 的优先级：
+> force 更高**（责任人更正裁决 2026-12-07，取代同日先前的"skip 优先"口径）——
+> 用户在普通弹框点过"跳过此版本"后，服务端把**同一版本**改为 `forceUpgrade`，
+> 强更框照旧弹出（仅"立即更新"、Esc/点击外部不可关），`skipped_version` 记录
+> 保留但不生效；强更框没有"跳过"按钮，所以不会自我重新武装。理由：被标为强更的
+> 恰恰是必须离开的版本，若被跳过压住，最需要升级的那批用户永远看不到提示。
+> 运行版本等于 `latest` 时（服务端脏数据）仍然不弹，强更也不例外。
+> 实现：`_should_ask` 在 `latest` 判定之后 `if state.force_upgrade: return True`；
+> 测试 `test_force_upgrade_overrides_a_skip` + `test_should_ask_rules` 锁定。
+>
+> ④ **测试**：`test_state.py` 删 D2 用例（保留缓存/跳过）；`test_flow.py` 删
+> 5 条闸用例，新增"残留 D2 文件不再拦"、"新鲜应答不重弹已跳版本"、"新鲜应答
+> 等于运行版本不弹"；`test_runner.py` 改为断言无 tally；`test_client.py` 新增
+> 请求/结果 INFO 断言；logging-coverage 的 204 用例改为"零 WARNING"。
+> `manual-testing.md` §2 的失败闸行与 §6 "想立即重试"行同步改写。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；不触发重签。本条由 AI 追加、git 留痕。
+
+> 2026-12-07（三十三）**更新包改为原生安装程序：解压 / 包内 install / 自动重启链路整体退役**。
+> 触发事实：真实制品已是平台原生安装包（`.exe` / `.pkg` / `.deb`），包内不再有
+> `aixcoding-cli(.exe)` 入口与 `install` 子命令；OS 安装器（Windows UAC、macOS
+> Installer.app、Linux 包前端）自己要求安装时无运行中的 Chrys 实例，向导与管理员提示
+> 也由 OS 拥有，客户端既看不到安装结果、也无从判断成败。修订二十一的「解压 → 运行包内
+> install → 新窗口重启」因此失去全部对象。
+>
+> ① **runner 重写（§3.4 全节被本条取代）**：
+>
+> - 新增 `posix_installer_snippet()`（darwin `open <pkg>`、linux `xdg-open <deb>`）与
+>   `windows_installer_snippet()`（`Start-Process -FilePath <exe> -ErrorAction Stop`）——
+>   "双击安装包"的等价启动；`build_wrapper(parent_pid, config_dir, package_path, version)`
+>   按平台选一个交给 wrapper，路径一律 `shlex.quote` / PowerShell 单引号字面量转义。
+> - wrapper 顺序：**等父进程退出**（`kill -0` / `Get-Process`，前置事实 7）→
+>   `AIXCODING_UPDATE_FAKE_INSTALL=1` 演练分支（写 `<config_dir>/update-fake-install-ok`，
+>   含时间戳与版本，打印「假安装：未启动安装程序。」并 `exit 0`）→ 安装包存在性检查 →
+>   启动安装器（启动器自身输出重定向丢弃，GTK/dconf 噪声不落到用户刚回来的 shell）→
+>   失败打印「无法启动安装程序，请手动双击下方安装包完成安装。」+「安装包：<path>」+
+>   条件式提示行后 `exit 1`；缺包打印「安装包不存在（可能已被清理），请重新发起更新。」
+>   同一尾缀。`spawn_wrapper` 仍继承 stdout/stderr（失败文本必须抵达旧终端，修订二十六③
+>   的理由不变）。
+> - 退役：`tar` / `unzip` / `Expand-Archive` 解包、包内 `aixcoding-cli(.exe)` 根目录优先 +
+>   递归查找、`aixcoding-cli install` 子进程、`install_log_path()` 与 install 日志截断/回显、
+>   `relaunch_argv()` / `_posix_relaunch_snippet()` / `_windows_relaunch_snippet()` /
+>   `_launcher_fallback_dirs()` / `_launcher_candidates()` / osascript / 终端模拟器探测、
+>   `-s <session>` 会话恢复。修订二十一⑤、修订二十二③④⑤、修订二十五至修订三十一的
+>   wrapper 侧机制随之失效（失败 tally 已由修订三十二退役）。
+> - `start_update_and_exit(config_dir, exit_app, *, package_path, version="", parent_pid=None)`：
+>   **spawn 成功才调用 `exit_app()`**；spawn 失败在主通道记 ERROR
+>   「自动更新启动失败：更新助手未能启动，本次不会退出程序。」并返回 `False`，TUI 保持运行。
+>   **不回写**：Chrys 不安装、不判成败、不重启；用户在向导结束后自行重开（就绪弹框原文已改，见④）。
+> - **交互只有一次确认**：下载完成 → 就绪弹框 → 用户点「退出并安装」= **直接执行安装**
+>   （包装器模拟用户双击安装包），此后不再有任何客户端交互，后续（向导、权限、升级/覆盖、
+>   旧版本清理、是否需要卸载、重开）**全部交给安装器与用户**。本模块不评估也不处理卸载：
+>   客户端看不到安装结果，对"旧版本如何消失"既无信息也无职责。
+>
+> ② **flow 下载后新增结构性校验**：`_package_problem(path)` 按扩展名比对文件头
+> （`.exe`→`MZ`、`.pkg`→`xar!`、`.deb`→`!<arch>\n`、`.rpm`→`\xed\xab\xee\xdb`）+ 最小体积
+> 1024 字节；未知扩展名只查体积。`_download_package` 在 `.part` → 正式名的 `replace` **之后**
+> 校验，失败写 detail「新版本安装包校验失败：<原因>（url=…）」、`unlink` 该文件并返回 `None`
+> ——flow 走既有的下载失败通知（不弹就绪框、不启动安装器）。动机：网关登录页、代理错误页、
+> 截断体被保存为 `.exe`/`.pkg`/`.deb` 后会直接交给 OS 安装器，校验必须发生在启动之前。
+> **内容完整性校验仍不做**（修订二十四）：真实性交给平台签名（Authenticode / Developer ID /
+> dpkg 签名），客户端不自造摘要；复用判定（`package.json` + 文件仍存在）不变，校验只发生在
+> 下载路径。
+>
+> ③ **client 世代标识与 artifact 目标校验**：`_CLIENT_TYPE` 由 `cli` 改为 `cli_v2`——服务端据此
+> 区分原生安装包世代与仍需旧归档包的 `cli` 客户端，两代永不同包型。新增
+> `_ARTIFACT_PLATFORMS` / `_ARTIFACT_ARCHITECTURES` 别名表（windows/win64/win32、
+> macos/darwin/osx；arm64/aarch64、x64/amd64/x86_64）与 `_expected_artifact()` /
+> `_artifact_mismatch()`：**只有已知且不符**才拦截（字段缺失或未知值放行），不符时按既有静默
+> 失败路径跳过，detail 记「更新检查应答的 artifact 与本机不符：<原因>（artifact=…，body=…）」。
+> 理由：错平台/错架构的安装包现在会被直接启动。
+>
+> ④ **就绪弹框文案**（`_READY_BODY`）：旧文案承诺「退出当前应用并安装……自动打开新窗口」已不符实。
+> 改为「新版本已下载完成。确认后将退出当前应用并启动安装程序，请在向导中完成安装（可能提示
+> 管理员权限或未知发布者），安装完成后重新打开 AIxCoding。」；标题「新版本已就绪」、单按钮
+> 「退出并安装」、严格模态与 Esc 吞掉手法（修订十七）均不变。
+>
+> ⑤ **mock**：`_ALLOWED_CLIENT_TYPES` 收 `cli_v2`；假安装包按请求平台出 `.exe` / `.pkg` / `.deb`，
+> 字节带各自 magic（`MZ` / `xar!` / ar 头）以通过客户端校验；旧 `.zip` / `.tar.gz` 路由保留，
+> 供归档形态对比演练。README 同步（`cli_v2` 与假包扩展名）。
+>
+> ⑥ **测试**：`test_runner.py` 按新契约**整体重写**（OS 启动方式、等待-启动序、缺包与启动失败
+> 两条报错路径、fake-install 演练、`start_update_and_exit` 成败分支、"归档机制已消失"反向断言、
+> `sh -n` 语法回归），旧文件对 `install_log_path` / `relaunch_argv` 的引用已无法导入；
+> `test_dialog.py` 就绪文案断言改新口径；`test_flow.py` 补 `_package_problem` 判定与「校验失败
+> 即删包、返回 None」用例，并修正 `_update` seam 去掉 `session_id` 后的记录元组；`test_client.py`
+> 补 artifact 平台/架构不符、缺字段放行与 `cli_v2` 断言。验收实跑：
+> `aixcoding/tests/auto_update` 85 passed、`aixcoding/tests/mock` 87 passed / 2 skipped；
+> Smart Test（本批改动路径）PASSED——tests 13795 passed / 9 skipped、architecture 325 passed；
+> `ruff check` / `ruff format --check` 与 `ty check --error-on-warning src/chrys`（darwin/linux/win32）
+> 零告警。
+>
+> ⑦ **被本条取代的正文**（R10 原行不改写，现行口径以本条为准）：
+> §1.1 R-需求①（执行深度 c：镜像脚本 → 成功后自动重启）、R-需求③（更新指令＝镜像
+> `install.sh`/`install.ps1`）→ 启动本地原生安装包、不重启、不判成败；§2 结构图的
+> `runner.py` 行与 `test_runner.py` 行描述；§3.1 末段「`artifact.url` 继续解析但不用于执行」
+> → 它现在是唯一安装路径，其 http(s) 限定（修订二十三②）与本条②的文件头校验共同构成
+> 启动前的客户端防线；§3.3 的普通/强更文案仍有效，就绪弹框正文以④为准；§3.4 全节；
+> §3.5 第 5 步「立即更新 → runner（§3.4）」的实现细节；§10 `test_runner.py` 行；§11 风险 3
+> （D3 重启路径失效）与风险 8（解压容错叠加）随解压链路退役而失效，残余风险收敛为
+> 「启动的是无摘要校验的外来安装包，真实性依赖平台签名与发布通道」（修订二十四口径）；
+> §13 验收第 2 条（夹带 `-s <session>` 的重启序）改为「TUI 退出 → wrapper 等待父进程 →
+> 安装器启动 → 用户完成向导后自行重开」，第 3 条「失败不重启」不再适用重启语义、改为
+> 「启动失败打印错误与包路径并 `exit 1`」。
+>
+> 零上游文件、R2 清单（3 个上游文件及各自行数）未变、零登记号、零新增豁免（中文常量仍在
+> update 目录级 RUF001 豁免内、`subprocess` 仍在同目录级 S603 豁免内）；按 DEVELOPMENT §4.1
+> 不触发重签，头部签认字段保持责任人 2026-11-12 本人落盘值。本条由 AI 追加、git 留痕。
+
+> 2026-12-07（三十四）**后端统一发 zip（安装程序在包内）：客户端先解压再启动 + 评审必修项处置**。
+> 触发：后端 200 应答的 `artifact.url` 现在**所有平台都返回 zip**（示例
+> `.../releases/cli/0.35.4/release-installers-linux-aarch64-v0.35.4.zip`），平台安装程序
+> （`.exe` / `.pkg` / `.deb`）位于 zip 内；修订三十三"下载到的文件就是安装器"的假设不再成立，
+> 流程多一步解压。同期评审：1 个必修测试回归、1 个中风险缓存复用缺口。
+>
+> ① **包形态与校验（flow）**：只接受 `.zip`——扩展名、≥1024 字节、`PK\x03\x04` 文件头，且
+> zip 能打开并**至少含一个原生安装程序成员**（`.exe` / `.msi` / `.pkg` / `.deb` / `.rpm`）。
+> 修订 32 遗留的缓存（`.tar.gz`，或旧 Windows `.zip` 里只有 `aixcoding-cli.exe`）因此自然被拒
+> ——成员名判据显式排除 `aixcoding-cli.exe`。修订三十三②的"按扩展名比单文件头"表
+> （`.exe`→`MZ` 等）退役。
+>
+> ② **解压放在客户端、下载线程内**：`_unpack_installer` 把 zip 解到
+> `<config_dir>/updates/<version>/unpacked/`，返回其中最浅路径的安装程序（确定性选择）。
+> zip-slip 防线：绝对路径、盘符、`..` 成员、symlink 成员一律拒绝，失败清空 `unpacked/` 并按
+> 下载失败处置。解压在下载的 daemon 线程里完成，不占事件循环；**wrapper 仍只做"等父进程退出
+> → 模拟双击"**，不引入任何宿主解压工具（`unzip` / `Expand-Archive` / `tar` 依赖归零），
+> 修订三十三①的启动语义不变。
+>
+> ③ **复用同校验**（评审必修项 2）：`_find_ready_package` 每次启动都重跑 `_package_problem`，
+> 并核对元数据里的 `installer` 文件仍在；任一失败 = 删除 zip + `package.json` + `unpacked/`
+> 后重新下载。`package.json` 新增 `installer` 字段（相对版本目录的路径），`package` 仍记 zip 名。
+> 两条后果被堵住：修订 32 上来的旧归档缓存不会被交给 `open`/`xdg-open`/`Start-Process`；
+> 修订 34 的 zip 若后续被截断，复用也会发现而非盲启。
+>
+> ④ **交互不变（责任人口径）**：下载完成 → 就绪弹框 → 用户点「退出并安装」→ 直接启动包内
+> 安装程序（模拟双击）→ 后续（向导、权限、升级/覆盖、旧版本清理、重开）全部交给安装器与用户。
+> 只是启动目标从 zip 换成解压出的安装程序；失败文案里的"安装包"路径即该安装程序。就绪弹框
+> 正文不变（它说的是"启动安装程序"，与包内形态无关）。
+>
+> ⑤ **评审必修项 1（测试回归）**：`aixcoding/tests/logging_coverage/test_coverage.py` 仍按旧
+> 三位置参数调用 `start_update_and_exit("s", tmp_path, …)`，实测 `TypeError`；改为
+> `start_update_and_exit(tmp_path, exited.append, package_path=…, version=…)`，整仓回归恢复。
+>
+> ⑥ **评审低优先项已修**：`_safe_url_basename` 注释改"handed to the unzip step"（归档链路措辞
+> 残留）；Windows fake-install 分支补
+> `[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName(marker))`——`config_dir` 尚不存在
+> 时演练标记也能写入（POSIX 侧原有 `mkdir -p`），shape 断言同补。
+>
+> ⑦ **评审低优先项记录不改**：`_artifact_mismatch` 对未知 platform/architecture 值放行
+> （如 `platform="solaris"`）。按当前裁决可接受——缺字段/未知值是"更老的服务端"的容忍面，
+> 已知不符才是错发；若后端下发脏值而 URL 合法，客户端仍会启动，残余风险由发布通道与平台签名
+> 承担（与修订二十四一致），本条仅登记。
+>
+> ⑧ **mock**：默认 URL 改 `release-installers-<platform>-v<version>.zip`，假包用 `zipfile`
+> 生成"只含该平台一个安装程序"的 zip（成员带 `MZ` / `xar!` / ar 头，可过客户端解压与校验）；
+> 旧 `aixcoding-cli` 的 tar.gz / zip 字节保留供归档形态对比演练；README 同步。
+>
+> ⑨ **测试**：`test_flow.py` 的下载 / 复用 / 解压 / zip-slip / 校验用例按 zip 语义重写
+> （新增"归档缓存被删"、"截断 zip 复用即失效"、"下载后返回解压出的安装程序"、"`..` 成员被拒
+> 且不留残迹"）；`test_runner.py` 补 Windows mkdir 断言；`test_update_server.py` 新增"假包是
+> ≥1 KiB、内含安装程序的 zip"契约用例（假包用 STORED 而非 deflate——含大量零字节的载荷会被
+> 压到客户端下限以下）；`test_dialog.py`、`test_client.py` 不变（文案与 URL 解析不受包形态
+> 影响）。实跑：三套合计 **208 passed / 2 skipped**（auto_update 92、mock + logging_coverage
+> 116）。
+>
+> ⑩ **被本条取代的正文**（R10 原行不改写）：修订三十三②（单文件头 + 未限定扩展名）、
+> 三十三③④ 的"下载即安装器"前提；§3.4 的启动目标表述改为"启动解压出的安装程序"；§13
+> 验收第 2 条在"安装器启动"前增加"zip 先解压"一步。
+>
+> ⑪ **同日复审补记**（第二轮评审，3 项）：
+> ① **mock 默认包过不了客户端校验（必修）**：`_fake_release_zip` 原用 `ZIP_DEFLATED` 压一段
+> 4096 个 `\x00`，成品只有 219 字节，被 `_MIN_PACKAGE_BYTES`（1024）拒收——mock 端到端演练
+> 走不到解压/启动，与⑧"可过解压与校验"矛盾。改 `ZIP_STORED`（载荷含大量零字节，deflate 的
+> 收益是负的），并新增**跨模块契约断言**：`test_flow.py::test_the_mock_release_zip_passes_the_
+> client_check` 把 `server._fake_release_zip(...)` 的字节直接喂给 `_package_problem` 断言 None、
+> 再走 `_unpack_installer` 断言解出 `.deb`；`test_update_server.py` 另留一条"假包 ≥1 KiB 且内含
+> 安装程序"的同侧用例。
+> ② **跨平台元数据路径（低）**：`_is_relative_member` 用 `_safe_member_path` 做了反斜杠规范化，
+> 但拼接时仍用原始字符串——共享 config dir 时只会"良性未命中"（重下一遍），不是安全问题。
+> 现改为**直接用规范化后的成员拼接**，`package.json` 的 `installer` 落盘统一 `as_posix()`；
+> 新增反斜杠元数据复用用例钉住。
+> ③ **文档重复**：本条末尾"同批其余文档未同步"原重复两遍，已删一条。
+>
+> 零上游文件、R2 清单未变、零登记号、零新增豁免；按 DEVELOPMENT §4.1 不触发重签。本条由 AI
+> 追加、git 留痕。
+>
+> 零上游文件、R2 清单（3 个上游文件及各自行数）未变、零登记号、零新增豁免（`zipfile`/
+> `shutil`/`stat` 均为标准库，中文常量仍在 update 目录级 RUF001 豁免内）；按 DEVELOPMENT
+> §4.1 不触发重签，头部签认字段保持责任人 2026-11-12 本人落盘值。本条由 AI 追加、git 留痕。
+> **同批其余文档（test-plan / manual-testing / verification / requirements）未随本条同步**，
+> 按责任人 2026-12-07 指示本轮只改 design.md。
+> 2026-12-09（三十五）**PR #166 独立评审处置（第一批 + B2 判别前置）**。触发：评审裁决
+> request changes（B1/B2/B3 + F1–F9）。责任人 2026-12-09 裁决本轮范围：B1 + F1 + F5 + F7 +
+> F9 + 文档收尾；B2 先做根因判别再改投递方式（需 Windows 实机验证）；B3 与 F2 待责任人裁决。
+>
+> ① **B1（必修）检查结果不再把"无更新"与"失败"压成同一个值**：`client.py` 引入
+> `CheckOutcome`（CANDIDATE / NO_UPDATE / FAILED / SKIPPED）与 `CheckResult`，
+> `_parse_response`、`check_for_update` 一并改返回；`flow.py` 的缓存决策按结果分支 ——
+> CANDIDATE 写 `latest`/`force_upgrade`；NO_UPDATE（204/304）覆盖写 `latest=""`、
+> `force_upgrade=False`（`skipped_version` 保留，它是版本级记录）；FAILED 保留缓存并继续
+> 既有 N1 回退；SKIPPED（查询参数不可构造）不读不写缓存、直接结束。旧行为把 204 当失败，
+> 缓存候选（含强更）因此每次启动都弹，点"立即更新"只能得到"暂时无法获取更新包"。
+> ② **F1**：`_artifact_mismatch` 改为"已知拼写反查"（`_PLATFORM_OF_SPELLING` /
+> `_ARCHITECTURE_OF_SPELLING`），未知 `artifact.platform`/`architecture` 放行 —— 落实修订
+> 三十四⑦的裁决；此前白名单式判定把未知值当成"与本机不符"并静默跳过。
+> ③ **F5**：`_safe_member_path` 与 `_safe_url_basename` 拒绝 Windows 保留设备名
+> （`con`/`prn`/`aux`/`nul`/`com1-9`/`lpt1-9`，大小写与扩展名无关），解压路径继承该拒绝。
+> ④ **F7**：复用检查 `_find_ready_package` 移入 `asyncio.to_thread`（zip 校验与淘汰缓存树的
+> `rmtree` 不再阻塞事件循环）；下载与解压仍按修订三十四留在下载线程内。
+> ⑤ **F9**：`app/aixcoding/update/__init__.py`、`runner.py` 的 fake-install 段、
+> `mock/update/server.py` 的假包注释改为现行（修订 33/34）描述，清掉 exit-update-relaunch
+> 与归档时代措辞。
+> ⑥ **测试**：新增 B1 四条（204 清缓存候选、204 清强更、SKIPPED 不读不清、204 保留
+> `skipped_version`）、F1 两条（未知 platform / 未知 architecture 放行）、F5 三条（成员路径、
+> URL basename、解压路径拒绝设备名）；`test_client.py` 全部断言改为按 `CheckOutcome` 判定，
+> 静默分支用例改名 `test_silent_branches_report_their_outcome`。实跑
+> `aixcoding/tests/auto_update + mock + logging_coverage` → **218 passed, 2 skipped**（⑪ 前为 217，+1 条 ASCII 用例）；
+> `chrys_test --smart --paths <本批 9 个文件>` → tests 13795 passed / 9 skipped、
+> architecture 324 passed；ruff check / format 全绿。
+> ⑦ **未闭环（写下时的快照；下文 ⑧⑨⑩ 已逐项关闭，最终只剩 F4/F6/F8——读到本行请继续往下看）**：
+> B2（Windows wrapper 用户可见文案，待真机三项判别后改投递
+> 方式）；B3（"安装完成后自动打开"撤销还是保留，待责任人裁决原文）；F2（安装形态 gate 口径）；
+> F3（明文 HTTP + 零内容校验执行 OS 安装器，需重新示险/ADR 判定）；F4/F6/F8 维持既有登记
+> （包内有且仅一个安装程序的契约、`updates/` 清理、就绪弹框无取消）。
+> `manual-testing.md` §3.1 的 204 行已同步为"静默并清空缓存候选"。
+> 零上游文件、R2 清单未变、零登记号、零新增豁免（`enum.StrEnum` 与 `asyncio.to_thread` 均为
+> 标准库）；按 DEVELOPMENT §4.1 不触发重签，头部签认字段保持责任人 2026-11-12 本人落盘值。
+> 本条由 AI 追加、git 留痕。
+>
+> ⑧ **责任人裁决（2026-12-09，评审 B3 / F2 关闭）**：
+>
+> - **B3 撤销「安装完成后自动打开」**。裁决原文：「现在不需要自动打开，因为流程被阻断，
+>   目前没法自动」。性质为**撤销而非延期**——**当前形态不可达**（责任人 2026-12-09 确认）：
+>   客户端在安装器启动前已退出，既看不到安装结果，也无从在向导结束后自动重开。据此确认
+>   修订三十三①的"用户在向导结束后自行重开"为最终口径——向导归
+>   OS 安装器，客户端退出后不轮询、不判成败、不拉起新实例；`requirements.md` 的 2026-12-07
+>   补记（重开交给安装器与用户）由此取得裁决依据，不再是 AI 自行判定的需求收窄。
+>   `requirements.md` 已追加同文补记，验收口径维持"确认 → 应用退出 → 安装器弹出"。
+> - **F2 维持现状（gate 只拦 `SOURCE`）**。裁决原文：「现在默认就是升级使用原生方式」。
+>   既然升级的默认且唯一形态就是平台原生安装包，检查与下载路径不再按"安装来源"分叉；
+>   `uv`/`pip`/`pipx` 装的副本会收到同一提示并跑同一个安装器，该错配登记为**已知限制**，
+>   本轮不加 `InstallFlavor` 档位、不改 gate。若后续需要按来源分流，另开批次裁决。
+> - ⑦ 的未闭环清单相应收敛为：B2（待 Windows 真机判别）、F3（需重新示险 / ADR 判定）、
+>   F4/F6/F8（既有登记）。
+>
+> ⑨ **B2 实施（Windows wrapper 编码）**：放弃"先判别再改"的路线 —— 编码行为随控制台代码页
+> （936 / 65001 / 437）、终端（conhost / Windows Terminal）、PowerShell 版本、以及输出是否被
+> 重定向而变，单机字节证据不构成规格。改为三层一起绕开：脚本走 `-EncodedCommand`
+> （base64(UTF-16LE)，argv 全 ASCII，代码页不参与 argv），用户可见三行改走 `WriteConsoleW`
+> （直接写 UTF-16 到控制台句柄，忽略代码页），控制台被重定向或 `Add-Type` 被组策略禁用时
+> 回退 `[Console]`。`test_windows_wrapper_shape` 改为**解码脚本后断言**：argv 无任何非 ASCII、
+> 脚本含 `WriteConsoleW` / `Write-UpdateMessage`、三条文案齐全、无 `Write-Host`、退役符号
+> 仍为零。真实控制台渲染无法在 CI 复现（英文 runner、代码页非 936），故 `test-plan.md` 第 8 项
+> 由"待做"改为**合并前必做**（936 实机跑缺包与假安装两条路径并留证）。
+> ⑩ **F3 责任人裁决（2026-12-09，A 方案：接受并留档）**：接受"明文 HTTP + 零内容校验 +
+> 执行 OS 级安装器"。裁决原文：「都是在内网，外部人员访问不了」「也可以维持现状，这个保护
+> 也不是必须的」。据此 §8 的 ADR 判定按"已重新示险、责任人接受"登记（是否另立 ADR 条目由
+> 责任人指示，本条不自行判定）；残余风险显式登记为：链路窃听/中间人可替换安装包、Linux 本地
+> `.deb` 无签名校验、检查服务被拿下即等于可发安装程序。**触发重议条件**：内网边界变化（对外
+> 暴露、加代理/CDN、跨网段），或后端开始下发未签名制品。
+> ⑦ 的未闭环清单最终收敛为：F4/F6/F8（既有登记）。
+>
+> ⑪ **文案改 ASCII（责任人 2026-12-09 选 A，收口 ⑨ 的最后一层；已被 ⑬ 撤销，恢复中文）**：⑨ 把文案交给
+> `WriteConsoleW`，但 `Add-Type` 被组策略禁用时只剩回退路径、仍受代码页影响。ASCII 在
+> 936 / 65001 / 437 下字节完全相同，所以五条 wrapper 文案改为英文（"AIxCoding could not
+> start the installer…" 等），与本 PR 之前的 `Update failed - see the output above.` 同语言，
+> 文案层不再依赖任何编码机制。`-EncodedCommand`（argv 全 ASCII）与 `WriteConsoleW` 保留，
+> 但只服务**安装包路径**——中文账户名仍可能出现在 `C:\Users\<名>\AppData\...`。POSIX 侧
+> 共用同一组常量，文案随之变英文（其编码机制未变，`sh -c` 一直是 UTF-8 字节直通）。
+> 新增 `test_wrapper_messages_are_ascii` 钉住"五条文案必须 ASCII"；`test_windows_wrapper_shape`
+> 的文案断言改为引用常量。实机冒烟的性质随之变为"验英文行与中文路径行是否都正常"。
+> 复跑门禁：auto_update + mock + logging_coverage **218 passed, 2 skipped**、ruff check /
+> format 全绿、ty 三平台全绿、check_docs OK。
+>
+> ⑫ **Windows 实机冒烟跳过（责任人裁决 2026-12-09）**：裁决原文「Windows 936 实机冒烟
+> 这个我没有，跳过」。据此 `test-plan.md` 第 8 项由"合并前必做"改为"责任人裁决跳过
+> （无 936 实机）"，合并不再等这一项。残留缺口登记为：B2 的最终渲染只被 CI 的结构断言
+> 覆盖（argv 全 ASCII、解码脚本断言），真实控制台未验证；因文案已改 ASCII，最坏情形限于
+> "中文路径行可能乱码，英文说明仍可读"。若后续取得 Windows 环境，按 `manual-testing.md`
+> 的"缺包"与"假安装"两条路径补测即可，不需改代码。
+> 〔后续更正：第二轮评审已在代码页 936 真机实测通过，见 ⑬。〕
+>
+> ⑬ **文案恢复中文（第二轮评审 N1，责任人 2026-12-09）**：⑪ 把五条 wrapper 文案改成英文
+> 违反 ADR-0010（定制面用户可见文案中文单语；例外须以可论证的英文使用场景为前提并在
+> design 具名签认，本批不具备）。撤销 ⑪ 的文案语言决定，五条文案恢复为中文原文，POSIX 侧
+> 随之恢复中文。可读性由传输与输出两侧保证，与文案语言无关：脚本以 base64 随 argv 传递
+> （argv 全 ASCII），Windows 侧经 `WriteConsoleW` 写出（忽略控制台代码页）。第二轮评审在
+> 代码页 936 的真机上实测：三条路径退出码正确，五条中文文案、中文路径行、系统中文异常
+> 消息均可读，上轮乱码已消失——⑫ 记录的"无 936 实机、跳过冒烟"这一缺口由此关闭。
+> `test_wrapper_messages_are_ascii` 撤销，改为 `test_wrapper_messages_are_chinese` 钉住
+> ADR-0010 口径。
+>
+> ⑭ **启动握手与 Windows 输出收口（第二轮评审 N2/N3/N4，责任人 2026-12-09 选定启动握手）**：
+> ⑬ 恢复中文后，可读性依赖 `-EncodedCommand` 与 `Add-Type`（`WriteConsoleW`）；而受管机器的
+> AppLocker / 受限语言模式可能在脚本第一句执行之前就把它拦掉。此前 TUI 在 spawn 成功后
+> 立即退出——wrapper 一旦被拦，用户面对的是"程序已关、安装器没出现"。处置（N2）：wrapper
+> 脚本的第一句写「已启动」标记 `<config_dir>/update-wrapper-started`，`start_update_and_exit`
+> 先删旧标记再 spawn，标记出现后才 `exit_app()`；wrapper 报到前已退出（`poll()`）或
+> `WRAPPER_STARTED_TIMEOUT_SECONDS`（10 秒）内未报到，则终止 wrapper、记 ERROR、返回
+> False，会话保持不动。未采用绕开 `-EncodedCommand` / `Add-Type` 的改法（与 ⑬ 的中文
+> 可读性依赖相冲突）。实现要点：
+> - Windows 报到只用 cmdlet（`New-Item` / `Set-Content` / `Split-Path`）：受限语言模式下
+>   .NET 方法调用被禁、cmdlet 仍可用，报到本身不得依赖宿主可能禁止的能力；写标记包在
+>   `try/catch` 内，写不出标记＝握手超时＝失败关闭；
+> - 用户文案与 spawn 失败同一句（「自动更新启动失败：更新助手未能启动，本次不会退出程序。」），
+>   提前退出的退出码 / 超时只进 detail 日志；终止 wrapper 为尽力而为（kill + 回收）；
+> - 代价：点「立即更新」到界面关闭之间多一段等待（POSIX 毫秒级，Windows 为 PowerShell
+>   启动时间），该等待同步阻塞事件循环；
+> - **N3**：`$ProgressPreference = 'SilentlyContinue'` 置于脚本首行，stderr 被重定向时不再
+>   输出 `#< CLIXML` 进度噪声；
+> - **N4**：缺包与启动失败两段报告由"三行分写 stderr / stdout"改为一次 `Write-UpdateMessage`
+>   （各行 `-join "`r`n"`，统一走 stderr 句柄），重定向下不再乱序；POSIX 侧三行本就顺序写
+>   同一 stderr，未改。
+> 测试：`test_runner.py` 新增 POSIX e2e `test_wrapper_signs_in_before_the_parent_exits`、
+> `test_start_update_and_exit_starts_the_wrapper_then_exits` 改为以报到为退出前提，新增旧标记
+> 清除、报到前退出不退出程序、超时终止三条；`test_windows_wrapper_shape` 追加首行
+> `$ProgressPreference`、报到先于等待循环、报到只用 cmdlet、`Write-UpdateMessage` 恰三次调用
+> 四条断言；`test_coverage.py` 新增 `test_wrapper_silent_error_double_write`。
+> **R13 ③ 类新增 1 条测试豁免（责任人 2026-12-09 批准）**：`test_runner.py` 新增
+> `skipif(not WIN32)`（`_NEEDS_POWERSHELL`），用于真 PowerShell 5.1 的两条 e2e——
+> `test_windows_wrapper_signs_in_before_the_parent_exits`（父进程存活时已启动标记已写出）与
+> `test_windows_wrapper_reports_a_missing_package_without_clixml_noise`（退出码 1、stderr 恰三行、
+> 不含 `#< CLIXML`）。理由：真实控制台只有 Windows 才有，`-EncodedCommand` 脚本在 POSIX 上无法
+> 等效运行；已尝试的正当路径＝解码脚本后的结构断言，它钉不住握手时序与 stderr 上的进度噪声。
+> 就地注释留痕于 `_NEEDS_POWERSHELL` 定义处。重定向下输出走 `[Console]` 回退、编码随控制台
+> 代码页，故这两条只断言形态与噪声，不断言中文文案（中文可读性仍以 936 真机冒烟为准）。
+> 本批豁免清单由 2 条增至 3 条（类别仍为 R13 ② / ③ 两类）。
+> **未验证**：这两条用例在开发机上只被跳过（无 `pwsh`），首次真实执行将是 Windows CI；936
+> 环境下的中文渲染仍待评审方复测。
+> **已知限制**：系统策略拦截 wrapper 脚本的机器上自动更新无法启动，用户每次只会看到上述
+> 启动失败提示，需手动安装。
 
 ## 0. 前置事实
 
@@ -523,6 +1243,10 @@ wrapper 是外部 shell 进程，追加一行是其原生能力。
 消费批次）；③"退出-更新-重启"编排是本需求独有流程，无跨批次复用承诺。ADR-0022
 第 7 条"不得视为功能实施授权"＝本 design 承担实施授权（签认后生效）。
 
+> 2026-12-09 补记（记录档追加，不改写已签认原行）：F3（明文 HTTP + 零内容校验 +
+> 执行 OS 安装器）已重新示险并由责任人接受，判定、残余风险与重议条件见修订三十五⑩；
+> 是否另立 ADR 条目由责任人指示，本条不自行判定。
+
 ## 9. 对上游隐式行为的假设
 
 | 假设 | 依据 | 失效后果 |
@@ -564,6 +1288,7 @@ wrapper 是外部 shell 进程，追加一行是其原生能力。
 | 5 | 服务端脏数据（`force_update` 推旧版本） | 客户端零本地比较（契约）；字符串不等重显的边界在 §3.2 注记 |
 | 6 | 弹框打扰 | 24h 检查 + 同日去重 + 跳过版本三层收敛 |
 | 7 | `--strict` 基线漂移 | 实跑前后对照（预期 +2/+2，§7） |
+| 8 | **解压返回码容错 + 包无摘要校验叠加**：`unzip` 对 zip-slip 等恶意条目返回 1 并跳过，修订 27 的容错策略会继续执行包内其余内容；无 sha256 校验（修订 24 契约冻结）意味着篡改包可被部分执行（终审风险提示） | 依赖发布通道可信 + TLS/内网边界；wrapper 仅解压后运行包内 install，不对包内容做安全判定。若发布通道不可信，需先恢复 `artifact.sha256` 契约再谈完整性——客户端侧无法仅凭退出码区分"警告"与"跳过恶意条目" |
 
 ## 12. 回滚方案
 

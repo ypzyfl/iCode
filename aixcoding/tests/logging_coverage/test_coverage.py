@@ -32,7 +32,7 @@ from chrys.service.aixcoding.skill_paths import (
     user_aixcoding_skill_paths,
 )
 from chrys.service.aixcoding.update import client as client_module
-from chrys.service.aixcoding.update.client import check_for_update
+from chrys.service.aixcoding.update.client import CheckOutcome, check_for_update
 
 CHECK_FAILURE = "自动更新检查失败，本次跳过。"
 
@@ -135,10 +135,14 @@ async def test_check_failure_branches_warn_main_volume(
     assert len(detail_messages) >= 2, "the technical reason is detail-only"
 
 
-async def test_check_no_update_204_stays_silent(
+async def test_check_no_update_204_is_not_a_failure(
     monkeypatch: pytest.MonkeyPatch, detail_spy: list[logging.LogRecord]
 ) -> None:
-    """Acceptance 2d guard: 204/304 mean 'no update', not a failure -- zero records."""
+    """Acceptance 2d guard: 204/304 mean 'no update', not a failure -- zero WARNINGs.
+
+    The main channel still carries the INFO request/result lines (auto-update
+    design revision 32), so the guard is scoped to the failure level.
+    """
     with _spy("aixcoding.update") as public:
         await _check_with_transport(monkeypatch, httpx.MockTransport(lambda request: httpx.Response(204)))
 
@@ -154,7 +158,7 @@ async def test_check_unbuildable_params_detail_only(
     with _spy("aixcoding.update") as public:
         found = await check_for_update(current_version="not-a-semver")
 
-    assert found is None
+    assert found.outcome is CheckOutcome.SKIPPED
     assert _warn_records(public) == []
     assert any("不可构造" in r.getMessage() for r in detail_spy)
 
@@ -171,12 +175,35 @@ def test_wrapper_start_failure_error_double_write(
     exited: list[bool] = []
 
     with _spy("aixcoding.update") as public:
-        started = runner_module.start_update_and_exit("s", tmp_path, exited.append)
+        started = runner_module.start_update_and_exit(
+            tmp_path, exited.append, package_path=tmp_path / "AIxCoding-9.9.9.zip", version="9.9.9"
+        )
 
     assert started is False and exited == []
     errors = [r for r in public if r.levelno == logging.ERROR]
     assert [r.getMessage() for r in errors] == ["自动更新启动失败：更新助手未能启动，本次不会退出程序。"]
     assert any("自动更新启动失败" in r.getMessage() for r in detail_spy)
+
+
+def test_wrapper_silent_error_double_write(
+    monkeypatch: pytest.MonkeyPatch, detail_spy: list[logging.LogRecord], tmp_path: Path
+) -> None:
+    """Acceptance 2a, the other half: spawned but it never signed in -- public ERROR, no exit."""
+    silent = SimpleNamespace(pid=4242, poll=lambda: None, kill=lambda: None, wait=lambda timeout=None: 0)
+    monkeypatch.setattr(runner_module, "build_wrapper", lambda *a, **k: ["stub-argv"])
+    monkeypatch.setattr(runner_module, "spawn_wrapper", lambda argv: silent)
+    monkeypatch.setattr(runner_module, "WRAPPER_STARTED_TIMEOUT_SECONDS", 0.0)
+    exited: list[bool] = []
+
+    with _spy("aixcoding.update") as public:
+        started = runner_module.start_update_and_exit(
+            tmp_path, exited.append, package_path=tmp_path / "AIxCoding-9.9.9.zip", version="9.9.9"
+        )
+
+    assert started is False and exited == []
+    errors = [r for r in public if r.levelno == logging.ERROR]
+    assert [r.getMessage() for r in errors] == ["自动更新启动失败：更新助手未能启动，本次不会退出程序。"]
+    assert any("未报到" in r.getMessage() for r in detail_spy)
 
 
 # ---------------------------------------------------------------- skills

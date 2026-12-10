@@ -1,14 +1,21 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Startup orchestration for the internal update flow (design §3.5).
+"""Startup orchestration for the internal update flow (design §3.5, revisions 21/32).
 
 One asyncio task started next to the upstream update check once the main
 screen is pushed.  Order: the gate (settings/CI/serve/pytest/source — the
-same exemptions the upstream check grants), the D2 failure gates (the
-skip-today marker, then the wrapper's tally), the cached verdict's dialog,
-and a fresh check when the daily budget is due.  Everything is fail-safe:
-any problem ends the task silently and the TUI starts exactly as it would
-without it.
+same exemptions the upstream check grants), a FRESH check on every start
+(the 24h interval gate is retired — owner decision, revision 21), the one
+display decision (a candidate equal to the running version, or one the user
+already skipped, shows nothing — revisions 9/32), the confirm dialog, and
+on "update now" the single install path: download the manifest's
+``artifact.url`` package to ``<config_dir>/updates/<version>/`` (reused when
+the same version is already on disk and verifies), then the confirm-only
+ready dialog, then the detached wrapper.  Everything is fail-safe: any
+problem ends the task silently and the TUI starts exactly as it would
+without it.  A failed install no longer gates anything (revision 32: the D2
+failure tally and the skip-today marker are retired); download failures
+notify and stop, and the next start simply checks again.
 
 Design: aixcoding/docs/batches/auto-update/design.md
 """
@@ -17,12 +24,20 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
+import shutil
+import stat
 import threading
 import time
+import zipfile
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+import httpx
 
 from chrys import __version__
 from chrys.app.install_flavor import InstallFlavor, detect_install_flavor
@@ -30,27 +45,20 @@ from chrys.app.tui.terminal.title import running_under_textual_web_driver
 from chrys.foundation.platform import get_platform
 from chrys.service.aixcoding.update import (
     AppUpdate,
+    CheckOutcome,
+    CheckResult,
     check_for_update,
-    read_failure_tally,
     read_state,
     write_state,
 )
-from chrys.service.aixcoding.update.state import (
-    CHECK_INTERVAL_SECONDS,
-    FAILURES_THRESHOLD,
-    create_skip_today,
-    drop_failure_tally,
-    drop_skip_today,
-    is_today,
-    mark_skipped,
-    skip_today_active,
-    skip_today_path,
-)
+from chrys.service.aixcoding.update.state import mark_skipped
 
-from .dialog import CONFIRM, SKIP, UpdateConfirmDialog
+from .dialog import CONFIRM, SKIP, UpdateConfirmDialog, UpdateReadyDialog
 from .runner import start_update_and_exit
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from chrys.app.tui.app import ChrysApp
     from chrys.app.tui.screens.main.screen import MainScreen
 
@@ -68,8 +76,40 @@ STARTUP_MODAL_GRACE_SECONDS = 5.0
 STARTUP_MODAL_TIMEOUT_SECONDS = 600.0
 _POLL_SECONDS = 0.25
 
-_SKIP_NOTICE = "更新今日已连续失败 {threshold} 次，今日跳过、明日自动重试；如需立即重试，删除 {path} 后重启软件。"
+#: Download client budgets: connect fast, but give each body chunk room —
+#: the package is tens of MB over an intranet link.  There is no total
+#: ceiling: a stalled download leaves the flow waiting (no dialog, the TUI
+#: keeps working) on a daemon thread that is simply abandoned at exit.
+_DOWNLOAD_CONNECT_TIMEOUT = 15.0
+_DOWNLOAD_READ_TIMEOUT = 60.0
+
 _LAUNCH_FAILED_NOTICE = "自动更新未能启动，请稍后重试或手动更新。"
+
+#: The download is a ZIP for every platform (design revision 34): the backend
+#: wraps the native installer inside it, so the client unpacks the archive and
+#: launches the installer it finds.  Only a zip is accepted — a pre-34 archive
+#: (``.tar.gz`` / the old Windows ``.zip`` of ``aixcoding-cli.exe``) must never
+#: reach the OS installer.
+_PACKAGE_SUFFIX = ".zip"
+_PACKAGE_MAGIC = b"PK\x03\x04"
+_MIN_PACKAGE_BYTES = 1024
+#: Member suffixes the release zip may carry as "the installer to launch".
+_INSTALLER_SUFFIXES = frozenset({".exe", ".msi", ".pkg", ".deb", ".rpm"})
+#: The pre-34 package's own entry — an archive member, never an installer.
+_LEGACY_INSTALLER_NAME = "aixcoding-cli.exe"
+_UNPACKED_DIR_NAME = "unpacked"
+#: Windows reserved device names (extension included): ``aux.exe`` opens the
+#: DOS device rather than a file, so such a member (or URL basename) is refused
+#: instead of being written (peer review F5).
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"} | {f"com{index}" for index in range(1, 10)} | {f"lpt{index}" for index in range(1, 10)}
+)
+_DOWNLOAD_START_NOTICE = "正在下载新版本 v{version}…"
+_DOWNLOAD_FAILED_NOTICE = "新版本下载失败，本次不更新，将在下次启动时重试。"
+_NO_PACKAGE_NOTICE = "暂时无法获取更新包，本次不更新，将在下次启动时重试。"
+
+UPDATES_DIR_NAME = "updates"
+_PACKAGE_META_NAME = "package.json"
 
 
 def start_internal_update_flow(app: ChrysApp, screen: MainScreen) -> asyncio.Task[None]:
@@ -127,21 +167,25 @@ def _notify(app: ChrysApp, message: str) -> None:
         app.notify(message, timeout=10)
 
 
-def _notify_skipped(app: ChrysApp, config_dir) -> None:
-    # The marker (not the tally) is the file to delete: at notice time the
-    # tally is already consumed, and the marker is what keeps the day off.
-    _notify(app, _SKIP_NOTICE.format(threshold=FAILURES_THRESHOLD, path=skip_today_path(config_dir)))
-
-
 def _should_ask(state) -> bool:
-    """The cached verdict's display rule (design §3.2, revision 9).
+    """The one display rule, shared by a fresh answer and the cached fallback.
 
     "Remind next time" answers every start again: while a newer candidate
     exists and was not skipped, the dialog shows on each launch — the old
     once-per-calendar-day suppression is gone (owner decision, 2026-11-11).
+    A candidate equal to the running version (a stale or dirty server answer)
+    is not a candidate either, so it never reaches the dialog.
+
+    ``force_upgrade`` outranks the user's skip (owner correction, 2026-12-07):
+    a version the server now marks mandatory is offered even when it was
+    skipped while still optional — otherwise exactly the users who must move
+    would never see it again.  The forced dialog has no skip, so the earlier
+    skip cannot re-arm itself.
     """
     if not state.latest or state.latest == __version__:
         return False
+    if state.force_upgrade:
+        return True
     return state.latest != state.skipped_version
 
 
@@ -178,20 +222,37 @@ async def _wait_for_startup_window(app: ChrysApp) -> None:
         await asyncio.sleep(_POLL_SECONDS)
 
 
-async def _ask(app: ChrysApp, state, *, now: float) -> str | None:
-    """Show the dialog when the verdict warrants it; None when it does not."""
-    if not _should_ask(state):
-        return None
-    await _wait_for_startup_window(app)
-    loop = asyncio.get_running_loop()
+def _deliver_factory(loop: asyncio.AbstractEventLoop) -> tuple[Callable[[str], None], asyncio.Future[str]]:
+    """A one-shot dialog answer deliverer bound to ``loop`` (flow's dialog plumbing)."""
     answered: asyncio.Future[str] = loop.create_future()
 
     def deliver(answer: str) -> None:
         if not answered.done():
             answered.set_result(answer)
 
-    update = AppUpdate(version=state.latest, download_url="", force_upgrade=state.force_upgrade)
+    return deliver, answered
+
+
+async def _ask_confirm(app: ChrysApp, update: AppUpdate) -> str | None:
+    """The 3-button confirm dialog, shown when the update warrants it.
+
+    ``None`` when the version is not a real candidate (current or empty);
+    the startup-modal wait runs inside so tests stubbing this helper skip
+    the TUI entirely.
+    """
+    if not update.version or update.version == __version__:
+        return None
+    await _wait_for_startup_window(app)
+    deliver, answered = _deliver_factory(asyncio.get_running_loop())
     app.push_screen(UpdateConfirmDialog(update, deliver))
+    return await answered
+
+
+async def _ask_ready(app: ChrysApp, update: AppUpdate) -> str | None:
+    """The package-is-ready dialog: confirm only (design revision 21)."""
+    await _wait_for_startup_window(app)
+    deliver, answered = _deliver_factory(asyncio.get_running_loop())
+    app.push_screen(UpdateReadyDialog(update, deliver))
     return await answered
 
 
@@ -209,85 +270,441 @@ async def _flow(app: ChrysApp, screen: MainScreen) -> None:
         return
     config_dir = get_platform().config_dir
 
-    # D2 gate 1: the skip-today marker — off for the whole day, notice only.
-    if skip_today_active(config_dir, now=time.time()):
-        _notify_skipped(app, config_dir)
-        return
-    drop_skip_today(config_dir)
-
-    # D2 gate 2: the wrapper's tally — stale means yesterday's, gone wholesale.
-    count, mtime = read_failure_tally(config_dir)
-    if mtime is not None and not is_today(mtime, now=time.time()):
-        drop_failure_tally(config_dir)
-        count = 0
-    if count >= FAILURES_THRESHOLD:
-        create_skip_today(config_dir, now=time.time())
-        drop_failure_tally(config_dir)
-        _notify_skipped(app, config_dir)
-        return
-
-    # The cached verdict shows at once (after the startup-modal wait inside
-    # _ask); a fresh check follows when due.
+    # A fresh check on EVERY start (revision 21: the 24h interval gate is
+    # retired) and no failure gate at all (revision 32: a failed install no
+    # longer stops the next start from asking the server again).
     state = read_state(config_dir)
-    while True:
-        answer = await _ask(app, state, now=time.time())
-        if answer == CONFIRM:
-            suffix = f"（新版本 {state.latest}）" if state.latest else ""
-            _log.info("已确认自动更新%s，程序即将退出并安装新版本。", suffix)
-            _detail_log.log(_DETAIL_LEVEL, "已确认自动更新%s，程序即将退出并安装新版本。", suffix)
-            _start_update(app, screen, config_dir)
-            return
+    result = await _fetch_in_background()
+    if result.outcome is CheckOutcome.CANDIDATE and result.update is not None:
+        state = replace(
+            state,
+            checked_at=time.time(),
+            latest=result.update.version,
+            force_upgrade=result.update.force_upgrade,
+        )
+        write_state(config_dir, state)
+    elif result.outcome is CheckOutcome.NO_UPDATE:
+        # 204/304 is a verdict, not a failure: the server has nothing for this
+        # machine, so a cached candidate (and its force flag) is stale and must
+        # not resurface (design revision 35, peer review B1).  ``skipped_version``
+        # is version-scoped and stays: it records what the user refused, which
+        # the server cannot contradict.
+        state = replace(state, checked_at=time.time(), latest="", force_upgrade=False)
+        write_state(config_dir, state)
+    elif result.outcome is CheckOutcome.SKIPPED:
+        # The query could not be built, so there is no verdict either way; the
+        # cache may not drive a dialog on such a machine.
+        _detail_log.log(_DETAIL_LEVEL, "本次未检查（查询参数不可构造），不弹更新提示。")
+        return
+    # FAILED keeps the cached verdict: the offline fallback below is exactly
+    # the case it exists for (N1 notifies when that stale candidate has no URL).
+
+    # One display decision for both paths (revisions 9/32): the answer -- fresh
+    # or cached -- is compared against the running version and the version the
+    # user skipped; only a real, un-skipped candidate reaches the dialog.
+    if not _should_ask(state):
+        _detail_log.log(
+            _DETAIL_LEVEL,
+            "无候选版本需提醒（最新 %r，当前 %r，已跳过 %r）。",
+            state.latest,
+            __version__,
+            state.skipped_version,
+        )
+        return
+    update = (
+        result.update
+        if result.update is not None
+        else AppUpdate(version=state.latest, download_url="", force_upgrade=state.force_upgrade)
+    )
+    _log.info("发现新版本 %s（当前 %s），等待确认。", update.version, __version__)
+    _detail_log.log(_DETAIL_LEVEL, "候选版本 %r（force_upgrade=%s），弹确认框。", update.version, update.force_upgrade)
+
+    answer = await _ask_confirm(app, update)
+    if answer != CONFIRM:
         # LATER needs no record: the dialog shows again on the next start
         # (revision 9).  SKIP persists the version.
         if answer == SKIP:
-            state = mark_skipped(config_dir, state, state.latest, now=time.time())
-            _log.info("已跳过版本 %s，不再提醒。", state.latest)
-            _detail_log.log(_DETAIL_LEVEL, "已跳过版本 %s，不再提醒。", state.latest)
-        now = time.time()
-        if state.checked_at > 0 and 0 <= now - state.checked_at < CHECK_INTERVAL_SECONDS:
-            return
-        # Stamp the attempt first: a check that fails or is cut short by
-        # quitting waits a day too (the upstream cache's own rule).
-        state = replace(state, checked_at=now)
-        if not write_state(config_dir, state):
-            return
-        found = await _fetch_in_background()
-        if found is None:
-            return
-        state = replace(state, checked_at=now, latest=found.version, force_upgrade=found.force_upgrade)
-        write_state(config_dir, state)
+            state = mark_skipped(config_dir, state, update.version, now=time.time())
+            _log.info("已跳过版本 %s，不再提醒。", update.version)
+            _detail_log.log(_DETAIL_LEVEL, "已跳过版本 %s，不再提醒。", update.version)
+        return
+
+    package_path = await _confirm_update(app, config_dir, update)
+    if package_path is None:
+        return
+
+    suffix = f"（新版本 {update.version}）"
+    _log.info("已确认自动更新%s，程序即将退出并安装新版本。", suffix)
+    _detail_log.log(_DETAIL_LEVEL, "已确认自动更新%s，程序即将退出并安装新版本。", suffix)
+    _start_update(app, config_dir, package_path, update.version)
 
 
-def _start_update(app: ChrysApp, screen: MainScreen, config_dir) -> None:
-    session_id = (screen.chat_session_id or "").strip() or None
-    if not start_update_and_exit(session_id, config_dir, app.exit):
+async def _confirm_update(app: ChrysApp, config_dir, update: AppUpdate) -> Path | None:
+    """Get the installer on disk, then show the ready dialog; None stops the flow.
+
+    The single install path (design revision 21, package shape revision 34): a
+    same-version zip already downloaded, verified and unpacked is reused;
+    otherwise the manifest URL is downloaded, verified and unpacked now.
+    Download failures notify and stop — no dialog, and the next start simply
+    retries (revision 32 retired the failure tally that used to count them).
+    There is no content-digest step: the frozen contract's ``artifact`` carries
+    none (design revision 24).
+    """
+    # Off the event loop: the reuse check opens the zip (tens of MB, central
+    # directory plus magic) and drops a rejected cache tree, so it would stall
+    # the TUI for as long as those disk reads take (peer review F7).
+    installer_path = await asyncio.to_thread(_find_ready_package, config_dir, update)
+    if installer_path is None:
+        if not update.download_url:
+            # The cached-verdict fallback carries no URL (the fresh check had
+            # failed, usually offline): say so instead of ending silently
+            # (peer review N1) — the user just clicked 立即更新.
+            _notify(app, _NO_PACKAGE_NOTICE)
+            _detail_log.log(_DETAIL_LEVEL, "无下载地址且无可用本地包，跳过更新。")
+            return None
+        _notify(app, _DOWNLOAD_START_NOTICE.format(version=update.version))
+        installer_path = await _download_in_background(config_dir, update)
+        if installer_path is None:
+            _notify(app, _DOWNLOAD_FAILED_NOTICE)
+            return None
+        _write_package_meta(config_dir, update, installer_path)
+    answer = await _ask_ready(app, update)
+    return installer_path if answer == CONFIRM else None
+
+
+def _updates_root(config_dir) -> Path:
+    return Path(config_dir) / UPDATES_DIR_NAME
+
+
+def _package_dir(config_dir, version: str) -> Path:
+    return _updates_root(config_dir) / version
+
+
+def _safe_url_basename(url: str) -> str:
+    """The URL's file name, sanitized; a nameless URL degrades to a fixed zip name.
+
+    ``package.json`` is reserved out of the way too (peer review N2): it is
+    this directory's metadata file, and a package written under that name
+    would be overwritten by ``_write_package_meta`` and then handed to the
+    unzip step as JSON.  The fallback keeps the release suffix so a nameless
+    URL still produces a file ``_package_problem`` can accept (revision 34).
+    """
+    name = Path(urlsplit(url).path).name.strip()
+    if (
+        not name
+        or name in {".", "..", _PACKAGE_META_NAME}
+        or "/" in name
+        or "\\" in name
+        or _is_windows_device_name(name)
+    ):
+        return f"aixcoding-update-package{_PACKAGE_SUFFIX}"
+    return name
+
+
+def _find_ready_package(config_dir, update: AppUpdate) -> Path | None:
+    """The unpacked installer for THIS version that is still usable; None otherwise.
+
+    Reuse requires the metadata written after the last successful download
+    (same version), the zip itself — re-validated on EVERY start (revision 34,
+    peer review): a truncated download or a pre-34 cache (an archive the old
+    wrapper extracted itself) would otherwise be handed to the OS installer —
+    and the installer already unpacked from it.  A cache that fails any check
+    is deleted, metadata included, so the caller downloads cleanly again.
+    """
+    directory = _package_dir(config_dir, update.version)
+    meta_path = directory / _PACKAGE_META_NAME
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return None
+    if not isinstance(meta, dict) or meta.get("version") != update.version:
+        return None
+    name = meta.get("package")
+    installer_name = meta.get("installer")
+    if not _is_plain_file_name(name) or not isinstance(installer_name, str):
+        return None
+    # Join the NORMALIZED member, not the raw string: a metadata path written on
+    # another platform may use backslashes, and Path would then treat it as one
+    # file name (peer review: benign miss, never a security issue).
+    installer_member = _safe_member_path(installer_name)
+    if installer_member is None:
+        return None
+    package_path = directory / name
+    problem = _package_problem(package_path)
+    if problem is not None:
+        _detail_log.log(_DETAIL_LEVEL, "缓存的更新包校验失败：%s（%s）", problem, package_path)
+        _drop_cached_package(directory, name)
+        return None
+    installer_path = directory / installer_member
+    if not installer_path.is_file():
+        _detail_log.log(_DETAIL_LEVEL, "缓存的安装程序缺失，重新下载（%s）。", installer_path)
+        _drop_cached_package(directory, name)
+        return None
+    return installer_path
+
+
+def _is_plain_file_name(value: object) -> bool:
+    """A bare file name with no directory part (metadata may not point out of its dir)."""
+    return (
+        isinstance(value, str) and bool(value) and value not in {".", ".."} and "/" not in value and "\\" not in value
+    )
+
+
+def _drop_cached_package(directory: Path, package_name: str) -> None:
+    """Best-effort removal of a cache this client will not reuse (revision 34).
+
+    The zip, its metadata and the unpacked tree go together: a partial removal
+    would let the next start trust a half-deleted cache again.
+    """
+    for victim in (directory / package_name, directory / _PACKAGE_META_NAME):
+        with contextlib.suppress(OSError):
+            victim.unlink(missing_ok=True)
+    shutil.rmtree(directory / _UNPACKED_DIR_NAME, ignore_errors=True)
+
+
+def _write_package_meta(config_dir, update: AppUpdate, installer_path: Path) -> None:
+    """Stamp the download as complete (the reuse marker for the next start).
+
+    ``package`` names the zip on disk (the same sanitized basename the download
+    used), ``installer`` its unpacked launch target relative to the version
+    directory — the reuse path re-checks both (revision 34).
+    """
+    payload = json.dumps(
+        {
+            "version": update.version,
+            "package": _safe_url_basename(update.download_url),
+            "installer": installer_path.relative_to(_package_dir(config_dir, update.version)).as_posix(),
+            "url": update.download_url,
+            "downloaded_at": time.time(),
+        },
+        ensure_ascii=False,
+    )
+    try:
+        _package_dir(config_dir, update.version).mkdir(parents=True, exist_ok=True)
+        (_package_dir(config_dir, update.version) / _PACKAGE_META_NAME).write_text(payload + "\n", encoding="utf-8")
+    except OSError:
+        _detail_log.log(_DETAIL_LEVEL, "无法写入更新包元数据。", exc_info=True)
+
+
+def _package_problem(path: Path) -> str | None:
+    """Why the downloaded file is not a release zip carrying an installer, or None.
+
+    Structural checks only (revision 34): the suffix is ``.zip``, the file is
+    big enough and starts with the zip magic, the archive opens, and it holds
+    at least one native installer member.  A pre-34 archive (``.tar.gz``, or
+    the old Windows ``.zip`` whose entry was ``aixcoding-cli.exe``) fails the
+    suffix or member check, so it can never be launched as an installer.
+    Authenticity stays the platform's job (Authenticode / Developer ID / dpkg
+    signature), never a home-grown digest.
+    """
+    suffix = path.suffix.lower()
+    if suffix != _PACKAGE_SUFFIX:
+        return f"扩展名不是 {_PACKAGE_SUFFIX}（收到 {suffix or '无扩展名'}）"
+    try:
+        size = path.stat().st_size
+        if size < _MIN_PACKAGE_BYTES:
+            return f"文件过小（{size} 字节，至少 {_MIN_PACKAGE_BYTES}）"
+        with path.open("rb") as stream:
+            prefix = stream.read(len(_PACKAGE_MAGIC))
+        if prefix != _PACKAGE_MAGIC:
+            return f"文件头 {prefix!r} 不是 zip（期望 {_PACKAGE_MAGIC!r}）"
+        with zipfile.ZipFile(path) as archive:
+            members = [info.filename for info in archive.infolist() if not info.is_dir()]
+    except OSError as exc:
+        return f"无法读取：{exc}"
+    except zipfile.BadZipFile as exc:
+        return f"不是有效的 zip：{exc}"
+    if not any(_is_installer_member(name) for name in members):
+        return "压缩包内未找到安装程序（.exe/.msi/.pkg/.deb/.rpm）"
+    return None
+
+
+def _member_name(name: str) -> str:
+    """A zip member's file name with either separator style normalized."""
+    return name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def _is_installer_member(name: str) -> bool:
+    """True for a member that is a native installer, not the legacy CLI entry."""
+    base = _member_name(name)
+    if base == _LEGACY_INSTALLER_NAME:
+        return False
+    return Path(base).suffix.lower() in _INSTALLER_SUFFIXES
+
+
+def _is_windows_device_name(name: str) -> bool:
+    """True for a reserved DOS device name (``con``, ``nul``, ``com1``, ... (F5))."""
+    stem = name.split(".", 1)[0].rstrip(" ").lower()
+    return stem in _WINDOWS_DEVICE_NAMES
+
+
+def _safe_member_path(name: str) -> Path | None:
+    """A member's destination relative to the unpack root, or None when it escapes.
+
+    The zip arrives over plain HTTP and its content is executed after unpacking
+    (revision 34), so absolute names, drive letters, ``..`` components and
+    Windows device names are refused instead of being written outside
+    ``unpacked/`` (or into a device — peer review F5).
+    """
+    normalized = name.replace("\\", "/")
+    if normalized.startswith("/") or (len(normalized) > 1 and normalized[1] == ":"):
+        return None
+    parts = [part for part in normalized.split("/") if part not in {"", "."}]
+    if not parts or ".." in parts:
+        return None
+    if any(_is_windows_device_name(part) for part in parts):
+        return None
+    return Path(*parts)
+
+
+def _unpack_installer(package: Path, directory: Path) -> Path | None:
+    """Extract the release zip under ``unpacked/`` and return the installer inside.
+
+    Runs on the download thread (never on the event loop): the archive can be
+    tens of MB.  The unpacked tree is rebuilt from scratch each time, symlink
+    members are refused, and the first installer member (shallowest path, so a
+    deterministic pick) becomes the launch target.  None on any failure — the
+    caller reports the download as failed and retries on the next start.
+    """
+    root = directory / _UNPACKED_DIR_NAME
+    shutil.rmtree(root, ignore_errors=True)
+    try:
+        with zipfile.ZipFile(package) as archive:
+            members = [info for info in archive.infolist() if not info.is_dir()]
+            installers: list[Path] = []
+            for info in members:
+                relative = _safe_member_path(info.filename)
+                if relative is None or stat.S_ISLNK(info.external_attr >> 16):
+                    raise ValueError(f"unsafe member: {info.filename!r}")
+                destination = root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info) as source, destination.open("wb") as sink:
+                    shutil.copyfileobj(source, sink)
+                if _is_installer_member(info.filename):
+                    installers.append(destination)
+    except OSError, ValueError, zipfile.BadZipFile:
+        shutil.rmtree(root, ignore_errors=True)
+        return None
+    if not installers:
+        shutil.rmtree(root, ignore_errors=True)
+        return None
+    return min(installers, key=lambda path: (len(path.relative_to(root).parts), str(path)))
+
+
+def _download_package(url: str, directory: Path) -> Path | None:
+    """Download the release zip, unpack it, and return the installer inside.
+
+    Runs on a daemon thread (upstream's ``_fetch_in_background`` pattern —
+    a hanging connection cannot be cancelled, so the thread is simply left
+    behind at exit).  The body lands in a ``.part`` sibling and is renamed
+    only on completion, so a killed download never leaves a usable package.
+    A completed zip must pass ``_package_problem`` (suffix, size, magic, an
+    installer member) and unpack cleanly (revision 34: every platform now
+    ships a zip around the installer), otherwise nothing is handed on.
+    ``trust_env=False`` like every aixcoding client: the intranet endpoint
+    is reached directly, untouched by local proxy variables.
+    """
+    name = _safe_url_basename(url)
+    target = directory / name
+    partial = directory / f"{name}.part"
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        timeout = httpx.Timeout(
+            _DOWNLOAD_CONNECT_TIMEOUT,
+            read=_DOWNLOAD_READ_TIMEOUT,
+            write=_DOWNLOAD_READ_TIMEOUT,
+            pool=_DOWNLOAD_CONNECT_TIMEOUT,
+        )
+        with (
+            httpx.Client(timeout=timeout, trust_env=False, follow_redirects=True) as client,
+            client.stream("GET", url) as response,
+        ):
+            response.raise_for_status()
+            with partial.open("wb") as sink:
+                for chunk in response.iter_bytes():
+                    sink.write(chunk)
+        partial.replace(target)
+        problem = _package_problem(target)
+        if problem is not None:
+            _detail_log.log(_DETAIL_LEVEL, "新版本安装包校验失败：%s（url=%s）", problem, url)
+            with contextlib.suppress(OSError):
+                target.unlink(missing_ok=True)
+            return None
+        installer = _unpack_installer(target, directory)
+        if installer is None:
+            _detail_log.log(_DETAIL_LEVEL, "新版本安装包解压失败：%s（url=%s）", target, url)
+            return None
+        return installer
+    except Exception:
+        _detail_log.log(_DETAIL_LEVEL, "新版本下载失败：%s", url, exc_info=True)
+        with contextlib.suppress(OSError):
+            partial.unlink(missing_ok=True)
+        return None
+
+
+async def _download_in_background(config_dir, update: AppUpdate) -> Path | None:
+    """``_download_package`` on a daemon thread of its own — zip, check, unpack.
+
+    The result is the INSTALLER inside the zip (revision 34), not the archive:
+    the unpack step costs the same thread, never the event loop.
+    """
+    loop = asyncio.get_running_loop()
+    answer: asyncio.Future[Path | None] = loop.create_future()
+
+    def deliver(result: Path | None) -> None:
+        if not answer.done():
+            answer.set_result(result)
+
+    def work() -> None:
+        result = _download_package(update.download_url, _package_dir(config_dir, update.version))
+        with contextlib.suppress(RuntimeError):  # the loop closed while the download ran
+            loop.call_soon_threadsafe(deliver, result)
+
+    threading.Thread(target=work, name="aixcoding-update-download", daemon=True).start()
+    return await answer
+
+
+def _start_update(
+    app: ChrysApp,
+    config_dir,
+    package_path: Path,
+    version: str,
+) -> None:
+    if not start_update_and_exit(
+        config_dir,
+        app.exit,
+        package_path=package_path,
+        version=version,
+    ):
         _notify(app, _LAUNCH_FAILED_NOTICE)
 
 
-async def _fetch_in_background() -> AppUpdate | None:
+async def _fetch_in_background() -> CheckResult:
     """``check_for_update`` on a daemon thread of its own (upstream's pattern).
 
     A hanging name lookup cannot be cancelled; on the event loop's worker
     threads it would hold up the app's exit until it gave up — a daemon
-    thread is simply left behind.
+    thread is simply left behind.  The outcome (candidate / no update / failed
+    / skipped) crosses the thread boundary intact: the flow's cache decision
+    depends on it (design revision 35).
     """
     loop = asyncio.get_running_loop()
-    answer: asyncio.Future[AppUpdate | None] = loop.create_future()
+    answer: asyncio.Future[CheckResult] = loop.create_future()
 
-    def deliver(found: AppUpdate | None) -> None:
+    def deliver(result: CheckResult) -> None:
         if not answer.done():
-            answer.set_result(found)
+            answer.set_result(result)
 
     def work() -> None:
         try:
-            found = asyncio.run(check_for_update())
+            result = asyncio.run(check_for_update())
         except Exception:
             # The rare asyncio.run-level failure: every network/status/parse
             # failure was already logged inside check_for_update's branches.
             _detail_log.log(_DETAIL_LEVEL, "更新检查任务异常。", exc_info=True)
-            found = None
+            result = CheckResult(CheckOutcome.FAILED)
         with contextlib.suppress(RuntimeError):  # the loop closed while the check ran
-            loop.call_soon_threadsafe(deliver, found)
+            loop.call_soon_threadsafe(deliver, result)
 
     threading.Thread(target=work, name="aixcoding-update-check", daemon=True).start()
     return await answer
