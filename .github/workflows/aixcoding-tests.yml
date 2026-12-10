@@ -141,8 +141,15 @@ jobs:
         run: |
           {
             echo "CI diagnostics: Custom tests (ubuntu-latest) failed at $GITHUB_SHA"
+            echo ''
+            echo 'FAILED/ERROR lines:'
             echo '```'
-            tail -n 300 pytest-ci.log
+            grep -E "^(FAILED|ERROR) " pytest-ci.log || echo "(none found)"
+            echo '```'
+            echo ''
+            echo 'Last 40 lines:'
+            echo '```'
+            tail -n 40 pytest-ci.log
             echo '```'
           } > diag.md
           gh pr comment "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --body-file diag.md

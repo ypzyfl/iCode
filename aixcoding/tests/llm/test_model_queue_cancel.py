@@ -13,6 +13,7 @@ token header).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -536,10 +537,23 @@ async def test_cancelled_task_while_queued_sends_cancel(monkeypatch: pytest.Monk
         cancels.append(request)
         return httpx.Response(204)
 
-    monkeypatch.setattr(
-        "chrys.service.aixcoding.llm_queue.track_queue_request",
-        _with_transport(httpx.MockTransport(cancel_handler)),
-    )
+    import chrys.service.aixcoding.llm_queue as queue_package
+
+    # Capture the tracker the wire layer arms: the cancel fires only after the
+    # queue frame was really absorbed. A bare sleep races under load — a task
+    # that has not been scheduled yet is cancelled before it ever queued, and
+    # by design no cancel goes out then (CI saw `assert 0 == 1` that way).
+    trackers: list[Any] = []
+    real_track_queue_request = queue_package.track_queue_request
+
+    def tracked(request: httpx.Request, *, model: str, sdk: Any, http_kwargs: Any = None) -> Any:
+        tracker = real_track_queue_request(
+            request, model=model, sdk=sdk, transport=httpx.MockTransport(cancel_handler), http_kwargs=http_kwargs
+        )
+        trackers.append(tracker)
+        return tracker
+
+    monkeypatch.setattr("chrys.service.aixcoding.llm_queue.track_queue_request", tracked)
 
     async def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=_HeldOpenStream())
@@ -565,15 +579,23 @@ async def test_cancelled_task_while_queued_sends_cancel(monkeypatch: pytest.Monk
             pass
 
     task = asyncio.create_task(consume())
-    await asyncio.sleep(0.5)  # the queue frame has been absorbed by now
+    for _ in range(200):  # wait until the queue frame is absorbed (tracker armed and queued)
+        if trackers and trackers[-1] is not None and trackers[-1].queued:
+            break
+        await asyncio.sleep(0.05)
+    else:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        raise AssertionError("the request never reached the gateway queue")
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    for _ in range(40):  # the shielded cancel runs on after the task is cancelled
+    for _ in range(100):  # the shielded cancel runs on after the task is cancelled
         if cancels:
             break
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.1)
     await client.aclose()
 
     assert len(cancels) == 1
