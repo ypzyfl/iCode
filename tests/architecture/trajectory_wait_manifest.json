@@ -4369,6 +4369,16 @@
         ["awaitable", "await self._sources.extension_context.collect(prompt)", "unresolved"]
       ]
     },
+    "chrys.service.aixcoding.evaluation.client": {
+      "_post": [
+        ["awaitable", "await client.post(endpoint, json=payload, headers={'Content-Type': 'application/json', 'token': token})", "unresolved"]
+      ],
+      "submit": [
+        ["wrapper", "await _post(http, endpoint, token, payload)", "unresolved", "chrys.service.aixcoding.evaluation.client._post"],
+        ["async_context", "async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS, trust_env=False)", "unresolved"],
+        ["wrapper", "await _post(client, endpoint, token, payload)", "unresolved", "chrys.service.aixcoding.evaluation.client._post"]
+      ]
+    },
     "chrys.service.aixcoding.llm_call_interception.hooks": {
       "_AdaptiveResponseStream.__aiter__": [
         ["wrapper", "await self._read_prefix()", "unresolved", "chrys.service.aixcoding.llm_call_interception.hooks._AdaptiveResponseStream._read_prefix"],
