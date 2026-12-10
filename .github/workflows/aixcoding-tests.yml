@@ -134,13 +134,13 @@ jobs:
           uv run pytest aixcoding/tests -m "not integration and not gc_calibration" 2>&1 | tee pytest-ci.log
           exit "${PIPESTATUS[0]}"
       - name: Publish failure diagnostics to the PR (temporary debugging aid)
-        if: failure() && runner.os == 'Linux' && github.event_name == 'pull_request'
+        if: failure() && github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           {
-            echo "CI diagnostics: Custom tests (ubuntu-latest) failed at $GITHUB_SHA"
+            echo "CI diagnostics: Custom tests (${{ matrix.os }}) failed at $GITHUB_SHA"
             echo ''
             echo 'FAILED/ERROR lines:'
             echo '```'
