@@ -10,9 +10,9 @@ status and the gateway's message. Nothing of that reaches the ACP wire today, so
 this module copies it onto the exception as a :class:`GatewayFailure` — the same
 carrier ``failure_facts`` already reads for in-band failures.
 
-Observation only: the exception, the response and the classification stay as
-they are (the HTTP status is already the real one; the spec's "non-streaming
-HTTP 500" is a target contract, not current behaviour). Every step is
+The exception, response, HTTP status and kind stay as they are (the spec's
+"non-streaming HTTP 500" is a target contract, not current behaviour); the
+carrier's retry verdict is left for the classifier to consume. Every step is
 error-contained: an unreadable response reads as "not a gateway failure" and
 never breaks a model call.
 """
@@ -57,6 +57,7 @@ def attach_outband_failure(exc: BaseException) -> None:
                 err_code=verdict.err_code,
                 trace_id=_trace_id(getattr(exc, "body", None)),
                 unified_code=unified_code,
+                retryable=verdict.retryable,
             ),
         )
         _detail_logger.warning(

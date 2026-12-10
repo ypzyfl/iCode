@@ -572,6 +572,55 @@ async def test_acp_rejection_payload_is_sent_unduped() -> None:
     ]
 
 
+async def test_acp_rejection_payload_adds_error_code_and_keeps_legacy_fields() -> None:
+    """The v2 queue body reaches ACP with errorCode beside its unchanged legacy fields."""
+    from chrys.app.acp.server import ChrysAcpServer
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    class _Client:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, dict[str, Any]]] = []
+
+        async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+            self.sent.append((method, params))
+
+    client = _Client()
+    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server.on_connect(client)  # type: ignore[arg-type]
+    raw = {
+        "error_code": "S00QQ002",
+        "err_code": "QUEUE_TIMEOUT",
+        "code": 408,
+        "message": "queue wait expired",
+        "traceId": "trace-1",
+    }
+    rejection = GatewayQueueStatus(
+        session_id="s1",
+        position=-1,
+        queue_size=0,
+        request_id="rid-1",
+        rejected="QUEUE_TIMEOUT",
+        reject_message="queue wait expired",
+        trace_id="trace-1",
+        raw=raw,
+    )
+
+    await server._handle_turn_event("fb", rejection, None)  # type: ignore[arg-type]
+
+    assert client.sent == [
+        (
+            "queue_status",
+            {
+                "sessionId": "s1",
+                "requestId": "rid-1",
+                **raw,
+                "status": "QUEUE_TIMEOUT",
+                "errorCode": "S00QQ002",
+            },
+        )
+    ]
+
+
 async def test_guard_notifies_the_rejection_before_raising() -> None:
     """The frontends learn the timeout before the translated error ends the turn."""
     from chrys.foundation.errors import ProviderResponseError
@@ -884,6 +933,99 @@ async def test_tui_handler_keeps_the_retry_card_on_a_retryable_rejection() -> No
     await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_FULL"))
 
     assert calls == []
+
+
+async def test_tui_handler_keeps_retry_card_for_retryable_unified_queue_rejection() -> None:
+    """S00QQ002 is retryable even though its legacy QUEUE_TIMEOUT name is terminal under v1."""
+    from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    calls: list[Any] = []
+
+    class _Presenter:
+        def chat_session_id(self) -> str:
+            return "s1"
+
+        async def drop_retry_note(self) -> None:
+            calls.append("drop")
+
+        def show_queue_status(self, position: int, queue_size: int = 0) -> None:
+            calls.append(("show", position, queue_size))
+
+    handler = object.__new__(BackendEventHandler)
+    handler._presenter = _Presenter()  # type: ignore[attr-defined]
+    rejection = GatewayQueueStatus(
+        session_id="s1",
+        position=-1,
+        rejected="QUEUE_TIMEOUT",
+        raw={"error_code": "S00QQ002", "err_code": "QUEUE_TIMEOUT", "code": 408},
+    )
+
+    await handler.on_queue_status(rejection)
+
+    assert calls == []
+
+
+async def test_tui_handler_keeps_retry_card_for_unknown_non_r_rejection() -> None:
+    """An unknown non-R code follows the same retryable prefix policy as known codes."""
+    from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    calls: list[Any] = []
+
+    class _Presenter:
+        def chat_session_id(self) -> str:
+            return "s1"
+
+        async def drop_retry_note(self) -> None:
+            calls.append("drop")
+
+        def show_queue_status(self, position: int, queue_size: int = 0) -> None:
+            calls.append(("show", position, queue_size))
+
+    handler = object.__new__(BackendEventHandler)
+    handler._presenter = _Presenter()  # type: ignore[attr-defined]
+    rejection = GatewayQueueStatus(
+        session_id="s1",
+        position=-1,
+        rejected="QUEUE_TIMEOUT",
+        raw={"error_code": "S00QZ999", "err_code": "QUEUE_TIMEOUT", "code": 408},
+    )
+
+    await handler.on_queue_status(rejection)
+
+    assert calls == []
+
+
+async def test_tui_handler_clears_retry_card_for_unknown_r_rejection() -> None:
+    """An unknown R code is terminal even when the legacy fallback name is retryable."""
+    from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    calls: list[Any] = []
+
+    class _Presenter:
+        def chat_session_id(self) -> str:
+            return "s1"
+
+        async def drop_retry_note(self) -> None:
+            calls.append("drop")
+
+        def show_queue_status(self, position: int, queue_size: int = 0) -> None:
+            calls.append(("show", position, queue_size))
+
+    handler = object.__new__(BackendEventHandler)
+    handler._presenter = _Presenter()  # type: ignore[attr-defined]
+    rejection = GatewayQueueStatus(
+        session_id="s1",
+        position=-1,
+        rejected="QUEUE_FULL",
+        raw={"error_code": "S00RZ999", "err_code": "QUEUE_FULL", "code": 502},
+    )
+
+    await handler.on_queue_status(rejection)
+
+    assert calls == ["drop", ("show", -1, 0)]
 
 
 async def test_tui_handler_yields_the_retry_card_on_a_terminal_rejection() -> None:

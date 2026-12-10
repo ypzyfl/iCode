@@ -569,7 +569,7 @@ async def test_terminal_rejection_logs_both_codes(
     ]
     main_messages = [record.getMessage() for record in caplog.records if record.name == "aixcoding.llm_queue"]
     detail_messages = [record.getMessage() for record in detail_records]
-    assert any("code=S00QQ002 errCode=QUEUE_TIMEOUT retryable=False" in message for message in module_messages)
+    assert any("code=S00QQ002 errCode=QUEUE_TIMEOUT retryable=True" in message for message in module_messages)
     assert any("QUEUE_TIMEOUT" in message and "S00QQ002" in message for message in main_messages)
     assert any("QUEUE_TIMEOUT" in message and "S00QQ002" in message for message in detail_messages)
     assert statuses and statuses[0].rejected == "QUEUE_TIMEOUT"

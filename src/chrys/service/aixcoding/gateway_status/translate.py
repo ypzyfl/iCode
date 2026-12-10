@@ -61,6 +61,7 @@ def translate_gateway_failure(exc: BaseException) -> ProviderResponseError | Non
             err_code=verdict.err_code,
             trace_id=_trace_of(body),
             unified_code=verdict.unified_code,
+            retryable=verdict.retryable,
         )
         # The selected code stays on the exception; queue consumers read the
         # legacy name from the carrier so old comparisons keep working.
