@@ -83,8 +83,8 @@ def gated() -> bool:
 def note_completed_turn() -> None:
     """Upstream hook: count one normally completed turn and wake the running flow.
 
-    The count is kept whether or not a flow is running, so turns completed
-    before the flow starts (or with the feature gated off under pytest) are
+    The count deliberately ignores gated(): turns completed before the flow
+    starts, or under pytest/CI/web-driver where the flow is gated off, are
     still tallied. Never raises.
     """
     try:

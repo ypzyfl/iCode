@@ -50,10 +50,15 @@ def test_counter_starts_at_zero(tmp_path: Path) -> None:
     assert read_state(tmp_path).completed_turns == 0
 
 
+def test_minimum_completed_turns_matches_requirement() -> None:
+    """A4/A5 require five completed turns before the popup can first appear."""
+    assert MIN_COMPLETED_TURNS == 5
+
+
 def test_show_needs_every_condition(tmp_path: Path) -> None:
     cases = {
         "logged out": {"logged_in": False, "state": _ready_state()},
-        "too few turns": {"logged_in": True, "state": _ready_state(completed_turns=MIN_COMPLETED_TURNS - 1)},
+        "too few turns": {"logged_in": True, "state": _ready_state(completed_turns=4)},
         "suppressed": {"logged_in": True, "state": _ready_state(suppress_until=NOW + 1)},
         "already showing": {"logged_in": True, "state": _ready_state(), "showing": True},
     }

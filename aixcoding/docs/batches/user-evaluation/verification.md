@@ -607,3 +607,49 @@ mock 日志：evaluation accepted: satisfaction=9 efficiency=8 engagement=52
 
 - 局限：Windows 只能在 CI 复验，不能在本机重跑；修复后的断言覆盖了 CI 日志中实际记录的
   `PermissionError`。本次只改测试，不改业务代码、design.md 或 ADR，不新增签认要求。
+
+## 2026-12-09 PR 168 独立评审作者侧问题修复（B2 / F-a / F-b / F-c）
+
+- 基线：PR 168 head `cc47c0cb`。评审 P1–P5、F1–F5 的作者侧修复结论保持不变；本次只处理
+  评审中要求作者处理的 B2、F-a、F-b、F-c。B1（design 签认状态）、上游 CI macOS 分片重跑
+  和真机步骤 4–5 属责任人事项，未代填、未代跑；I1、A10 口径已由责任人于 2026-12-10
+  明确确认，记录于 requirements.md 与 design.md。
+- **B2（阈值测试缺口）**：`test_show_needs_every_condition` 原先用
+  `MIN_COMPLETED_TURNS - 1` 作「不够条件」，与实现里的 `< MIN_COMPLETED_TURNS` 同增同减，
+  阈值改成 4 时 97 个用例仍全绿。已改为硬编码边界 `4`，并新增
+  `test_minimum_completed_turns_matches_requirement()` 断言 `MIN_COMPLETED_TURNS == 5`。
+  变异检验（临时把常量改为 4）：
+
+  ```
+  $ .venv/bin/python -m pytest aixcoding/tests/evaluation/test_evaluation_rules.py -q --basetemp=/tmp/pytest-eval-mutation-4
+  2 failed, 11 passed in 2.08s
+    FAILED ...::test_minimum_completed_turns_matches_requirement - assert 4 == 5
+    FAILED ...::test_show_needs_every_condition - AssertionError: too few turns
+  ```
+
+  常量已恢复为 5；两个失败点分别锚定「需求阈值」和「4 轮不得弹出」。
+- **F-a（计数门禁说明）**：`flow.py::note_completed_turn()` 的 docstring 明确写出
+  `gated()` 有意不参与轮次计数，pytest/CI/Web-driver 下仍累计；行为不变。
+- **F-b / F-c（文档漂移）**：`test-plan.md` 的策略表文件名改为 `test_evaluation_*.py`；
+  覆盖矩阵改为真实存在的测试名；A23 补入生成物 `tests/architecture/trajectory_wait_manifest.json`；
+  `plan.md` 的状态、提交状态、手工验证范围、用例数口径同步为当前事实。除评审列出的 8 个名字外，
+  引用核对还发现并修正了 `test_interrupted_turn_is_not_counted` 的文件归属，以及 mock 的
+  `test_accepts_any_token_without_login_state` / `test_rejects_missing_token_with_401`。
+- 复验（本机）：
+
+  ```
+  $ .venv/bin/python -m pytest aixcoding/tests/evaluation aixcoding/tests/mock/test_evaluation_server.py -q --basetemp=/tmp/pytest-eval-review-fix
+  98 passed in 7.00s
+  $ .venv/bin/ruff check aixcoding/tests/evaluation/test_evaluation_rules.py aixcoding/tests/evaluation/test_evaluation_state.py src/chrys/app/aixcoding/tui/evaluation/flow.py
+  All checks passed!
+  $ .venv/bin/ruff format --check aixcoding/tests/evaluation/test_evaluation_rules.py aixcoding/tests/evaluation/test_evaluation_state.py src/chrys/app/aixcoding/tui/evaluation/flow.py
+  3 files already formatted
+  $ .venv/bin/python aixcoding/tools/check_docs.py --closure
+  check_docs: OK
+  $ test-plan 测试名引用核对
+  36 references checked, 0 missing
+  $ git diff --check
+  OK
+  ```
+
+- 本次只改测试、注释和活文档，不改业务行为、design.md 或 ADR，不新增签认要求。

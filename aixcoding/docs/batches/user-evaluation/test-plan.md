@@ -6,9 +6,9 @@
 
 | 层级 | 内容 | 落点 |
 |---|---|---|
-| 单元 | 状态文件读写与降级（含读取降级的详细日志）；弹出条件与抑制时间计算；接口地址、请求体、结果归类；操作系统名称 | `aixcoding/tests/evaluation/test_state.py`、`test_evaluation_rules.py`、`test_evaluation_client.py` |
-| 界面 | 弹窗的必填校验、提示文案、字数限制、提交期间的交互、关闭时带回「不再提醒」状态 | `aixcoding/tests/evaluation/test_dialog.py` |
-| 流程 | 启动延迟检查、轮次触发检查、不重复弹出、提交成功与失败的处理、登录失效的引导 | `aixcoding/tests/evaluation/test_flow.py` |
+| 单元 | 状态文件读写与降级（含读取降级的详细日志）；弹出条件与抑制时间计算；接口地址、请求体、结果归类；操作系统名称 | `aixcoding/tests/evaluation/test_evaluation_state.py`、`test_evaluation_rules.py`、`test_evaluation_client.py` |
+| 界面 | 弹窗的必填校验、提示文案、字数限制、提交期间的交互、关闭时带回「不再提醒」状态 | `aixcoding/tests/evaluation/test_evaluation_dialog.py` |
+| 流程 | 启动延迟检查、轮次触发检查、不重复弹出、提交成功与失败的处理、登录失效的引导 | `aixcoding/tests/evaluation/test_evaluation_flow.py` |
 | 契约 | mock 服务的成功响应、401 和失败模式 | `aixcoding/tests/mock/test_evaluation_server.py` |
 | 接线 | 上游两个接线点的标记和调用方式 | 现有的 R2、R3 检查脚本，以及 `gen_customizations.py --strict` |
 
@@ -19,19 +19,19 @@
 
 | 验收标准 | 测试入口 | 类型 |
 |---|---|---|
-| A1 启动后延迟 8 秒检查一次 | `test_evaluation_flow.py::test_startup_check_waits_eight_seconds`、`::test_startup_checks_once` | 单元（注入可等待对象，不实际等待） |
-| A2 轮次正常完成触发检查，失败和中断不触发 | `test_evaluation_flow.py::test_completed_turn_triggers_check`、`test_evaluation_rules.py::test_interrupted_turn_is_not_counted` | 单元 + 行为锚定（U1） |
+| A1 启动后延迟 8 秒检查一次 | `test_evaluation_flow.py::test_startup_check_waits_eight_seconds_then_checks_once` | 单元（注入可等待对象，不实际等待） |
+| A2 轮次正常完成触发检查，失败和中断不触发 | `test_evaluation_flow.py::test_completed_turn_triggers_a_check`、`test_evaluation_flow.py::test_interrupted_turn_is_not_counted` | 单元 + 行为锚定（U1） |
 | A3 弹窗显示时不检查 | `test_evaluation_flow.py::test_no_check_while_dialog_shown` | 单元 |
-| A4 首次检查只记录时间；四个条件全部满足才弹出 | `test_evaluation_rules.py::test_first_check_only_records_time`、`::test_requires_all_conditions` | 单元 |
-| A5 三种抑制时长及到期后再弹 | `test_evaluation_rules.py::test_show_starts_three_day_suppression`、`::test_dont_remind_extends_suppression`、`::test_submit_success_suppresses_fourteen_days`、`::test_shows_again_after_suppression_expires` | 单元 |
-| A6 未登录时累计轮次但不弹窗 | `test_evaluation_rules.py::test_turn_counted_when_logged_out`、`::test_no_popup_when_logged_out` | 单元 |
+| A4 首次检查只记录时间；四个条件全部满足才弹出 | `test_evaluation_rules.py::test_first_check_only_records_time`、`::test_show_needs_every_condition`、`::test_minimum_completed_turns_matches_requirement` | 单元 |
+| A5 三种抑制时长及到期后再弹 | `test_evaluation_rules.py::test_show_arms_three_day_suppression`、`::test_dont_remind_extends_suppression_to_fourteen_days`、`::test_submit_success_suppresses_fourteen_days`、`::test_shows_again_after_suppression_expires` | 单元 |
+| A6 未登录时累计轮次但不弹窗 | `test_evaluation_rules.py::test_turns_count_when_logged_out_but_no_popup` | 单元 |
 | A7 轮次从 0 累计，不补算 | `test_evaluation_rules.py::test_counter_starts_at_zero` | 单元 |
 | A8 弹窗包含全部字段和控件 | `test_evaluation_dialog.py::test_dialog_contains_all_fields`；`::test_scores_render_as_readable_digits_in_every_app_theme`（在真实应用及其主题下，两行评分渲染出的文字含 1–10，未选中与选中的对比度均不低于 3.0；对应人工验证发现的「评分按钮不可见」） | 界面 |
 | A9 评分提示文案 | `test_evaluation_dialog.py::test_score_hints_follow_the_spec_table` | 界面 |
 | A10 时间分配未填写视为未填；两端之和为 100 | `test_evaluation_dialog.py::test_share_inputs_fill_each_other_to_a_hundred`、`::test_share_over_a_hundred_is_not_a_value` | 界面 |
 | A11 点击提交时校验，不通过才显示提示且不提交 | `test_evaluation_dialog.py::test_submit_validates_when_pressed_and_lists_the_problems`（点击前提示为空；点击后列出尚未填写的必填项，填完后清空）、`::test_share_over_a_hundred_is_not_a_value` | 界面 |
 | A12 提交期间不能重复提交或关闭 | `test_evaluation_dialog.py::test_submitting_blocks_resubmit_and_close` | 界面 |
-| A13 成功提示与 1.2 秒后关闭 | `test_evaluation_dialog.py::test_success_message_then_close` | 界面 |
+| A13 成功提示与 1.2 秒后关闭 | `test_evaluation_dialog.py::test_submitting_blocks_resubmit_and_close` | 界面 |
 | A14 失败时保留内容并可重试 | `test_evaluation_dialog.py::test_failure_keeps_content_for_retry` | 界面 |
 | A15 登录失效时关闭并引导重新登录 | `test_evaluation_flow.py::test_unauthorized_closes_and_opens_login` | 单元 |
 | A16 请求方法、请求头和 11 个字段 | `test_evaluation_client.py::test_request_carries_headers_and_eleven_fields`、`::test_payload_carries_the_eleven_wire_fields` | 单元（用可注入的 HTTP 客户端记录请求） |
@@ -39,9 +39,9 @@
 | A18 各环境接口地址 | `test_evaluation_client.py::test_url_per_environment` | 单元 |
 | A19 判断失败或状态读写失败时不弹窗、不提示 | `test_evaluation_rules.py::test_state_write_failure_means_no_popup`、`test_evaluation_flow.py::test_flow_errors_are_silent` | 单元 |
 | A20 评价弹窗显示优先级最高 | `test_evaluation_flow.py::test_shows_on_top_of_other_modals_without_waiting`（真实的评价弹窗压在另一个模态屏幕之上；Esc 关闭后下层弹窗回到最上层） | 界面 |
-| A21 本地环境可弹窗，mock 接收提交 | `test_evaluation_server.py::test_accepts_issued_token`、`::test_rejects_unknown_token_with_401`；手工验证 | 契约 + 手工 |
+| A21 本地环境可弹窗，mock 接收提交 | `test_evaluation_server.py::test_accepts_any_token_without_login_state`、`::test_rejects_missing_token_with_401`；手工验证 | 契约 + 手工 |
 | A22 用户手册 | 不适用：本批次不更新用户手册（责任人裁决），手册中不得有评价弹窗的页面或索引条目 | 检查：`git diff HEAD --stat -- aixcoding/manual` 无输出；手册中不存在 `guides/daily-use/evaluation.md` |
-| A23 上游改动不超过清单 | `check_r2_diff.py`、`check_r3_markers.py`、`gen_customizations.py --strict`、`tests/architecture/test_trajectory_wait_inventory.py`（等待节点清单与源码一致） | 检查 |
+| A23 上游改动不超过清单 | `check_r2_diff.py`、`check_r3_markers.py`、`gen_customizations.py --strict`、`tests/architecture/test_trajectory_wait_inventory.py`（生成物 `tests/architecture/trajectory_wait_manifest.json` 与源码一致） | 检查 |
 | A24 日志分层且不含敏感内容 | `test_evaluation_client.py::test_logs_exclude_token_and_body`、`::test_request_and_response_logged_to_detail_only` | 单元（捕获日志记录后逐条断言） |
 
 ## 行为锚定测试
