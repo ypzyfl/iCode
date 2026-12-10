@@ -17,6 +17,7 @@ Design: aixcoding/docs/batches/auto-update/design.md
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar
 
 from textual import events, on
@@ -184,3 +185,36 @@ class UpdateConfirmDialog(BaseDialog[str]):
     @on(Button.Pressed, "#update-skip")
     def _skip(self) -> None:
         self.dismiss_when_topmost(SKIP)
+
+
+_READY_TITLE = "新版本已就绪"
+_READY_BODY = (
+    "新版本已下载完成。\n"
+    "确认后将退出当前应用并启动安装程序，请在向导中完成安装（可能提示管理员权限或未知发布者），"
+    "安装完成后重新打开 AIxCoding。"
+)
+_READY_CONFIRM = "退出并安装"
+
+
+class UpdateReadyDialog(UpdateConfirmDialog):
+    """The package-is-ready dialog: confirm only (design revision 21).
+
+    After the download completes the flow asks exactly one question -- quit
+    now and install? -- and the answer is a single button, reusing the
+    force-upgrade single-button rendering (the update dataclass is pinned to
+    ``force_upgrade``) with the same strict modal, Esc swallow and inline
+    focus highlight as the confirm dialog.  There is no cancel: the owner's
+    ruling ("这里只有确认") -- the TUI exits the moment the button is pressed.
+    """
+
+    def __init__(self, update: AppUpdate, on_result: Callable[[str], None]) -> None:
+        super().__init__(replace(update, force_upgrade=True), on_result)
+
+    def compose(self) -> ComposeResult:
+        with VerticalGroup(id="update-dialog-container") as container:
+            container.border_title = f"{_READY_TITLE}: v{self._update.version}"
+            yield Static(_READY_BODY, id="update-dialog-body")
+            yield DialogButtonRow(
+                DialogButtonSpec(_READY_CONFIRM, id="update-now", variant="default"),
+                id="update-dialog-buttons",
+            )
