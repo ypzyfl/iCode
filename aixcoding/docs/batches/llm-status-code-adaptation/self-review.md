@@ -48,3 +48,16 @@
 - 未修项（次要，不阻塞测试包）：
   - M1 | F5 全链路层（真实 ChrysApp+MainScreen）按指令收缩未落 | 挂 plan.md 后补；两层已锚定核心行为
   - M2 | 转发行 status 取自事件字段而非实际 payload——若上游 server.py 不再调用 confirm 则无时间戳 | 设计即"有就记"，与责任人口径一致，不修
+
+## 2026-12-10 追加评审：v1.10 排队拒绝与排队横幅互斥
+
+- 评审 AI：CodeBuddy `verifier` 独立子代理（只读）；开发：CodeBuddy 主会话协调 `worker-module` / `worker-test`。
+- 范围：`event_handlers.py`、两份定制回归测试、v1.10 设计/需求/测试计划/验证记录。
+- 轮次：2 轮（首轮发现 marker 登记 blocker → 恢复原登记 marker → 复审通过）。
+- blocker 处置：首轮 `gen_customizations.py --strict` 因新 marker 未登记失败；恢复原 marker 首行，
+  仅调整后续注释后 strict 通过（215 行登记 / 295 marker / 0 warning），无需扩大签认范围。
+- 复审结论：**通过，无 blocker**。可重试拒绝只清排队状态、保留重试卡；终态与未知 R 码行为不变；
+  后续真实排队帧仍先撤卡再展示；取消按钮随空 note 隐藏；未改重试策略、ACP、CLI 或非排队错误分支。
+- 验证：定向 46 passed；ruff / format / strict / check_docs / diff-check 通过。默认 Smart Test
+  上游相关 2877 passed；完整定制套件 53 failed / 1693 passed，失败清单不含排队测试，详见 verification.md §13。
+- 未验证项：未做交互式 TUI 冒烟；完整门禁受既有环境/存量失败影响未全绿。
