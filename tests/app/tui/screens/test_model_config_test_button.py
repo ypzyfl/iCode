@@ -271,7 +271,7 @@ async def test_success_without_api_style_names_only_the_model(fake_llm: FakeLLM,
 
 async def test_failure_shows_the_described_error_and_the_raw_error(fake_llm: FakeLLM) -> None:
     async def fail() -> Any:
-        # A kind whose template keeps the described line (owner ruling 2026-12-08):
+        # AIxCoding gateway status v2: a kind whose template keeps the described line (owner ruling 2026-12-08):
         # the dialog shows the description first, then the service's own words.
         raise ProviderResponseError(
             "context_overflow", "too many requests zz", retryable=False, kind=ErrorKind.CONTEXT_OVERFLOW

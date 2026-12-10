@@ -173,6 +173,7 @@ def test_load_file_skill_list_frontmatter_fails(tmp_path: Path) -> None:
     assert "mapping" in failure.reason
 
 
+# AIxCoding skills: a skill's name may differ from its directory and be any non-empty text
 def test_load_file_skill_accepts_name_dirname_mismatch(tmp_path: Path) -> None:
     skill_dir = tmp_path / "actual-dir"
     skill_dir.mkdir()

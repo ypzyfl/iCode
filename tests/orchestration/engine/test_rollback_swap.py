@@ -542,6 +542,7 @@ async def test_committed_rollback_reports_file_outcomes_when_the_chat_cannot_reo
     assert "unselected.txt" in error.message
     assert error.display_message is not None and error.display_hint is not None
     localizer = Localizer("zh-Hans")
+    # AIxCoding gateway status v2: the rollback renderer appends the gateway's unified code
     renderer = SimpleNamespace(
         _render_display=localizer.render, _with_unified_code=BackendEventHandler._with_unified_code
     )
