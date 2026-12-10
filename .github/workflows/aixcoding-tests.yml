@@ -148,7 +148,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macos-15-intel instead of macos-latest (arm64): the hosted arm64 pool
+        # sat capacity-starved on 2026-12-10 — queued jobs were cancelled by the
+        # platform ("jobs targeting macOS arm64 runners may experience longer
+        # queue times") three runs in a row, failing the gate on a runner-queue
+        # problem rather than any code. The rule pack is pure stdlib and the job
+        # exercises macOS path resolution and the config dir, which are
+        # architecture-independent; revisit when arm64 capacity recovers.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
