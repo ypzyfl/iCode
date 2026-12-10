@@ -186,6 +186,14 @@ def classify_error(exc: BaseException) -> ErrorClassification:
     else:
         # The deterministic veto was decided above.
         transient = _legacy.is_transient(full)
+    # AIxCoding gateway status v2: consume the customization's retry verdict (src/chrys/service/aixcoding/gateway_status)
+    try:
+        gateway = getattr(signal.source, "aixcoding_gateway_failure", None) if signal is not None else None
+        retryable = getattr(gateway, "retryable", None)
+        if type(retryable) is bool:
+            transient = retryable
+    except Exception:
+        pass
     return ErrorClassification(
         kind=kind,
         retryable=transient and not owner_terminal,

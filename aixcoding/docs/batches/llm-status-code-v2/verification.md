@@ -126,3 +126,92 @@ GatewayVerdict(status=400, kind=<ErrorKind.REQUEST_REJECTED: 'request_rejected'>
 GatewayVerdict(status=429, kind=<ErrorKind.RATE_LIMITED: 'rate_limited'>, retryable=True, unified_code='S00QQ099', err_code='')
 S00QA001
 ```
+
+## 2026-12-10 重试规则增补
+
+### 1. 定制行为测试
+
+```bat
+uv run pytest -n 0 aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_display_v2.py aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_progress.py aixcoding/tests/llm/test_model_queue_cancel.py -m "not integration and not gc_calibration" -q
+```
+
+结果：**244 passed in 11.03s**。
+
+覆盖：R 前缀统一不重试、其他 S00 统一重试、旧非 S00 行为不变、RA/RP 新码与 QA/QP 兼容别名、39 个已知码全表断言、流内/带外 carrier 一致性、真实 `APIStatusError` 全链路、严格 bool 守卫与异常吞没、ACP 排队 `errorCode`、TUI 排队重试卡一致性。
+
+### 2. 上游回归与架构
+
+```bat
+uv run pytest -n 0 tests/foundation/errors tests/orchestration/invoker/test_wire_retry_policy_adapter.py tests/kernel/test_wire_retry.py -m "not integration and not gc_calibration" -q
+uv run pytest -n 0 tests/architecture/test_layering.py -q
+```
+
+结果：上游回归 **806 passed in 17.08s**；分层守卫 **223 passed in 34.56s**。
+
+### 3. 静态门禁
+
+```bat
+uv run ruff check <本次 12 个 Python 文件>
+uv run ruff format --check <本次 12 个 Python 文件>
+uv run ty check --error-on-warning --python-platform linux src/chrys
+uv run ty check --error-on-warning --python-platform darwin src/chrys
+uv run ty check --error-on-warning --python-platform win32 src/chrys
+uv run python aixcoding/tools/gen_customizations.py --strict
+uv run python aixcoding/tools/check_docs.py
+```
+
+结果：Ruff、Format、Ty 三平台全部通过；定制登记对账 **215 rows / 295 markers / 0 warnings**；文档校验 **OK**。
+
+### 4. 独立复审与 R2 修正
+
+- 复审 AI：CodeBuddy `verifier`，只读独立审查。
+- 技术行为：未发现 blocker；R 前缀、carrier、classify 钩子、QA/QP 别名、ACP/TUI 队列一致性均通过。
+- 治理 blocker：`event_handlers.py` 相对上游基线实际为 **+46/−13**，已签 R2 清单为 **+37/−11**，且排队拒绝判定未写入 R2 描述。
+- 处置：设计 R2 行已按实际快照修正为 **+46/−13**，补充“统一码优先的排队拒绝重试卡判定”；责任人已于确认意见⑦追认。
+- 两个 minor 已补齐测试：非 bool/异常 carrier 不覆盖原判定；首轮 39 个已知码全表断言（最终权威码表补齐结果见下节）。
+
+### 5. 统一验证入口（未通过，环境限制）
+
+```bat
+chcp 65001 >nul && set "PYTHONUTF8=1"&& uv run python aixcoding/tools/verify.py --smart --paths <本次改动文件>
+```
+
+结果：**未通过**。完整定制套件报告 **46 failed, 1640 passed, 73 skipped**；首个失败为
+`aixcoding/tests/internal_installer/test_install_internal_mirror_scripts.py::test_install_ps1_online_channel_contract`，
+与本次改动无关，且进程被既有 `[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED]` 日志中断，未进入上游 architecture 套件。
+该结果不作为本批次通过证据；直接相关结果见本节第 1–3 项。
+
+## 2026-12-10 最终增量复验
+
+### 1. 权威码表与边界修复
+
+- 补齐 `S00UP001–004` 与 `S00QB999` 的旧 errCode 映射；旧 `QB001–004/006/011` 保留为兼容别名。
+- `S00UP006` 未进入固定码表，按权威 §3.5 不引入。
+- 未知统一码在 TUI 排队拒绝中按前缀判定：未知非 R 保留重试卡，未知 R 清除重试卡；无 raw 时旧 legacy 行为不变。
+- 测试独立枚举 **29 个权威/现存固定码 + 15 个兼容别名 = 44 个已知码**，并断言生产表集合完整。
+
+### 2. 行为测试
+
+```bat
+uv run pytest -n 0 aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_display_v2.py aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_progress.py aixcoding/tests/llm/test_model_queue_cancel.py -m "not integration and not gc_calibration" -q
+uv run pytest -n 0 tests/foundation/errors tests/orchestration/invoker/test_wire_retry_policy_adapter.py tests/kernel/test_wire_retry.py -m "not integration and not gc_calibration" -q
+uv run pytest -n 0 tests/architecture/test_layering.py -q
+```
+
+结果：相关定制套件 **267 passed in 21.62s**；上游回归 **806 passed**；分层守卫 **223 passed**。
+
+新增端到端锚点：真实 `ExchangeRecorder.failed()` 驱动带外 carrier 挂载，并断言 `classify_error → failure_facts → failure_fields`；另补 `raw=None` 时未知统一码首参边界。
+
+### 3. 静态与文档门禁
+
+- Ruff / Format：通过。
+- Ty：Linux / macOS / Windows 三平台通过。
+- `gen_customizations.py --strict`：**215 rows / 295 markers / 0 warnings**。
+- `check_docs.py --closure`：**OK**。
+- 修正文档陈旧项：UN504 后缀说明、双表事实来源、TUI 未知码注释、失效测试路径、历史 minor 状态与最终记录引用。
+
+### 4. 独立复审结论
+
+- `verifier` 最终增量复审：**0 blocker，有条件通过**；剩余为文档/测试追踪 minor。
+- 上述 minor 已在本轮修复：补 `ExchangeRecorder.failed` 端到端测试、统一码表/TUI 注释、清理 stale pending 与失效前向引用。
+- 完整 Smart Test 仍受既有 `internal_installer` 与 safe-delete 环境问题阻断，未作为通过证据。

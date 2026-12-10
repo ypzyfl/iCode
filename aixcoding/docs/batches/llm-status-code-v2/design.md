@@ -2,19 +2,24 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-09
-- 确认意见：无特殊意见，若必须更改上游代码，尽量少而集中，或者新增定制文件，然后导入到上游文件里。2026-12-08 追认：①R2 清单新增 2 行测试夹具——tests/foundation/i18n/_error_catalog_oracle_ids.py（+1）、tests/app/tui/screens/test_model_config_test_button.py（+5/−2）；②展示例外集（context_overflow / content_filtered / stream_truncated 保留模板，其余上游文案优先，方案 A）；③帧内 8 位码统一使用 error_code 字段。2026-12-08 重签（选项二）：④ACP hint 保持分类模板，上游文案只进展示消息，新增定制点 hint-behind-provider-text、acp-hint-keeps-template；⑤R2 行数按实际更新（display.py +59、acp/errors.py +22/−7、facts.py +10/−1、event_handlers.py +37/−11、observer.py +11、failures.py +2、test_model_config_test_button.py +7/−3、test_error_display.py +63/−1）；方案与验收结论不变。2026-12-09 追认：⑥TUI 错误/重试/子 Agent 暂停消息在 unified_code 非空时追加 (S00…)，ACP message/hint 与日志保持不变；新增定制点 tui-error-shows-unified-code。
+- 确认日期：2026-12-10
+- 确认意见：无特殊意见，若必须更改上游代码，尽量少而集中，或者新增定制文件，然后导入到上游文件里。2026-12-08 追认：①R2 清单新增 2 行测试夹具——tests/foundation/i18n/_error_catalog_oracle_ids.py（+1）、tests/app/tui/screens/test_model_config_test_button.py（+5/−2）；②展示例外集（context_overflow / content_filtered / stream_truncated 保留模板，其余上游文案优先，方案 A）；③帧内 8 位码统一使用 error_code 字段。2026-12-08 重签（选项二）：④ACP hint 保持分类模板，上游文案只进展示消息，新增定制点 hint-behind-provider-text、acp-hint-keeps-template；⑤R2 行数按实际更新（display.py +59、acp/errors.py +22/−7、facts.py +10/−1、event_handlers.py +37/−11、observer.py +11、failures.py +2、test_model_config_test_button.py +7/−3、test_error_display.py +63/−1）；方案与验收结论不变。2026-12-09 追认：⑥TUI 错误/重试/子 Agent 暂停消息在 unified_code 非空时追加 (S00…)，ACP message/hint 与日志保持不变；新增定制点 tui-error-shows-unified-code。2026-12-10 追认：⑦R2 清单按实际快照修正，event_handlers.py 由 +37/−11 调整为 +46/−13；新增 on_queue_status 优先按 raw 中的统一码判定排队拒绝是否保留重试卡，复用 llm-status-code-adaptation:tui-keep-retry-card-on-retryable-rejection，不新增 marker；其余方案与验收结论不变。
 
 > （R10）以上四栏由责任人本人填写，AI 不代填；本批次含 R2 改动，签认前不动上游代码。
+
+> **2026-12-10 增补（R2 行数修正已追认）**：责任人已确认 `S00R` 系列不重试、其他 `S00…` 码均重试，
+> `S00QB007` 由服务端移除。`event_handlers.py` 已按实际快照修正为 `+46/−13`，排队拒绝判定纳入 R2
+> 描述；责任人已于确认意见⑦追认。
 
 ## 一、问题与目标
 
 网关在 v1 的 errCode 家族上补一个 8 位码 `S00…`，同时保留旧 errCode、数值状态码与错误文案。客户端只做
 **纯增量**：
 
-1. 流内帧（`stream_error` / `queue_rejected`）带 8 位码时能识别，分类结果与今天逐字段一致；
-2. 非流式失败的 HTTP 状态**不归一**（责任人 2026-12-08 确认：现状即真实 4xx/5xx），因此分类逻辑零改动，
-   只把 8 位码读出来；
+1. 流内帧（`stream_error` / `queue_rejected`）带 8 位码时能识别；`kind` 保持现状，`retryable` 按
+   2026-12-10 确认的统一前缀规则覆盖；
+2. 非流式失败的 HTTP 状态**不归一**（责任人 2026-12-08 确认：现状即真实 4xx/5xx），只把 8 位码读出来；
+   分类逻辑仅新增一个通用钩子，读取定制层已算好的 `retryable`；
 3. ACP 三个出口在既有字段外新增 `errorCode`，既有字段逐字不变；
 4. 上游给了错误文案时，展示该文案而不是类别模板（例：队列满 429 → 「模型排队已满，请稍后重试」，
    而不是「模型服务限流：请求过于频繁。」）；
@@ -36,20 +41,27 @@ class _Spec:
     retryable: bool
 ```
 
-- `_BY_UNIFIED`（QA/QB/QP/QQ 定长码，约 30 行）为唯一事实来源；`_BY_LEGACY` 由它派生，另补
-  "v1 收录但 v2 未给码"的旧项，旧名索引因此天然一致。
-- 前缀规则：`S00UM…` → 502 / `SERVER_ERROR` / 可重试；`S00UN…` → 后缀为 408 → `REQUEST_REJECTED`
-  可重试，其余 → `SERVER_ERROR` 可重试。**不可穷举，只按前缀判**。
+- `_BY_UNIFIED`（RA/QB/RP/QQ/UP 定长码）为统一码事实来源；legacy 判定由 `_V1_VERDICTS` 冻结，
+  旧名到统一码的反向索引从规范行派生。权威 Codebook 的 `S00UP001–004` 与
+  `S00QB999` 必须收录并保留对应旧 errCode；旧 `QA/QP`、已迁移的 `QB001–004/006` 及旧 `QB011`
+  仅作兼容别名保留，不改其数值与 kind。
+- 前缀规则：`S00UM…` → 502 / `SERVER_ERROR` / 可重试；`S00UN…` → 后缀 `504` 映射数值 408 /
+  `REQUEST_REJECTED` 可重试，其余 → `SERVER_ERROR` 可重试。**不可穷举，只按前缀判**。
+- **统一重试规则（责任人 2026-12-10 确认）**：`verdict_for()` 在既有判定出口统一覆盖：
+  `unified_code.startswith("S00R")` 为 `False`，其他 `S00…` 为 `True`。未知 R 码同样不重试，
+  未知非 R 码同样重试；旧版非 `S00…` 错误码保持冻结的 v1 判定。`S00QB007` 已由服务端移除，
+  不设特殊否决分支。
 - `verdict_for(code, status)` 优先级：`S00…` 精确 → `S00` 前缀 → 旧名 → 数值退化（现行 `status_kind`）。
   未知 `S00…` 码按数值退化**并单独记日志**（requirements §2.4）。
 - `GatewayVerdict` 与 `carrier.GatewayFailure` 增 `unified_code`；**`err_code` 继续装旧名**，
-  ACP `providerCode` 因此零变化。
+  ACP `providerCode` 因此零变化。`GatewayFailure` 另增 `retryable: bool | None = None`，
+  由 `translate.py` 与 `attach.py` 写入同一个 `verdict.retryable`，供上游分类钩子读取。
 
-**已知偏差（待裁决）**：规范 3.1 把 `S00QA004`（`INVALID_MODEL`）数值从 404 改为 400；requirements §2
+**已知偏差（待裁决）**：规范 3.2 把 `S00RA004`（`INVALID_MODEL`）数值从 404 改为 400；requirements §2
 要求数值沿用原方案，本设计**不跟随**，保持 404（改动仅表里一个整数，如需跟随请裁决）。
 
-**待裁决**：`S00QQ005`（`QUEUE_CONTINUATION_ERROR`）在规范里"未归码"。暂定 502 / `SERVER_ERROR` /
-可重试（与 `S00QB002` 同族）；备选为不可重试（重试会整段重排）。
+**已裁决**：`S00QQ005`（`QUEUE_CONTINUATION_ERROR`）在规范里"未归码"，暂定 502 / `SERVER_ERROR`；
+2026-12-10 起按“非 R 均重试”统一规则判为可重试，不再作为开放项。
 
 ### B. 流内识别（`gateway_status/translate.py`，纯定制）
 
@@ -58,17 +70,22 @@ class _Spec:
 `err_code`（v1 帧的原字段，任意非空串都接受，未知码按数值退化）→ `code`（仅当命中网关旧名，即
 排队拒绝帧的旧形态）。`detail` 只进日志，不改 `message`。
 
-### C. 带外：不归一，只读码（`gateway_status/outband.py` + 一个上游钩子）
+### C. 带外：不归一，读码并覆盖重试判定（纯定制 + 两个上游钩子）
 
-HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改动**。带外只补两件事：
+HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层按统一前缀规则计算后覆盖。
+带外只补两件事：
 
 1. `outband.py` 从响应头 `x-csas-status-code`（兼容拼写 `x-csas-staus-code`）或契约 A 的 `error.code`
-   取 8 位码并记日志（仍不参与分类）。
+   取 8 位码并记日志。
 2. `ExchangeRecorder.failed(exc)`（上游 1 点，约 12 行）用 fork 函数解析 `exc.response.headers` +
-   `exc.body`，把 `GatewayFailure(status=真实状态, err_code=旧名, unified_code, trace_id, message)`
-   挂到异常上，让非流式场景也能拿到 `providerCode` / `errorCode` / `requestId`。
+   `exc.body`，把 `GatewayFailure(status=真实状态, err_code=旧名, unified_code, trace_id, retryable)`
+   挂到异常上，让非流式场景也能拿到 `providerCode` / `errorCode` / `requestId`，并供分类钩子读取。
    - 挂载点必须在 `if not self._owned: return` **之前**，否则非自有 trace 拿不到；
    - **已有 carrier 不覆盖**（流内已由队列守卫挂过）。
+3. `classify_error()`（上游 1 点，约 8 行）在既有 `transient` 计算完成后，读取
+   `ProviderSignal.source` 上 carrier 的 `retryable: bool | None`；非 `None` 时覆盖 `transient`。
+   上游只做属性读取、`bool` 类型守卫与全吞错，不判断 `S00R`，也不导入 service 定制包
+   （`foundation → service` 违反 R9）。`owner_terminal` 等既有生命周期否决仍保留。
 
 > 若网关日后真把非流式统一成 500，本批次不兜（那时 kind 会退化为 `SERVER_ERROR`，需另开增补补一个
 > "carrier 的 kind 覆盖"钩子）。这是**非目标**，已在 §十 记录。
@@ -132,8 +149,9 @@ HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改�
 | `src/chrys/foundation/errors/facts.py` | 既有标记块内读 carrier 的 `unified_code` | +10/−1 | 复用 `llm-status-code-adaptation:facts-gateway-fields`（计数不变） |
 | `src/chrys/app/acp/errors.py` | 既有标记块内发 `"errorCode"`；`english_hint` 按 `hint_ref` 渲染 `hint` | +22/−7 | 复用 `llm-status-code-adaptation:acp-failure-fields`；新点 `acp-hint-keeps-template` |
 | `src/chrys/foundation/errors/display.py` | 新 msg `error.kind.provider_text` + `describe_error` 优先分支（2 处）+ `hint_ref`（1 处），三处不相邻各自打标 | +59 | 新点 `provider-text-display`、`hint-behind-provider-text` |
-| `src/chrys/app/tui/screens/main/event_handlers.py` | `on_error` 的 `with_raw` 去重条件；TUI 错误/重试/暂停消息追加 `(unified_code)` | +37/−11 | 新点 `tui-display-not-repeated-as-raw`、`tui-error-shows-unified-code` |
+| `src/chrys/app/tui/screens/main/event_handlers.py` | `on_error` 的 `with_raw` 去重条件；TUI 错误/重试/暂停消息追加 `(unified_code)`；`on_queue_status` 优先按 raw 中的统一码判定排队拒绝是否保留重试卡 | +46/−13 | 新点 `tui-display-not-repeated-as-raw`、`tui-error-shows-unified-code`；复用 `llm-status-code-adaptation:tui-keep-retry-card-on-retryable-rejection` |
 | `src/chrys/service/llm/observer.py` | `ExchangeRecorder.failed` 前置的 carrier 挂载钩子 | +11 | 新点 `outband-carrier-attach` |
+| `src/chrys/foundation/errors/classify.py` | `classify_error` 读取 carrier 的 `retryable` 并覆盖 `transient`；属性读取 + `bool` 守卫 + 全吞错 | +8 | 新点 `gateway-retryable-override` |
 | `locales/chrys.pot`、`locales/zh-Hans/LC_MESSAGES/chrys.po` | 新增 msgid `error.kind.provider_text`（zh 译文 `{message}`） | 再生成 | 生成物，无 marker |
 | `tests/foundation/i18n/_error_catalog_oracle_ids.py` | 登记新 msgid（oracle 夹具与目录必须同批更新） | +1 | 测试夹具，无 marker |
 | `tests/app/tui/screens/test_model_config_test_button.py` | 该用例改用保留模板的 kind，断言仍为「描述行 + 原文」按序出现 | +7/−3 | 测试夹具，无 marker |
@@ -144,6 +162,7 @@ HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改�
 | id | 落点 | marker 锚（prefix） | 预期计数 | 接入点 | risk | removal_condition |
 |---|---|---|---|---|---|---|
 | llm-status-code-v2:outband-carrier-attach | src/chrys/service/llm/observer.py | AIxCoding gateway status v2: attach the gateway carrier to an out-of-band failure | 1 | ExchangeRecorder.failed | 中 | 〔上游等价能力〕上游对带外网关失败提供结构化失败信号时 |
+| llm-status-code-v2:gateway-retryable-override | src/chrys/foundation/errors/classify.py | AIxCoding gateway status v2: consume the customization's retry verdict | 1 | classify_error | 中 | 〔上游等价能力〕上游分类器支持异常自带显式 retryable 覆盖时 |
 | llm-status-code-v2:provider-text-display | src/chrys/foundation/errors/display.py | AIxCoding gateway status v2: the service's own text outranks the kind template | 2 | describe_error | 中 | 〔上游等价能力〕上游支持失败异常自带展示文案时 |
 | llm-status-code-v2:hint-behind-provider-text | src/chrys/foundation/errors/display.py | AIxCoding gateway status v2: keep the verdict template behind the service's own wording | 1 | hint_ref | 低 | 〔上游等价能力〕上游把"展示原文"与"含义提示"分层时 |
 | llm-status-code-v2:acp-hint-keeps-template | src/chrys/app/acp/errors.py | AIxCoding gateway status v2: the hint keeps the verdict template behind the service's own wording | 1 | english_hint | 低 | 〔上游等价能力〕同上（上游展示层自带含义提示时） |
@@ -152,10 +171,11 @@ HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改�
 
 ## 五、R1 自查（必答）
 
-- **能否完全不改上游？** 不能，但已压到最小：4 处是"搬运/读取字段"（carrier → `FailureFacts` → ACP，
-  以及展示时读同一个 carrier），业务决策（码表、判定、文案选择、去重条件）全在 fork。
-- **理想形态**：上游只做"读属性 + 类型守卫 + 全吞错 + 调用 fork 已算好的结果"，不含任何网关语义；
-  三处新钩子均满足（各自 ≤12 行，无分支逻辑）。
+- **能否完全不改上游？** 只覆盖流内时可以；要同时覆盖非流式自动重试则不能。当前方案已压到最小：
+  上游只做"搬运/读取字段"（carrier → `FailureFacts` → ACP、展示读 carrier、分类读 `retryable`），
+  业务决策（码表、前缀重试规则、文案选择、去重条件）全在 fork。
+- **理想形态**：上游只做"读属性 + 类型守卫 + 全吞错 + 使用 fork 已算好的结果"，不含任何网关语义；
+  各钩子均满足（各自 ≤12 行）。`classify.py` 不直接导入 service 定制包，避免违反 R9。
 - **tier 落位**：码表/翻译/带外解析/载体在 `service/aixcoding/gateway_status/`；上游钩子属
   foundation/acp/tui/service-llm 既有层，符合 ADR-0011。
 
@@ -168,7 +188,8 @@ HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改�
    已先调用 `classify_error`，读 carrier 不新增解析成本；读不到即回落模板。
 3. `format_template` 以 `format_map` 代入绑定值，值里 `{}`/`%` 不被二次解析；`has_visible_content("{message}")`
    成立（`formatting.py`）。
-4. 带外 HTTP 状态即真实值（责任人 2026-12-08 确认），故不改 kind/retryable。
+4. 带外 HTTP 状态即真实值（责任人 2026-12-08 确认），故不改 kind；`retryable` 由 carrier 中的
+   定制层判定覆盖（责任人 2026-12-10 确认）。
 5. 流内 carrier 由队列守卫先挂；新钩子遵守"已有不覆盖"，两处不会互相覆盖。
 6. `describe_error` 是本批次唯一需要改的展示生产点（5 处调用共享它）。
 7. **"上游给了文案"有稳定来源**：`ProviderSignal.message` 对 SDK 异常取
@@ -184,15 +205,22 @@ HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改�
 - **展示变化是全局的**（本次裁决的直接后果）：所有模型服务失败只要带了文案就展示原文，因此
   **非网关厂商**（OpenAI / Anthropic / New-Api 等）的英文报文也会出现在中文界面上，且可能较长
   （已加 500 字符护栏）。这是"上游优先"的预期代价，不是缺陷；若某家报文质量差，可后续单独加白名单。
-- **升级风险**：6 个 R2 点各有 1～2 个 marker，`gen_customizations --strict` 对账可发现漂移。
-- **最坏情况**：上游重构 `describe_error` / `ExchangeRecorder.failed` → 行为锚定测试红；属性读取失败
-  一律回落（模板/无码），无数据风险（只读错误路径）。
+- **重试语义变化**：所有非 R 的 `S00…` 码均为可重试，包括旧表曾标为不可重试的排队重复、取消、
+  正在执行、未找到等场景；这是责任人 2026-12-10 确认的显式规则。`owner_terminal` 等既有生命周期
+  否决仍由上游保留，不属于网关码表规则。
+- **升级风险**：R2 点各有 1～2 个 marker，`gen_customizations --strict` 对账可发现漂移。
+- **最坏情况**：上游重构 `describe_error` / `ExchangeRecorder.failed` / `classify_error` → 行为锚定
+  测试红；属性读取失败一律回落（模板/无码/原判定），无数据风险（只读错误路径）。
 - **回滚**：revert 提交 + 再生成 i18n 目录；无迁移、无配置变更。
 
 ## 八、测试锚定（行为锚定，禁止 mock 锚点；落 `aixcoding/tests/`）
 
-1. 码表：`S00…` → 旧名/数值/kind/可重试全表断言；`S00UM…`/`S00UN…` 前缀；未知码退化为数值 kind 且记日志。
-2. 流内：三种拼写各自识别；只带旧名、只带数字、无码三种旧形态结果与今天逐字段一致。
+1. 码表：`S00…` → 旧名/数值/kind/可重试全表断言；`S00RA…`/`S00RP…` 与未知 `S00R…` 不重试；
+   其他已知、透传、未知 `S00…` 均重试；`S00UM…`/`S00UN…` 前缀；未知码退化为数值 kind 且记日志。
+2. 流内：`error_code` / `err_code` 各自识别；`translate_gateway_failure → is_retryable` 使用同一前缀规则；
+   只带旧名、只带数字、无码三种旧形态结果与今天逐字段一致。
+2a. 非流式：真实 `APIStatusError → attach_outband_failure → classify_error → failure_facts →
+   failure_fields`，断言 carrier 的 `retryable` 同时驱动自动重试判定与 ACP/TUI 事实字段。
 3. 展示：`display_fields()` 对队列满 429 返回网关文案（中英 renderer 各一次）；对**非网关** provider
    （OpenAI 式 429 + `error.message`）同样返回该原文（钉"通用"这条口径）；provider 未给 message 时
    仍是 `error.kind.rate_limited` 模板；`retry_notice=True` 同；超长文案被截断到 500 字符。
@@ -204,17 +232,18 @@ HTTP 状态即真实值 → `kind` / `retryable` 沿用现行判定，**零改�
 
 - ① 有被认真考虑并否决的备选：是（带外"状态归一"方案 S1–S4 已弃；展示层备选见 §十）。
 - ② 撤销代价高：否——新增 `errorCode` 为纯增量字段，旧客户端无感；展示为自由文案。
-- ③ 约束未来工作模式：否——通用机制（`ProviderSignal.message` 优先 + carrier 只承载码），后续新码只需扩表。
+- ③ 约束未来工作模式：否——通用机制（`ProviderSignal.message` 优先 + carrier 承载码与判定），
+  后续新码只需扩表；R 域重试规则按前缀自动生效。
 - ④ 依赖上游非公开接口/行为：是——`ProviderSignal.source`、`ExchangeRecorder.failed`、
-  `describe_error` 唯一生产点（已在 §六 钉死并登记 anchor）。
+  `classify_error` 的 `transient` 装配、`describe_error` 唯一生产点（已在 §六 钉死并登记 anchor）。
 - → **建议不出 ADR**（与 v1.9 A1/A2 同档），由本节 + 桌面接线文档承载；呈责任人裁决。
 
 ## 十、非目标与待裁决
 
 **非目标**：不改数值状态码（`INVALID_MODEL` 保持 404）；不改 `providerCode` 语义；不做状态归一；
-不改重试/去重/退避；不翻译上游文案（原样展示）；不做桌面接口文档（开发完成后另出）。
+不改重试预算/退避/去重；不翻译上游文案（原样展示）；不做桌面接口文档（开发完成后另出）。
+唯一重试语义变更是 2026-12-10 确认的 `S00R` 前缀规则。
 
 **待裁决**：
-1. `S00QQ005` 是否可重试（暂定可重试）。
-2. `INVALID_MODEL` 是否跟随规范改为 400（暂定不跟随）。
-3. ~~展示范围是否限于网关~~ —— 已裁决（2026-12-08）：**通用**，任何模型服务失败只要上游给了文案就用上游的。
+1. `INVALID_MODEL` 是否跟随规范改为 400（暂定不跟随）。
+2. ~~展示范围是否限于网关~~ —— 已裁决（2026-12-08）：**通用**，任何模型服务失败只要上游给了文案就用上游的。
