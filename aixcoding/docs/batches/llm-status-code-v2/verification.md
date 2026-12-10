@@ -257,7 +257,7 @@ cherry-pick（`-x` 记录来源），剔除 CSAS 请求头与 skills 放宽两�
 
 环境记账（新增，与本批无关，供后续批次知悉）：本机 Windows 长路径/长文件名限制导致
 `tests/service/tools/test_search_paths.py`（21 例）、`tests/service/tools/test_search_explicit_paths.py`
-（2 例）、`tests/service/workflows/test_store.py`（1 例）、`tests/service/state/test_fork_session.py`
+（1 例）、`tests/service/workflows/test_store.py`（1 例）、`tests/service/state/test_fork_session.py`
 （1 例）确定性失败；`tests/orchestration/workflows/test_package_trust.py`（1 例）字节码私有缓存为空
 ——均经基线树同机复现确认。另：新 worktree 初始化需运行 `scripts/fetch_rg.sh` 补 vendored ripgrep，
 否则 rg 语法类用例以 PATH 旧版兜底而红。
