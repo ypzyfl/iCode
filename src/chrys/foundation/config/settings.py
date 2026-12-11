@@ -921,7 +921,8 @@ class Settings:
     # forever once the user sets a custom title).  Set
     # ``CHRYS_SESSION_TITLE_AUTO=0`` to disable the extra LLM traffic.
     session_title_auto: bool = field(
-        default=True,
+        # AIxCoding session titles: default to off
+        default=False,
         metadata=spec(
             key="session.title.auto",
             label=_LABEL_SESSION_TITLE_AUTO,

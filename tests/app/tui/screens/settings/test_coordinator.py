@@ -224,19 +224,20 @@ async def test_the_approval_deferral_choice_applies_at_once_and_saves_without_a_
 
 async def test_written_values_project_until_the_live_settings_catch_up(monkeypatch: pytest.MonkeyPatch) -> None:
     h = _Harness(monkeypatch)
-    assert h.coordinator.projected_value(_RELOAD_KEY) is True
-
-    h.coordinator.on_written(_written(**{_RELOAD_KEY: False}))
-
+    # AIxCoding session titles: project an explicit opt-in until reload
     assert h.coordinator.projected_value(_RELOAD_KEY) is False
+
+    h.coordinator.on_written(_written(**{_RELOAD_KEY: True}))
+
+    assert h.coordinator.projected_value(_RELOAD_KEY) is True
     assert h.coordinator.reload_dirty() is True
     assert h.dialog.reprojections == 1
 
     # The reload installs the new document: desired is pruned, projection reads live.
-    h.handle.install(LoadedSettings(settings=Settings(session_title_auto=False), provenance={}))
+    h.handle.install(LoadedSettings(settings=Settings(session_title_auto=True), provenance={}))
     h.coordinator.on_reloaded()
     assert h.coordinator._desired == {}
-    assert h.coordinator.projected_value(_RELOAD_KEY) is False
+    assert h.coordinator.projected_value(_RELOAD_KEY) is True
 
 
 async def test_trust_switch_shows_the_effective_value_after_reload(monkeypatch: pytest.MonkeyPatch) -> None:

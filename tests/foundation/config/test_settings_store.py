@@ -310,13 +310,14 @@ def test_persist_round_trips_through_the_loader(config_dir: Path, monkeypatch: p
     monkeypatch.delenv("CHRYS_SESSION_TITLE_AUTO", raising=False)
     freeze_process_env()
 
-    result = persist({"ui.theme": "solar", "session.title.auto": False})
+    # AIxCoding session titles: verify user opt-in round trips
+    result = persist({"ui.theme": "solar", "session.title.auto": True})
 
     assert result.ok
-    assert result.written == {"ui.theme": "solar", "session.title.auto": False}
+    assert result.written == {"ui.theme": "solar", "session.title.auto": True}
     loaded = load_settings()
     assert loaded.settings.theme == "solar"
-    assert loaded.settings.session_title_auto is False
+    assert loaded.settings.session_title_auto is True
     assert loaded.source_for("session.title.auto").layer is Source.USER
 
 

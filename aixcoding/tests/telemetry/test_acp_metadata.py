@@ -134,7 +134,8 @@ async def test_two_real_acp_sessions_report_their_own_model_and_selected_agent(
 ) -> None:
     from chrys.app.acp.server import ChrysAcpServer
     from chrys.app.acp.session_manager import AcpSessionManager
-    from chrys.foundation.config.settings_store import load_settings
+    from chrys.foundation.config import process_env
+    from chrys.foundation.config.settings_store import load_settings, persist
     from chrys.orchestration.aixcoding.telemetry import lifecycle
     from chrys.service.aixcoding.telemetry.delivery import TelemetryDelivery
     from chrys.service.approval.policy import ApprovalMode
@@ -226,8 +227,10 @@ async def test_two_real_acp_sessions_report_their_own_model_and_selected_agent(
             compaction=CompactionConfig(enabled=False),
         )
     )
+    monkeypatch.setattr(process_env, "_snapshot", process_env.ProcessEnvSnapshot(values={}))
+    assert persist({"session.title.auto": True}).ok
     manager = AcpSessionManager(
-        loaded_settings=load_settings(env={}, model_profile=model.id, session_title_auto=True),
+        loaded_settings=load_settings(env={}, model_profile=model.id),
         profile_name="ACPReporter",
         approval_mode=ApprovalMode.BYPASS,
         process_cwd=str(tmp_path),

@@ -125,7 +125,11 @@ def test_session_loaded_settings_derives_each_sessions_own_workdir_root(
     _redirect_config_dir(monkeypatch, tmp_path / "config")
     monkeypatch.delenv("CHRYS_SESSION_TITLE_AUTO", raising=False)
     (tmp_path / "config").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "config" / "settings.yaml").write_text("workdir:\n  config_enabled: true\n", encoding="utf-8")
+    # AIxCoding session titles: scope workdir overrides to each ACP session
+    (tmp_path / "config" / "settings.yaml").write_text(
+        "workdir:\n  config_enabled: true\nsession:\n  title:\n    auto: true\n",
+        encoding="utf-8",
+    )
     quiet = tmp_path / "quiet"
     (quiet / ".chrys").mkdir(parents=True)
     (quiet / ".chrys" / "settings.yaml").write_text("session:\n  title:\n    auto: false\n", encoding="utf-8")
@@ -139,7 +143,9 @@ def test_session_loaded_settings_derives_each_sessions_own_workdir_root(
     assert quiet_loaded.settings.session_title_auto is False
     assert quiet_loaded.source_for("session.title.auto").layer is Source.WORKDIR
     assert loud_loaded.settings.session_title_auto is True
-    assert manager._loaded_settings.settings.session_title_auto is True
+    assert loud_loaded.source_for("session.title.auto").layer is Source.USER
+    assert manager._loaded_settings.settings.session_title_auto is False
+    assert manager._loaded_settings.source_for("session.title.auto").layer is Source.DEFAULT
     # The launch-time timeout stays the CLI layer's, not a re-read's.
     assert quiet_loaded.source_for("tools.ask_user.timeout_seconds").layer is Source.CLI
 
