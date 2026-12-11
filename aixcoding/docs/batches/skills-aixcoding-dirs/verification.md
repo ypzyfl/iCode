@@ -96,3 +96,26 @@
 | 9 | R2 / R3 / 导入边界 | `check_r2_diff.py`、`check_r3_markers.py`（`--base` 取 `git merge-base origin/main_iCode HEAD`，与 CI 同）、`check_import_boundaries.py` | 均通过。R3 以 `main_aixcoding_cli` 为 base 单独跑会报 `test_adapter.py` 的 v6 增量无标记：该门按文件判定，CI 不使用这个 base，design R2 清单第 13 项已记录该文件不带定制 marker |
 | 10 | 定制测试全集 | `uv run pytest aixcoding/tests -m "not integration and not gc_calibration"`（CI Custom tests 同款） | **1497 passed, 58 skipped, 39 failed**。39 个失败均为本机环境限制：21 条要求 PowerShell Core，12 条要求符号链接权限，6 条依赖本机不存在的 Git Bash 目录布局；全部位于 internal_installer / packaging / telemetry 三个与技能无关的目录，本 PR 未改动它们 |
 | 11 | 上游 Smart Test | `uv run python scripts/chrys_test.py --smart --paths <本 PR 改动文件>` | tests 层 **781 passed, 84 skipped**（exit 0）；architecture **7 failed, 387 passed**——7 个失败均为 `test_screen_wait_guard_rejects_a_type_only_wait` 的 Windows 路径分隔符断言（期望 `tests/test_bad\.py`，实报 `tests\test_bad.py`），该测试与被测守卫均不在本 PR 改动内，属本机既有失败 |
+
+## 合并前复验（2026-12-11，peer review 处置后，基线 eede3d6d）
+
+> 2026-12-11 独立 peer review（Request Changes）处置后的复验，于 2026-12-11 在
+> Windows / Python 3.14.10 上实际执行；基线为处置提交 eede3d6d。
+> 处置内容见 self-review.md「2026-12-11 独立 peer review 处置」。上节「合并前复验（v6 评审处置后）」
+> 保留为历史记录——其第 9 行关于 test_adapter.py v6 增量无 marker 的说明已被本轮建议 3 修复取代
+> （新增 `test-adapter-name-freedom` marker）。
+
+| # | 验证项 | 命令 | 结果 |
+|---|---|---|---|
+| 1 | 技能直接相关面（CI 同款 marker 范围） | `uv run pytest tests/service/skills aixcoding/tests/skills -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"` | **242 passed, 10 skipped, 13 deselected** |
+| 2 | 技能直接相关面（不带过滤） | `uv run pytest tests/service/skills aixcoding/tests/skills -n0 -q -p no:cacheprovider` | **255 passed, 10 skipped** |
+| 3 | 定制名称行为锚 | `uv run pytest aixcoding/tests/skills/test_skill_name_charset.py -n0 -q -p no:cacheprovider` | **19 passed**（新增控制字符 ×3 与非字符串标量 ×4 拒绝锚） |
+| 4 | ruff check / format | `uv run ruff check <5 个改动 Python 文件>`；`uv run ruff format --check <同上>` | 全绿 |
+| 5 | 定制登记对账 | `uv run python aixcoding/tools/gen_customizations.py --strict` | OK — 151 行登记 / 231 marker / 0 warning |
+| 6 | 文档校验 | `uv run python aixcoding/tools/check_docs.py --closure` | OK |
+| 7 | R2 / R3 / 导入边界 | `check_r2_diff.py --base main_aixcoding_cli`；`check_r3_markers.py --base main_aixcoding_cli`；`check_import_boundaries.py` | 均通过（R3：upstream_changed=4，marker_checked=4，exempt=3） |
+| 8 | ty 三平台 | `uv run ty check --error-on-warning --python-platform {win32,linux,darwin} src/chrys` | 评审方复跑确认全过（本轮未本地重跑） |
+
+> 备注（非阻塞，登记）：`isprintable()` 除控制字符外还拒绝 NBSP、零宽空格、ZWJ 等非可打印字符，
+> 比错误文案「must not contain control characters」更严；NBSP 被拒时消息中的名字看似正常。此为
+> 已知边界，design R12 记录⑥ 已以「`isprintable()` 为假」登记其实现口径；文案是否进一步收窄由责任人裁决。

@@ -8,7 +8,7 @@
 - 责任人：李海潮
 - 状态：已确认
 - 确认日期：2026-12-11
-- 确认意见：无特殊意见。2026-12-10 追认：R3 门禁对账补登——tests/service/skills/test_loader.py 的名称放宽用例登记定制点 test-loader-name-freedom（纯注释 marker）；方案与验收结论不变。
+- 确认意见：无特殊意见。 2026-12-10 追认：R3 门禁对账补登——tests/service/skills/test_loader.py 的名称放宽用例登记定制点 test-loader-name-freedom（纯注释 marker）；方案与验收结论不变。2026-12-11 追认：2026-12-11 独立 peer review 处置——R2 清单第 12 项收紧（拒控制字符/非字符串标量）、新增第 14 项 provider.py surrogate_safe_text；登记表 loader-name-charset 计数 2→3，新增 test-adapter-name-freedom / runtime-name-surrogate-safe。
 
 > v2（2026-11-09 自审修订）：推翻 v1 的测试隔离方案——0.28 的「裸 `Path.home()` + 上游测试散点
 > 关开关」形态改为「`aixcoding_dir` 挂进 platform 单例」，借上游既有的 config-dir 重定向机制
