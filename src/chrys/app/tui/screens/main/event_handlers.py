@@ -138,7 +138,7 @@ from chrys.orchestration.engine.workspaces import WORKSPACE_REFERENCE_MISSING
 from chrys.orchestration.workdir_migration import MIGRATION_NOTICE
 
 # AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card (verdict source of truth)
-from chrys.service.aixcoding.gateway_status import retryable_rejection
+from chrys.service.aixcoding.gateway_status import append_unified_code, retryable_rejection
 from chrys.service.approval.policy import ApprovalMode
 from chrys.service.mutations.types import FileHashDiff
 from chrys.service.profiles.models.schema import DEFAULT_MAX_CONTEXT_TOKENS
@@ -397,17 +397,11 @@ class BackendEventHandler:
         return format_message(reference) if controller is None else render_str(controller.localizer, reference)
 
     # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
-    @staticmethod
-    def _with_unified_code(message: str, facts: FailureFacts | None) -> str:
-        """Append the gateway's 8-digit code to UI copy only; ACP and logs never take this path."""
-        code = facts.unified_code if facts is not None else None
-        return f"{message}({code})" if code and code not in message else message
-
     def _render_display_with_hint(
         self, message: MessageRef, hint: MessageRef | None, facts: FailureFacts | None = None
     ) -> str:
         """Render an error's display message and its hint in the current locale, joined as that locale joins them."""
-        rendered = self._with_unified_code(self._render_display(message), facts)
+        rendered = append_unified_code(self._render_display(message), facts)
         return with_display_hint(
             rendered, self._render_display(hint) if hint is not None else None, render=self._render_display
         )
@@ -2047,7 +2041,7 @@ class BackendEventHandler:
         """
         message = event.message if event.display_message is None else self._render_display(event.display_message)
         self.notify(
-            self._with_unified_code(message, event.facts), title=_WARNING_TITLE.bind(), severity="warning", timeout=8
+            append_unified_code(message, event.facts), title=_WARNING_TITLE.bind(), severity="warning", timeout=8
         )
 
     async def on_warning(self, event: Warning) -> None:
@@ -2152,11 +2146,7 @@ class BackendEventHandler:
         raw_msg = event.message.strip()
         if event.code.startswith(_SESSION_FORK_ERROR_PREFIX):
             full_msg = raw_msg or self._fallback_error_message(event.code)
-            display_msg = (
-                full_msg
-                if event.display_message is None
-                else self._with_unified_code(self._render_display(event.display_message), event.facts)
-            )
+            display_msg = full_msg if event.display_message is None else self._render_display(event.display_message)
             severity: NotificationSeverity = "error" if event.code == "session_fork_failed" else "warning"
             s.on_session_fork_error(event, message=display_msg, severity=severity)
             s.debug("Error", f"[{event.code}] {full_msg[:60]}")
@@ -2165,11 +2155,7 @@ class BackendEventHandler:
             # /clear failed before deleting anything: keep the session, toast,
             # and skip the generic chat-error/retry-mode surface.
             full_msg = raw_msg or self._fallback_error_message(event.code)
-            display_msg = (
-                full_msg
-                if event.display_message is None
-                else self._with_unified_code(self._render_display(event.display_message), event.facts)
-            )
+            display_msg = full_msg if event.display_message is None else self._render_display(event.display_message)
             s.on_session_clear_error(event, message=display_msg)
             s.debug("Error", f"[{event.code}] {full_msg[:60]}")
             return
@@ -2259,7 +2245,7 @@ class BackendEventHandler:
         short_msg = (
             full_msg
             if event.display_message is None
-            else self._with_unified_code(self._render_display(event.display_message), event.facts)
+            else append_unified_code(self._render_display(event.display_message), event.facts)
         )
         if "- {" in short_msg:
             short_msg = short_msg[: short_msg.index("- {")].strip()

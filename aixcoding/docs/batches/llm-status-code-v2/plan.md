@@ -31,6 +31,16 @@ R2 清单已批准，具体文件、行数与登记点以 `design.md` 当前 R2 
 （活文档；吸收 retry-logic / desktop-wire-reference-v3 草稿并按最终实现修正 3 处口径）。
 本分支的验证与审计证据见 `verification.md` 追加节；未推送。
 
+**2026-12-11 上游改动收敛（评审 major-5 部分整改）**：按责任人裁决，只做两项、不改任何重试语义——
+① 删除 `event_handlers.py::on_error` 中 `session_fork_failed` / `session_clear_failed` 两处追码追加
+（这两类事件构造不带 `facts`，追加恒为 no-op，属死代码）；② 把追码规则从上游文件移到定制包
+`gateway_status/tui_copy.py::append_unified_code`，上游 `_render_display_with_hint` 只留一行调用。
+连带效果：`tests/orchestration/engine/test_rollback_swap.py` 的夹具随之恢复原状，该文件退出本批
+上游改动集（R2 表与登记表 `test-rollback-renderer-code` 同步删除）。
+`event_handlers.py` 对主干的差异由 +53/−18（15 hunk）收敛为 +37/−16（13 hunk）；行为逐字不变。
+评审的其余 finding（blocker-1/2/3、major-1～4）按责任人指令本轮不处理。
+R2 表与登记表已更新，**需责任人在 design.md 重签**（R10）。
+
 ## 待办
 
 - [x] `requirements.md`（需求 + 裁决 + 验收）

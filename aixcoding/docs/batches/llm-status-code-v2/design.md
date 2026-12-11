@@ -2,7 +2,7 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-10
+- 确认日期：2026-12-11
 - 确认意见：无特殊意见，若必须更改上游代码，尽量少而集中，或者新增定制文件，然后导入到上游文件里。2026-12-08 追认：①R2 清单新增 2 行测试夹具——tests/foundation/i18n/_error_catalog_oracle_ids.py（+1）、tests/app/tui/screens/test_model_config_test_button.py（+5/−2）；②展示例外集（context_overflow / content_filtered / stream_truncated 保留模板，其余上游文案优先，方案 A）；③帧内 8 位码统一使用 error_code 字段。2026-12-08 重签（选项二）：④ACP hint 保持分类模板，上游文案只进展示消息，新增定制点 hint-behind-provider-text、acp-hint-keeps-template；⑤R2 行数按实际更新（display.py +59、acp/errors.py +22/−7、facts.py +10/−1、event_handlers.py +37/−11、observer.py +11、failures.py +2、test_model_config_test_button.py +7/−3、test_error_display.py +63/−1）；方案与验收结论不变。2026-12-09 追认：⑥TUI 错误/重试/子 Agent 暂停消息在 unified_code 非空时追加 (S00…)，ACP message/hint 与日志保持不变；新增定制点 tui-error-shows-unified-code。2026-12-10 追认：⑦R2 清单按实际快照修正，event_handlers.py 由 +37/−11 调整为 +46/−13；新增 on_queue_status 优先按 raw 中的统一码判定排队拒绝是否保留重试卡，复用 llm-status-code-adaptation:tui-keep-retry-card-on-retryable-rejection，不新增 marker；其余方案与验收结论不变。2026-12-10 追认：⑧govern R2/R3 门禁对账补登——4 个测试夹具的 `# AIxCoding gateway status v2:` 标记登记为定制点 test-unified-code-fixture、test-provider-text-kind、test-provider-text-msgid、test-rollback-renderer-code；R2 清单新增 tests/orchestration/engine/test_rollback_swap.py（+4/−1），3 行测试夹具行数按实际更新；方案与验收结论不变。
 
 > （R10）以上四栏由责任人本人填写，AI 不代填；本批次含 R2 改动，签认前不动上游代码。
@@ -149,14 +149,13 @@ HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层�
 | `src/chrys/foundation/errors/facts.py` | 既有标记块内读 carrier 的 `unified_code` | +10/−1 | 复用 `llm-status-code-adaptation:facts-gateway-fields`（计数不变） |
 | `src/chrys/app/acp/errors.py` | 既有标记块内发 `"errorCode"`；`english_hint` 按 `hint_ref` 渲染 `hint` | +22/−7 | 复用 `llm-status-code-adaptation:acp-failure-fields`；新点 `acp-hint-keeps-template` |
 | `src/chrys/foundation/errors/display.py` | 新 msg `error.kind.provider_text` + `describe_error` 优先分支（2 处）+ `hint_ref`（1 处），三处不相邻各自打标 | +59 | 新点 `provider-text-display`、`hint-behind-provider-text` |
-| `src/chrys/app/tui/screens/main/event_handlers.py` | `on_error` 的 `with_raw` 去重条件；TUI 错误/重试/暂停消息追加 `(unified_code)`；`on_queue_status` 优先按 raw 中的统一码判定排队拒绝是否保留重试卡 | +46/−13 | 新点 `tui-display-not-repeated-as-raw`、`tui-error-shows-unified-code`；复用 `llm-status-code-adaptation:tui-keep-retry-card-on-retryable-rejection` |
+| `src/chrys/app/tui/screens/main/event_handlers.py` | `on_error` 的 `with_raw` 去重条件；经定制包 `append_unified_code` 给错误/重试/暂停消息追加 `(unified_code)`；`on_queue_status` 优先按 raw 中的统一码判定排队拒绝是否保留重试卡 | +30/−11（另 v1.10 增补 +7/−5） | 新点 `tui-display-not-repeated-as-raw`、`tui-error-shows-unified-code`；复用 `llm-status-code-adaptation:tui-keep-retry-card-on-retryable-rejection` |
 | `src/chrys/service/llm/observer.py` | `ExchangeRecorder.failed` 前置的 carrier 挂载钩子 | +11 | 新点 `outband-carrier-attach` |
 | `src/chrys/foundation/errors/classify.py` | `classify_error` 读取 carrier 的 `retryable` 并覆盖 `transient`；属性读取 + `bool` 守卫 + 全吞错 | +8 | 新点 `gateway-retryable-override` |
 | `locales/chrys.pot`、`locales/zh-Hans/LC_MESSAGES/chrys.po` | 新增 msgid `error.kind.provider_text`（zh 译文 `{message}`） | 再生成 | 生成物，无 marker |
 | `tests/foundation/i18n/_error_catalog_oracle_ids.py` | 登记新 msgid（oracle 夹具与目录必须同批更新） | +2 | 新点 `test-provider-text-msgid` |
 | `tests/app/tui/screens/test_model_config_test_button.py` | 该用例改用保留模板的 kind，断言仍为「描述行 + 原文」按序出现 | +7/−3 | 新点 `test-provider-text-kind` |
 | `tests/app/tui/screens/main/test_error_display.py` | 覆盖主错误、重试、子 Agent 暂停的 UI 追码 | +64/−1 | 新点 `test-unified-code-fixture` |
-| `tests/orchestration/engine/test_rollback_swap.py` | rollback 渲染夹具补 `_with_unified_code`，适配 `_render_display_with_hint` 追码 | +4/−1 | 新点 `test-rollback-renderer-code` |
 
 ## 定制点登记预告
 
@@ -168,11 +167,10 @@ HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层�
 | llm-status-code-v2:hint-behind-provider-text | src/chrys/foundation/errors/display.py | AIxCoding gateway status v2: keep the verdict template behind the service's own wording | 1 | hint_ref | 低 | 〔上游等价能力〕上游把"展示原文"与"含义提示"分层时 |
 | llm-status-code-v2:acp-hint-keeps-template | src/chrys/app/acp/errors.py | AIxCoding gateway status v2: the hint keeps the verdict template behind the service's own wording | 1 | english_hint | 低 | 〔上游等价能力〕同上（上游展示层自带含义提示时） |
 | llm-status-code-v2:tui-display-not-repeated-as-raw | src/chrys/app/tui/screens/main/event_handlers.py | AIxCoding gateway status v2: skip the raw line the display already shows | 1 | on_error | 低 | 〔上游等价能力〕上游错误卡自行判断展示与原文重复时 |
-| llm-status-code-v2:tui-error-shows-unified-code | src/chrys/app/tui/screens/main/event_handlers.py | AIxCoding gateway status v2: append the unified code to UI error copy | 1 | _with_unified_code / _render_display_with_hint | 低 | 〔上游等价能力〕上游错误展示原生支持业务码时 |
+| llm-status-code-v2:tui-error-shows-unified-code | src/chrys/app/tui/screens/main/event_handlers.py | AIxCoding gateway status v2: append the unified code to UI error copy | 1 | `append_unified_code`（定制包 `tui_copy.py`）/ `_render_display_with_hint` | 低 | 〔上游等价能力〕上游错误展示原生支持业务码时 |
 | llm-status-code-v2:test-unified-code-fixture | tests/app/tui/screens/main/test_error_display.py | AIxCoding gateway status v2: a fixture carrying the gateway's unified code | 1 | `_facts` | 低 | 随 `tui-error-shows-unified-code` |
 | llm-status-code-v2:test-provider-text-kind | tests/app/tui/screens/test_model_config_test_button.py | AIxCoding gateway status v2: a kind whose template keeps the described line | 1 | `test_failure_shows_the_described_error_and_the_raw_error` | 低 | 随 `provider-text-display` |
 | llm-status-code-v2:test-provider-text-msgid | tests/foundation/i18n/_error_catalog_oracle_ids.py | AIxCoding gateway status v2: the service's own error text is a new error.kind msgid | 1 | `ERROR_MESSAGE_IDS` | 低 | 随 `provider-text-display` |
-| llm-status-code-v2:test-rollback-renderer-code | tests/orchestration/engine/test_rollback_swap.py | AIxCoding gateway status v2: the rollback renderer appends the gateway's unified code | 1 | `_render_display_with_hint` 的 renderer 夹具 | 低 | 随 `tui-error-shows-unified-code` |
 
 ## 五、R1 自查（必答）
 
@@ -181,7 +179,7 @@ HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层�
   业务决策（码表、前缀重试规则、文案选择、去重条件）全在 fork。
 - **理想形态**：上游只做"读属性 + 类型守卫 + 全吞错 + 使用 fork 已算好的结果"，不含任何网关语义；
   各钩子均满足（各自 ≤12 行）。`classify.py` 不直接导入 service 定制包，避免违反 R9。
-- **tier 落位**：码表/翻译/带外解析/载体在 `service/aixcoding/gateway_status/`；上游钩子属
+- **tier 落位**：码表/翻译/带外解析/载体/TUI 追码在 `service/aixcoding/gateway_status/`；上游钩子属
   foundation/acp/tui/service-llm 既有层，符合 ADR-0011。
 
 ## 六、对上游隐式行为的假设（必答）
@@ -224,7 +222,7 @@ HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层�
    其他已知、透传、未知 `S00…` 均重试；`S00UM…`/`S00UN…` 前缀；未知码退化为数值 kind 且记日志。
 2. 流内：`error_code` / `err_code` 各自识别；`translate_gateway_failure → is_retryable` 使用同一前缀规则；
    只带旧名、只带数字、无码三种旧形态结果与今天逐字段一致。
-2a. 非流式：真实 `APIStatusError → attach_outband_failure → classify_error → failure_facts →
+   2a. 非流式：真实 `APIStatusError → attach_outband_failure → classify_error → failure_facts →
    failure_fields`，断言 carrier 的 `retryable` 同时驱动自动重试判定与 ACP/TUI 事实字段。
 3. 展示：`display_fields()` 对队列满 429 返回网关文案（中英 renderer 各一次）；对**非网关** provider
    （OpenAI 式 429 + `error.message`）同样返回该原文（钉"通用"这条口径）；provider 未给 message 时

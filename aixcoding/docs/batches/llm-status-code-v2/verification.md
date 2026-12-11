@@ -266,3 +266,41 @@ cherry-pick（`-x` 记录来源），剔除 CSAS 请求头与 skills 放宽两�
 `tests/architecture/test_hygiene_test_source_rules.py::test_screen_wait_guard_rejects_a_type_only_wait`
 （7 例）在 Windows 因路径分隔符恒红，同样经基线树复现。另：新 worktree 初始化需运行
 `scripts/fetch_rg.sh` 补 vendored ripgrep，否则 rg 语法类用例以 PATH 旧版兜底而红。
+
+## 2026-12-11 上游改动收敛复验（评审 major-5 部分整改）
+
+按责任人裁决，本轮只做两项且不改任何重试语义：删除 `event_handlers.py::on_error` 中
+`session_fork_failed` / `session_clear_failed` 两处恒为 no-op 的追码追加；把追码规则移入定制包
+`gateway_status/tui_copy.py::append_unified_code`（上游 `_render_display_with_hint` 只留一行调用）。
+`tests/orchestration/engine/test_rollback_swap.py` 夹具随之恢复原状，该文件与主干逐字一致、
+退出本批上游改动集。
+
+### 1. 差异面
+
+- `event_handlers.py` 对主干：**+37/−16（13 hunk）**，整改前为 +53/−18（15 hunk）。
+- `test_rollback_swap.py`：`git diff main_aixcoding_cli` 为空（退出 R2 表）。
+- 新增定制文件 `src/chrys/service/aixcoding/gateway_status/tui_copy.py`（无 marker，无需登记）。
+- 行为逐字不变：`append_unified_code` 是原静态方法的原样搬迁，删除的两处调用本就拿到 `facts=None`。
+
+### 2. 门禁与测试
+
+```text
+uv run ruff check / ruff format --check（变更文件与 gateway_status/）→ 全绿
+uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys → 三平台全绿
+uv run pytest aixcoding/tests/llm aixcoding/tests/tui → 308 passed
+uv run pytest tests/app/tui/screens/main/test_error_display.py \
+  aixcoding/tests/tui/test_queue_status_retry_card_chain.py \
+  tests/orchestration/engine/test_rollback_swap.py → 103 passed, 2 skipped
+uv run pytest tests/architecture/test_layering.py -n0 → 223 passed
+uv run python aixcoding/tools/gen_customizations.py --strict
+  → check OK — 158 registration row(s) / 238 marker(s) / 0 warning
+uv run python aixcoding/tools/check_docs.py --closure → OK
+```
+
+登记与 marker 各减 1（删除 `test-rollback-renderer-code` 及其 marker），对账通过。
+
+### 3. 未处理项（按责任人指令）
+
+评审的 blocker-1/2/3、major-1～4 本轮不修改（涉及重试语义、展示口径与带外挂点，需单独裁决）；
+major-5 的 marker 归属提示与 design §五 R1 对照表本轮未补。design 的 R2 行数与登记表已按实际更新，
+**需责任人重签**（R10）。

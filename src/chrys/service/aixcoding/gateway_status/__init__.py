@@ -28,12 +28,14 @@ from .carrier import CARRIER_ATTRIBUTE, GatewayFailure, read
 from .codes import KNOWN_ERR_CODES, verdict_for
 from .outband import OutbandGatewayObserver
 from .translate import translate_gateway_failure, unified_code_of_body
+from .tui_copy import append_unified_code
 
 __all__ = [
     "CARRIER_ATTRIBUTE",
     "KNOWN_ERR_CODES",
     "GatewayFailure",
     "OutbandGatewayObserver",
+    "append_unified_code",
     "attach_outband_failure",
     "read",
     "retryable_rejection",

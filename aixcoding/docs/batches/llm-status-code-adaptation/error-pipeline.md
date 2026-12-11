@@ -419,7 +419,8 @@ carrier：GatewayFailure（unified_code / err_code / trace_id / retryable）挂�
   `display.py::_PROVIDER_TEXT_KEEPS_TEMPLATE = {CONTEXT_OVERFLOW, CONTENT_FILTERED, STREAM_TRUNCATED}`
   保留类别模板（窗口值提示 / 本地化原因 / iCode 自己的截断事实）。
 - **追码**（2026-12-09 裁决⑥，定制点 `llm-status-code-v2:tui-error-shows-unified-code`）：
-  `src/chrys/app/tui/screens/main/event_handlers.py::_with_unified_code` 在 `unified_code` 非空且
+  `src/chrys/service/aixcoding/gateway_status/tui_copy.py::append_unified_code`（定制包；上游
+  `event_handlers.py::_render_display_with_hint` 只留一行调用）在 `unified_code` 非空且
   尚未包含于文案时，给 UI 文案末尾追加 `(S00…)`，如 `模型排队已满，请稍后重试(S00QQ001)`。
   生效于错误展示、重试提示、子 Agent 暂停消息的渲染路径（`_render_display_with_hint` 及各
   展示调用点）；**ACP 与日志不走此路径**（仅 UI 文案）。
@@ -591,7 +592,7 @@ QQ006/QQ007/QQ008；更正：S00QQ005 → 502、S00RA004/S00QA004 → 404。
 | 事实 | `src/chrys/foundation/errors/facts.py::failure_facts`；字段 `src/chrys/foundation/models/failures.py::FailureFacts.unified_code` |
 | ACP 出口 | `src/chrys/app/acp/errors.py::failure_fields`（`errorCode`/`httpStatus`/`providerCode`/`requestId`）、`english_hint`（hint 保模板） |
 | ACP 排队通知 | `src/chrys/app/aixcoding/acp/queue_notify.py::queue_status_payload`（逐字透传 + `errorCode`）、`confirm_queue_status` |
-| TUI 追码与展示 | `src/chrys/app/tui/screens/main/event_handlers.py`（`_with_unified_code`、`_render_display_with_hint`、`on_queue_status`） |
+| TUI 追码与展示 | `src/chrys/service/aixcoding/gateway_status/tui_copy.py::append_unified_code`、`src/chrys/app/tui/screens/main/event_handlers.py`（`_render_display_with_hint`、`on_queue_status`） |
 | 上游文案优先与三例外集 | `src/chrys/foundation/errors/display.py`（`describe_error`、`_PROVIDER_TEXT`、`_PROVIDER_TEXT_KEEPS_TEMPLATE`、`hint_ref`） |
 | 重试常量与车道 | `src/chrys/foundation/retry.py::TRANSIENT_RETRY_BACKOFF_SECONDS`；`src/chrys/foundation/config/settings.py`（N 默认 10/18、上限 50）；`src/chrys/kernel/loop.py::WireRetryPolicy`；`src/chrys/orchestration/invoker/attempts.py`；停滞 300s `src/chrys/orchestration/engine/run/bindings.py::_DEFAULT_STREAM_ATTEMPT_TIMEOUT`；`RetryMode` 枚举 `src/chrys/foundation/trajectory/event_types.py::RetryMode` |
 | 观察器安装 | `src/chrys/app/aixcoding/startup/tasks.py`（`install_outband_observer()`） |
