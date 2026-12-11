@@ -31,9 +31,13 @@ def current_channel() -> str:
 
     The telemetry context (which owns the desktop channel state) ships on a
     separate branch and may be absent from this tree; without it every
-    intercepted request is stamped as the CLI channel.
+    intercepted request is stamped as the CLI channel. A context that exists
+    but drifted from the surface assumed here degrades the same way, so only
+    the channel header falls back instead of dropping all four headers.
     """
-    with suppress(ImportError):
+    # Any failure inside the context probe (missing module, drifted shape)
+    # degrades to the CLI channel; metadata must never fail a model call.
+    with suppress(Exception):
         context = importlib.import_module("chrys.service.aixcoding.telemetry.context")
         prompt = context.desktop_prompt.get()
         channel = prompt.channel if prompt is not None and not prompt.closed else context.detect_channel()

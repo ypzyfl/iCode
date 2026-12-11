@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import importlib.util
+import contextvars
+from types import ModuleType, SimpleNamespace
 
 import httpx
 import pytest
@@ -11,23 +12,46 @@ from chrys.service.aixcoding.llm_call_interception import HttpChange, client_hea
 from chrys.service.aixcoding.llm_call_interception.hooks import build_http_hooks
 
 # The telemetry context (which owns the desktop channel state) ships on a
-# separate branch and is not part of this tree; channel tests that need it
-# skip instead of failing the suite.
+# separate branch and is optional here. Channel tests install a stub module
+# through the import seam (client_headers.importlib) instead of skipping, so
+# every path is exercised deterministically on any tree.
 _TELEMETRY_CONTEXT = "chrys.service.aixcoding.telemetry.context"
 
 
-def _telemetry_available() -> bool:
-    """Probe without importing: find_spec raises when the parent package chain is absent."""
-    try:
-        return importlib.util.find_spec(_TELEMETRY_CONTEXT) is not None
-    except ImportError:
-        return False
+class _StubImportlib:
+    """Stand-in for client_headers.importlib serving a fake telemetry module."""
+
+    def __init__(self, module: object | None) -> None:
+        self._module = module
+
+    def import_module(self, name: str) -> object:
+        if name == _TELEMETRY_CONTEXT and self._module is not None:
+            return self._module
+        raise ImportError(name, name=name)
 
 
-_HAS_TELEMETRY = _telemetry_available()
+class _ShapeDrift:
+    """Telemetry-like module whose surface no longer matches the assumed shape."""
 
-if _HAS_TELEMETRY:
-    from chrys.service.aixcoding.telemetry.context import Channel, DesktopPrompt, desktop_prompt
+    def __getattr__(self, name: str) -> object:
+        raise RuntimeError(f"telemetry context shape drift at {name!r}")
+
+
+def _install_telemetry_stub(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    prompt_type: str | None = None,
+    closed: bool = False,
+    detected_type: str | None = None,
+) -> None:
+    """Install a fake telemetry context exposing the surface current_channel() reads."""
+    module = ModuleType(_TELEMETRY_CONTEXT)
+    prompt: contextvars.ContextVar[SimpleNamespace | None] = contextvars.ContextVar("desktop_prompt", default=None)
+    if prompt_type is not None:
+        prompt.set(SimpleNamespace(channel=SimpleNamespace(type=prompt_type), closed=closed))
+    module.desktop_prompt = prompt
+    module.detect_channel = lambda: SimpleNamespace(type=detected_type)
+    monkeypatch.setattr(client_headers, "importlib", _StubImportlib(module))
 
 
 @pytest.mark.parametrize(
@@ -106,50 +130,49 @@ def test_stamp_failure_does_not_break_the_request(monkeypatch: pytest.MonkeyPatc
     assert "X-CSAS-Channel" not in request.headers
 
 
-@pytest.mark.skipif(not _HAS_TELEMETRY, reason="telemetry context ships on a separate branch")
 def test_desktop_scope_uses_desktop_channel_and_engine_version(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(client_headers, "__version__", "1.2.3")
-    prompt = DesktopPrompt(session_id="session-1", channel=Channel("desktop", "Test IDE", "99.0"))
-    token = desktop_prompt.set(prompt)
-    try:
-        headers = client_headers.client_header_values()
-    finally:
-        desktop_prompt.reset(token)
+    _install_telemetry_stub(monkeypatch, prompt_type="desktop")
+
+    headers = client_headers.client_header_values()
 
     assert headers["X-CSAS-Channel"] == "desktop"
     assert headers["X-CSAS-Client-Version"] == "1.2.3"
 
 
-@pytest.mark.skipif(not _HAS_TELEMETRY, reason="telemetry context ships on a separate branch")
 @pytest.mark.parametrize("channel_type", ["desktop", "cli", "plugin", "web"])
-def test_current_channel_accepts_all_supported_shapes(channel_type: str) -> None:
-    prompt = DesktopPrompt(session_id="session-1", channel=Channel(channel_type, "client", "1.0"))
-    token = desktop_prompt.set(prompt)
-    try:
-        assert client_headers.current_channel() == channel_type
-    finally:
-        desktop_prompt.reset(token)
+def test_current_channel_accepts_all_supported_shapes(monkeypatch: pytest.MonkeyPatch, channel_type: str) -> None:
+    _install_telemetry_stub(monkeypatch, prompt_type=channel_type)
+
+    assert client_headers.current_channel() == channel_type
 
 
-@pytest.mark.skipif(not _HAS_TELEMETRY, reason="telemetry context ships on a separate branch")
-def test_closed_or_invalid_channel_falls_back_to_cli(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        _TELEMETRY_CONTEXT,
-        "detect_channel",
-        lambda: Channel("cli", "icode-cli"),
-    )
-    for channel_type, closed in (("unknown", False), ("cli", True)):
-        prompt = DesktopPrompt(session_id="session-1", channel=Channel(channel_type, "client", "1.0"))
-        prompt.closed = closed
-        token = desktop_prompt.set(prompt)
-        try:
-            assert client_headers.current_channel() == "cli"
-        finally:
-            desktop_prompt.reset(token)
+@pytest.mark.parametrize(
+    ("prompt_type", "closed", "detected_type"),
+    [
+        ("desktop", True, "cli"),
+        ("unknown", False, "cli"),
+        (None, False, "cli"),
+    ],
+    ids=["closed-prompt", "invalid-prompt-type", "absent-prompt"],
+)
+def test_unusable_prompt_channels_fall_back_to_cli(
+    monkeypatch: pytest.MonkeyPatch, prompt_type: str | None, closed: bool, detected_type: str
+) -> None:
+    _install_telemetry_stub(monkeypatch, prompt_type=prompt_type, closed=closed, detected_type=detected_type)
+
+    assert client_headers.current_channel() == "cli"
 
 
-@pytest.mark.skipif(_HAS_TELEMETRY, reason="telemetry context is importable; the fallback path is not active")
-def test_missing_telemetry_falls_back_to_cli() -> None:
+def test_drifted_telemetry_shape_falls_back_to_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_headers, "importlib", _StubImportlib(_ShapeDrift()))
+
+    assert client_headers.current_channel() == "cli"
+
+
+def test_missing_telemetry_falls_back_to_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_headers, "importlib", _StubImportlib(None))
+
     assert client_headers.current_channel() == "cli"
 
 
