@@ -1,6 +1,7 @@
 # 需求：网关 8 位状态码（`S00…`）适配（v2 批次）
 
-> 分支：`feat/llm-status-code-v2`（从 `main_aixcoding_cli_0.38.0` 拉出）
+> 分支：`feat/llm-status-code-retry`（从 `main_aixcoding_cli` 摘出，只含错误码与重试内容）。批次最初在
+> `feat/llm-status-code-v2`（自 `main_aixcoding_cli_0.38.0` 拉出）上开发，2026-12-11 摘取到当前分支，见 `plan.md` 状态节。
 > 前序批次：`llm-status-code-adaptation`（v1，依据 2026-12-02 版规范，已上线）
 > 本文只记需求与裁决；方案见 `design.md`，实施见 `plan.md`，验证见 `verification.md`。
 

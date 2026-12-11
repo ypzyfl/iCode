@@ -3,7 +3,7 @@
 > **文档性质**：管线现状活文档，纯现状描述，**不签认**。归属批次：`aixcoding/docs/batches/llm-status-code-adaptation/`。
 > 本文只描述已实现的现状（识别 → 码表 → carrier → 分类 → 重试 → 事实 → 出口 → 桌面对接），
 > 不含任何新的上游改动承诺；凡引用裁决处注明"见 `llm-status-code-v2/design.md`"。
-> 代码依据：分支 `llm-status-code`（最终实现口径）。日期：2026-12-11。
+> 代码依据：本分支代码（与 `llm-status-code` 在错误码/重试作用域内逐字节一致）。日期：2026-12-11。
 > 早期草稿 `retry-logic.md`、`desktop-wire-reference-v3.md` 中与本文冲突的口径（逐码重试判定、
 > 非流式 HTTP 状态、errorCode 取值表）一律以本文为准，差异点在 §四/§六 内随文标注。
 
