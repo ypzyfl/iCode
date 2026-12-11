@@ -25,20 +25,20 @@ https://go.microsoft.com/fwlink?linkID=2082640
 
 1. Find the location of Python3 on Windows. In a terminal (cmd or PowerShell), run:
 
-   ```
-   where python3
-   ```
+```
+where python3
+```
 
-   The output lists every program named `python3` on the PATH. The one that is 0 KB and located in `%LOCALAPPDATA%\Microsoft\WindowsApps\` is the stub.
+The output lists every program named `python3` on the PATH. The one that is 0 KB and located in `%LOCALAPPDATA%\Microsoft\WindowsApps\` is the stub.
 
 2. Delete the 0 KB Python3 stub:
 
-   ```
-   del "%LOCALAPPDATA%\Microsoft\WindowsApps\python3.exe"
-   ```
+```
+del "%LOCALAPPDATA%\Microsoft\WindowsApps\python3.exe"
+```
 
-   - If it says the file is in use and cannot be deleted: find the process ID that holds the file, end that process, then delete again. To find it, run `resmon` from the Run dialog to open Resource Monitor, switch to the **CPU** tab, type `python3` into the search box under **Associated handles**, right-click the holding process and choose **End process** (or run `taskkill /PID <pid> /F`), then run the delete command again.
-   - If it says access denied: run the terminal as administrator and delete again.
+- If it says the file is in use and cannot be deleted: find the process ID that holds the file, end that process, then delete again. To find it, run `resmon` from the Run dialog to open Resource Monitor, switch to the **CPU** tab, type `python3` into the search box under **Associated handles**, right-click the holding process and choose **End process** (or run `taskkill /PID <pid> /F`), then run the delete command again.
+- If it says access denied: run the terminal as administrator and delete again.
 
 3. Send the message again in AIxCoding-CLI; it now works normally.
 

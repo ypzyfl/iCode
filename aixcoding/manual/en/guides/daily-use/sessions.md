@@ -2,7 +2,9 @@
 
 A session contains conversation history and related data, such as snapshots for discarding turns and diagnostic logs. AIxCoding-CLI saves sessions automatically so you can resume a conversation or look up past tasks later. This guide explains how to switch, name, find, resume, and delete sessions in the terminal user interface (TUI), and how to migrate existing sessions when changing their storage location.
 
-## Switch to a new session
+User and agent message headers always show `HH:mm` (24-hour time) in your local time zone. Other days this year also show the date as `M/D HH:mm`; other years show `M/D/YYYY HH:mm`. Dates follow the interface language: for example, `8/18 23:59` in English and `8月18日 23:59` in Chinese.
+
+## 1. Switch to a new session
 
 When the agent is idle, enter the appropriate command in the input field, depending on whether you want to keep the current session:
 
@@ -11,9 +13,9 @@ When the agent is idle, enter the appropriate command in the input field, depend
 | Start a new session and keep the current session available to resume later | `/new` | Kept; you can resume it from the session list |
 | Start a new session without keeping the current session | `/clear` | Opens a confirmation dialog; once confirmed, the session is permanently deleted and cannot be recovered |
 
-Leaving a session, by either command or by switching to another session, stops the shell commands it runs in the background. See [Commands that keep running in the background](../configuration/tools.md#commands-that-keep-running-in-the-background).
+Leaving a session, by either command or by switching to another session, stops the shell commands it runs in the background. See [Commands that keep running in the background](../configuration/tools.md#5-commands-that-keep-running-in-the-background).
 
-## Change the session title
+## 2. Change the session title
 
 You can change the current session's title in any of these ways:
 
@@ -25,7 +27,7 @@ The top of the "Session Title" dialog also shows the session ID. Click "Copy ID"
 
 After you set a title manually, the new title appears in the session list and on the main screen, and AIxCoding-CLI stops updating that session's title automatically. If [automatic session titles](../configuration/settings.md#sessions) are enabled, clearing the "Session Title" dialog and saving restores the existing automatic title and lets AIxCoding-CLI continue updating it automatically during subsequent tasks.
 
-## Follow a task in the terminal tab
+## 3. Follow a task in the terminal tab
 
 The terminal tab shows your latest message, or the session title once AIxCoding-CLI updates it; a title you set yourself always stays. A mark before it shows how the current task is going, so you can check on it from another tab:
 
@@ -39,45 +41,65 @@ The terminal tab shows your latest message, or the session title once AIxCoding-
 
 A task you stop shows no mark, and the mark clears when you start the next task. Some terminals do not show tab titles.
 
-When you stop a task or it fails, the part of the reply that already appeared stays in the conversation and in the saved session. If you click **Retry** or **Continue**, that part is removed first and the agent picks up after its last completed tool call. If you typed a message before clicking, the agent reads it there and goes on from it; if not, the agent writes the reply again. Tool calls stay. If you press **Enter** instead, your message starts a new task: the part of the reply stays, and the agent reads it.
+When you stop a task or it fails, the part of the reply that already appeared stays in the conversation and in the saved session. Click **Continue** or **Retry** on the status card to resume and keep your draft in the input field. To send a note with the retry, type it in the input field and click **Continue** or **Retry** there. You can also press **Enter** to send a plain-text note. Resuming removes the earlier partial reply and picks up after the last completed tool call. Tool calls stay. If a prompt shortcut runs commands or switches the agent or model, sending it with **Enter** starts a new task and keeps the preceding partial reply.
 
-## Ask a side question
+## 4. Add guidance while the agent runs
+
+Type a message and press **Enter**, or click **Send** to the left of **Interrupt**, to queue it for the next model request. **Send** appears when the running task's input contains text; empty or whitespace-only input shows only **Interrupt**. The text stays visible and read-only after queuing, with **Send Now** and **Cancel** on its right. Press **Enter** again to send it now, as **Send Now** does; you can also focus a button with Tab or click it.
+
+- **Cancel** or **Esc** cancels the queued message and returns its draft for editing. The current task continues.
+- **Send Now** tries to stop the current generation or running tools and continue with this message. **Steering…** shows while the request is pending; **Interrupt** remains available. If the message has already reached the model, it is not sent again and that request continues.
+- **Ctrl+B** interrupts the task even while a message is queued. Without a queued message, the right-hand button is **Interrupt**.
+
+The input clears when the message reaches the model. If the task finishes or fails while the message is still shown as queued, the draft becomes editable immediately. If the message is still being submitted, **Esc** can still withdraw it. If that submission starts a new task, the original draft clears only if you have not edited it. A late delivery confirmation still adds the delivered message to the conversation above the task's final reply and keeps your current draft. A cancellation that arrives after delivery cannot retract the message.
+
+## 5. Ask a side question
 
 Enter `/btw <question>` to ask about the current conversation while the main task continues. The side question uses the current model and existing conversation text and tool results. It cannot read new files, run commands, or use tools. Very long reference text may be shortened to fit the model's context window. Prompt-submission hooks also check side questions: a blocked question is not sent to the model, and any hook reminders apply only to that side question.
 
-A **Side Questions** card opens below the main chat and takes half of the chat area. **Answer** shows a thinking animation, then the complete answer all at once. **Question** shows your full question. Long content scrolls within the card. Use the previous/next arrows to browse questions in the order you asked them; browsing keeps your selected tab. Only one side question can run at a time.
+A **Side Questions** card opens below the main chat and takes half of the chat area. It shows your question, then a thinking animation, then the complete answer all at once. Long content scrolls within the card. Use the previous/next arrows to browse questions in the order you asked them. Only one side question can run at a time.
 
 Click **✕** or press **Esc** to close the card. Closing a running question cancels it; a completed answer is kept. You can ask another side question immediately after closing the card. If a completion menu is open, the first **Esc** closes that menu. The main task continues independently, and **Ctrl+B** still interrupts the main task.
 
-Enter `/btw` without a question to reopen the latest answer. If this session has no side questions, a warning appears. Saved questions survive restart and session restore and are copied when you fork a session. Failed or cancelled questions are not saved. Clearing or deleting the session, or rolling back to its starting screen, removes its side questions. Switching to another session, reopening the current session, or rolling back cancels a running side question. Answers stay available. Changing the model or agent, or forking and staying in the current session, lets it continue. Side questions do not enter the main conversation and have no follow-up or quote-back action.
+Enter `/btw` without a question to reopen the latest answer. If this session has no side questions, a warning appears. Saved questions survive restart and session restore and are copied when you fork a session. Failed or cancelled questions are not saved. Clearing or deleting the session, or rolling back to its starting screen, removes its side questions. Switching to another session, reopening the current session, or rolling back cancels a running side question. Answers stay available. Changing the model or agent, or forking and staying in the current session, lets it continue. Side questions do not enter the main conversation and have no follow-up. As in the main chat, select part of a question or answer and click **Quote** to use it in your next message or **Copy** to put it on the clipboard.
 
 Answers appear before saving finishes. If saving fails, a warning appears and the answer stays available until you leave the session. Copy anything you need before leaving. Leaving the session, clearing it, rolling back to its starting screen, or exiting the app may discard a save still in progress. Asking a side question does not change an existing session's position in the recent-session list.
 
-## Resume an existing session
+## 6. Resume an existing session
+
+Use `aixcoding-cli -s <id>` to open a saved chat. Copy its 12-digit hexadecimal ID or the full UUID. Both forms accept upper- and lowercase letters, and the full UUID also works without hyphens. If the session cannot be opened, choose **Retry** or **Start new session**.
 
 When the agent is idle, enter `/resume` in the input field to resume the most recent chat session.
 
-To find and resume another session, press **F1**, click `f1 Sessions`, or enter `/sessions` in the input field to open the "Chat Sessions" window. It lists each session's ID, title, directory, last active time, number of conversation turns, and session data size. Each page shows up to 100 sessions, most recently active first.
+If you know the ID, enter `/sessions <session_id>` to open it directly. Use the 12-character short ID or the full UUID, with or without hyphens. A workflow ID opens its saved run history. If no session matches, a warning appears and your current chat stays open.
+
+When another AIxCoding-CLI TUI running under the same local user account has the chat open, the dialog shows its process ID and parent process name when available. Once that window is idle, its latest turn and any completed `/btw` answers have been saved, and its background commands have finished, choose **Take Over** to close it and continue the same conversation here. If you opened the built-in `!` terminal in that window, finish your work and run `exit` in the shell to make the chat available for takeover. **OK** closes the initial dialog. If the other window takes time to exit, this window waits and opens the chat automatically. Choose **Cancel** to stay in your current chat while the other window finishes closing.
+
+If the agent fails to load after AIxCoding-CLI has closed the current chat, AIxCoding-CLI clears the chat and shows the error. If the session is still saved, reopen it from **Chat Sessions** to retry.
+
+To find and resume another session, press **F1**, click `f1 Sessions`, or enter `/sessions` in the input field to open the "Chat Sessions" window. It lists each session's ID, title, directory, last active time, number of conversation turns, and session data size. Each page shows up to 100 sessions, most recently active first. If you have workspaces, a Workspace column showing each session's workspace always comes first; scroll horizontally when the columns do not fit.
 
 - **Filter by where a session was last used**: The "TUI" and "CLI" checkboxes above the search field show sessions last used in the TUI or through [`aixcoding-cli run`](../running/icode-run.md). Only "TUI" is checked at first. Sessions from earlier AIxCoding-CLI versions count as TUI. AIxCoding-CLI remembers your choice until you quit it. Hover over a session to see where it was last used.
 - **Switch pages**: Click "Previous" or "Next" on the right, next to the checkboxes.
 - **Sort sessions**: Sessions are sorted by last active time, newest first. Click a column header to sort the current page by that column: "Last Active", "Turns", and "Size" start in descending order, and the other columns in ascending order. Click the same header again to reverse the order.
-- **Search sessions**: Enter a session ID, title, directory, or a prompt you previously entered in the search field at the bottom. The search covers all sessions the checkboxes select, not only the current page, and its results are paged the same way. Sessions found only through a prompt are listed after the others, in italics; hover over one to see the matching text. Very long prompts are searched by their beginning and end, and a session with many prompts by its earliest and latest ones. Last active time and size are not searched. Clear the search to return to the page you were on.
-- **Resume a session**: Select a session and click "Resume". You can also double-click it, or select it with the up and down arrow keys and press Enter. AIxCoding-CLI closes the current conversation view, loads the selected session, and switches the working directory to the session's saved primary working directory; the current session remains saved in the list. Before resuming, check the working directory that will be restored in the list's "Directory" column. If that directory no longer exists, AIxCoding-CLI asks you to choose another folder; see [If the working directory is deleted or moved](workspaces.md#if-the-working-directory-is-deleted-or-moved).
+- **Search sessions**: Enter a workspace name, session ID, title, directory, or a prompt you previously entered in the search field at the bottom. Search uses full workspace names; hover over a shortened name to see it in full. The search covers all sessions the checkboxes select, not only the current page, and its results are paged the same way. Sessions found only through a prompt are listed after the others, in italics; hover over one to see the matching text. Very long prompts are searched by their beginning and end, and a session with many prompts by its earliest and latest ones. Last active time and size are not searched. Clear the search to return to the page you were on.
+- **Resume a session**: Select a session and click "Resume". You can also double-click it, or select it with the up and down arrow keys and press Enter. AIxCoding-CLI closes the current conversation view, loads the selected session, and switches the working directory to the session's saved primary working directory (for a workspace session, the workspace's primary folder); the current session remains saved in the list. Before resuming, check the working directory that will be restored in the list's "Directory" column. If that directory no longer exists, AIxCoding-CLI asks you to choose another folder; see [If the working directory is deleted or moved](workspaces.md#4-if-the-working-directory-is-deleted-or-moved).
 
 A resumed session continues on the agent and model it was saved with. That doesn't change the agent and model a new session (`/new`) starts on: the agent you last chose with `#` (or started with) and your default model.
 
-When you resume a long conversation, AIxCoding-CLI shows its most recent part first so you can continue right away; earlier messages keep loading above it for a few seconds.
+When you resume a long conversation, AIxCoding-CLI shows the most recent messages first. Scroll up or jump from the message list to load earlier messages as you need them.
 
-A resumed conversation shows the model's saved thinking folded to one line above the reply it led to: **Thought:**, followed by how the thinking begins; click it to unfold it. If a reply was interrupted or failed, the thinking shown for the request that was cut off is not saved, so it does not appear.
+A resumed conversation shows the model's saved thinking folded to one line above the reply it led to: **Thought:**, followed by how the thinking begins; click it to unfold it. Thinking inside a folded process appears once you open the process. If a reply was interrupted or failed, the thinking shown for the request that was cut off is not saved, so it does not appear.
 
-Successful turns also fold their intermediate activity by default. Each mid-turn user addition, and each compaction card from compacting during the turn, stays visible and starts a separate activity section. Its header counts the section's tool calls and what they were, for example `12 tool calls: 8 reads · 4 commands`, ending with how many failed or were interrupted, if any; a section without tool calls reads **Activity**. Click the header to inspect that section while keeping its inner details in their current state. A section holding only a thinking block, or only text between tool calls, folds to that block's own row instead. For keyboard access, `/fold` toggles activity sections, tool groups, thinking and text between tool calls together: it collapses them if any are open, and expands them otherwise. Thinking that is still being written and controls waiting for your input are left as they are. Copy commands still include intermediate replies and keep their original message counts. Turn off **Automatically fold completed turns** in [Settings](../configuration/settings.md#display-preferences) to keep future completed turns and subsequently opened sessions expanded. The last turn recovered from a crash stays open.
+While the agent works, the folded process shows its latest activity. Click to see each step. When the turn ends, whether with a reply or stopped by an interruption or an error, its intermediate activity folds again; the interruption or error notice stays below it, and the notice’s button (**Continue** after an interruption, **Retry** after an error) carries on in the same row; to send an added instruction, type it in the input field and click **Continue** or **Retry** there. You can also press **Enter** to send a plain-text note. New steps start below the note. If the stopped section contains only a thinking block, that button starts a new activity row below it. Each mid-turn user addition, and each compaction card from compacting during the turn, stays visible and starts a separate activity section. Its header counts the section's tool calls and what they were, for example `12 tool calls: 8 reads · 4 commands`, ending with how many failed or were interrupted, if any; a section without tool calls reads **Activity**. Click the header to inspect that section while keeping its inner details in their current state. Click the header or the vertical guide line to fold it again. A section holding only a thinking block, or only text between tool calls, folds to that block's own row instead. For keyboard access, `/fold` toggles activity sections, tool groups, thinking, text between tool calls and compaction summaries together: it collapses them if any are open, and expands them otherwise. Thinking that is still being written and controls waiting for your input are left as they are. Copy commands still include intermediate replies and keep their original message counts. The last turn recovered from a crash stays open.
 
-Clicking an activity header keeps focus in the input field. A restored turn waiting for sub-agents stays open. Compressed history uses the same tool counts and activity titles.
+Clicking an activity header keeps focus in the input field. A restored turn waiting for sub-agents folds too, with its waiting notice below. Compressed history uses the same tool counts and activity titles.
+
+If you continue and stop a turn before its original prompt has loaded, the activity title updates as soon as the prompt appears. You can open it while older history is still loading. During loading, your latest `/fold` choice also holds when the continued turn ends and its activity is regrouped. If a hook rejects your next prompt, or an error occurs outside a turn (such as a failed directory change), the previous turn keeps its current fold state.
 
 If a resumed conversation continues on a different model service than before, some earlier reasoning may be left out; see [Configure models](../configuration/models.md#4-switch-and-verify-model-profiles).
 
-## Delete old sessions
+## 7. Delete old sessions
 
 Open the "Chat Sessions" window and first check the session ID, directory, and last active time. If you are unsure, resume the session to check its contents, then return to the "Chat Sessions" window. Select a session you no longer need and click "Delete".
 
@@ -85,9 +107,9 @@ Once you confirm deletion, the session's conversation history, snapshots for dis
 
 Deleting the current session also starts a new session, like `/clear`. A session open in another AIxCoding-CLI instance cannot be deleted; close that instance first. If AIxCoding-CLI cannot remove all of a session's files, it shows an error; close any program that may have those files open, then try again.
 
-## Find the session ID and storage location
+## 8. Find the session ID and storage location
 
-The current session ID appears in the "Session: ..." area in the upper-left corner of the main screen. IDs for past sessions appear in the list in the "Chat Sessions" window. Click the "Session: ..." area to open the "Session Title" dialog, where you can [copy the session ID or open its folder](#change-the-session-title).
+The current session ID appears in the "Session: ..." area in the upper-left corner of the main screen. IDs for past sessions appear in the list in the "Chat Sessions" window. Click the "Session: ..." area to open the "Session Title" dialog, where you can [copy the session ID or open its folder](#2-change-the-session-title).
 
 Enter `/settings sessions`, or press **F10** and select the "Sessions" tab. The "In use" text below "Session storage root" shows the actual `sessions` directory currently in use. Each session is saved in a subdirectory named after its session ID.
 
@@ -99,7 +121,7 @@ On macOS, these folders can also be on an exFAT drive. exFAT drives do not keep 
 
 To back up or move your configuration, copy the whole configuration folder.
 
-## Migrate session storage
+## 9. Migrate session storage
 
 To change where sessions are stored, set a new session storage root and migrate existing sessions to it. The new location takes effect after a restart; changing the storage location alone does not migrate existing sessions automatically.
 
@@ -122,7 +144,7 @@ Before starting, finish the current task and close other AIxCoding-CLI instances
 
 Migration keeps the original data in the source directory; it is not deleted automatically. After confirming that migration is complete, if you need to free up space, close AIxCoding-CLI and archive or delete the old `sessions` directory shown under "From" in the migration window. Manual deletion cannot be undone.
 
-## Check token usage and speed
+## 10. Check token usage and speed
 
 While an agent replies, the status bar above the input shows how fast text is arriving, for example `92 tok/s`. It goes away when no text has arrived for a few seconds, such as while a tool runs. It is a rough figure counted from the text on screen.
 
@@ -133,7 +155,7 @@ To see usage across all your sessions, type `/usage`. The window has two tabs: c
 - **New**: the tokens this range added: input the provider did not serve from its cache, plus output, including thinking. This is the number to watch; cached input is listed separately because it is much larger and usually costs much less.
 - **Hit**: how much of the input came from the provider's cache.
 - **Trend**: new tokens over the range: hour by hour for **Today**, day by day for **This week**. For a longer range, click **Daily** or **Weekly**, or press **t**. A column with only the faint pattern has no new tokens.
-- **Group**: a table of totals by model, by source (the main agent, sub-agents, workflow nodes and background tasks such as session titles), by project or by model profile. Click a button above the table or press **g** to switch. The up and down arrow keys, or a click, move between rows. On a narrow window the table shows fewer columns.
+- **Group**: a table of totals by model, by source (the main agent, sub-agents, workflow nodes and background tasks such as session titles), by working directory or by model profile. Click a button above the table or press **g** to switch. The up and down arrow keys, or a click, move between rows. On a narrow window the table shows fewer columns.
 - **Profile**: totals for each of your model profiles, so you can see how much went through each subscription. Profiles are shown by their current names. **Other profiles** collects requests through profiles you have since deleted, and requests whose profile was not recorded. When a model was used through more than one of your current profiles in the range, the **Model** table shows it once for each profile, for example `glm-4.6 · Work` and `glm-4.6 · Personal`, so you can compare their usage and speed.
 - **TPS**: tokens per second, how fast a model produced output, from its first chunk to the end of the response, across all the requests that streamed. It depends on your provider and your network, so it may differ from a provider's published speed.
 
@@ -146,7 +168,7 @@ Keep in mind:
 - Deleted sessions are not counted.
 - Sessions saved by older versions may show fewer cache reads for DeepSeek and no usage for requests that failed partway.
 
-## Inspect session timing
+## 11. Inspect session timing
 
 Press **F12** to open the trajectory dashboard. **Overview** summarizes time and usage; **Timeline** shows individual turns and operations; **Insights** helps explain delays; **Session data** shows the saved session. Long sessions are analyzed in the background while a loading indicator is visible. The timing analysis preserves overlapping operations, so parallel work is not counted twice on a critical path.
 
@@ -154,7 +176,7 @@ If AIxCoding-CLI can't record a session's trajectory, it shows a warning that tr
 
 If a shell command's file content comparison cannot be completed because a file is unreadable, the file-change overview marks detection as incomplete. The recorded change list may omit changes; check the affected files or your Git diff before relying on it to discard turns and restore files. Files deliberately excluded from content comparison by the size or binary-file limits do not by themselves trigger this warning.
 
-## Link file changes and model requests in session data
+## 12. Link file changes and model requests in session data
 
 If you build reports from a session's files, link records by the IDs below instead of by timestamps or the order of tool calls. Records from older AIxCoding-CLI versions don't have these IDs, and some records never get one; when an ID is missing, treat the link as unknown.
 
@@ -170,10 +192,12 @@ AIxCoding-CLI also sends this ID to the provider in the `Chrys-Request-Attempt-I
 
 These IDs only link records. A file change detected after a shell command keeps its own confidence: the ID doesn't prove that the command made the change. The IDs also don't count changed lines.
 
-## Export a session's turns and model requests
+## 13. Export a session's turns and model requests
 
 To investigate failed requests or analyze token usage, export the session's turns, model requests and retries to a JSON file. Replace `<id>` with your session ID:
 
 ```bash
 aixcoding-cli trajectory export --session <id> --format turns --out turns.json
 ```
+
+---

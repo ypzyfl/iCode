@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from textual.app import App
 
-from chrys.app.aixcoding.update.dialog import CONFIRM, LATER, SKIP, UpdateConfirmDialog
+from chrys.app.aixcoding.update import dialog as dialog_module
+from chrys.app.aixcoding.update.dialog import CONFIRM, LATER, SKIP, UpdateConfirmDialog, UpdateReadyDialog
 from chrys.service.aixcoding.update.client import AppUpdate
 
 
@@ -196,3 +197,41 @@ async def test_every_dismissal_path_delivers_exactly_one_answer() -> None:
         await pilot.pause()
 
         assert answers == [SKIP]
+
+
+async def test_ready_dialog_is_confirm_only() -> None:
+    """Revision 21: the package-ready dialog offers exactly one answer — quit and install."""
+    app = _Harness()
+    async with app.run_test() as pilot:
+        answers: list[str] = []
+        dialog = UpdateReadyDialog(_update(), answers.append)
+        app.push_screen(dialog)
+        await pilot.pause()
+
+        assert len(dialog.query("#update-now")) == 1, "the single 退出并安装 button"
+        assert not len(dialog.query("#update-later")) and not len(dialog.query("#update-skip")), (
+            "the owner's ruling: 这里只有确认"
+        )
+        assert dialog._dismiss_on_backdrop is False
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert answers == [], "escape must not answer the ready dialog"
+        assert app.screen is dialog, "the ready dialog must stay on top"
+
+        await pilot.click("#update-now")
+        assert answers == [CONFIRM], "the ready dialog's only answer is the confirm answer"
+
+
+async def test_ready_dialog_keeps_the_strict_modal_and_labels() -> None:
+    app = _Harness()
+    async with app.run_test() as pilot:
+        dialog = UpdateReadyDialog(_update(), lambda _answer: None)
+        app.push_screen(dialog)
+        await pilot.pause()
+
+        assert dialog.query_one("#update-now").has_focus, "opens focused on the single button"
+        assert "启动安装程序" in dialog_module._READY_BODY, "the body says what confirming does"
+        assert "重新打开 AIxCoding" in dialog_module._READY_BODY, (
+            "the installer wizard does not relaunch the app (revision 33)"
+        )

@@ -784,3 +784,384 @@ shlex.quote 传递）、8-9（branding 插值、测试缺口与过时注释）�
 - `test_cd_release_versions.py` × 4 红属 cd 重写工作线，非本批。
 - 未做：Windows 实机冒烟（§10 第 8 项）、真实内网新窗口联调（待发版到
   测试机复验）；CI 结论以网页 checks 为准。
+
+### 2026-12-03 修订二十一实施（更新流程整体改造）
+
+范围：工作树（未 commit）——修订二十一全量实施。代码：
+`service/aixcoding/update/client.py`（+`AppUpdate.sha256`，解析
+`artifact.sha256`）、`service/aixcoding/update/state.py`
+（`CHECK_INTERVAL_SECONDS` 退役、docstring 同步）、
+`app/aixcoding/update/flow.py`（重写：每次启动检查 + 下载编排
+`<config_dir>/updates/<version>/` + sha256 校验 + 同版本包复用 +
+`_ask_confirm/_ask_ready` 接缝）、`app/aixcoding/update/dialog.py`
+（`UpdateReadyDialog`，确认即装单按钮，复用强更严格模态/Esc 吞掉/
+内联焦点高亮）、`app/aixcoding/update/runner.py`（重写：本地包
+安装 wrapper——tar.gz/zip 解压 → 包内 `aixcoding-cli install`，
+manifest 带摘要时 wrapper 复验；`AIXCODING_UPDATE_FAKE_INSTALL=1`
+逃生门写 `update-fake-install-ok`）、`app/aixcoding/update/__init__.py`
+（docstring）、**删除 `app/aixcoding/update/commands.py`**；
+`aixcoding/mock/update/server.py`（假包路由 `/mock-attachments/<name>`
+确定性 tar.gz/zip + `artifact_sha256` 运行时旋钮 + manifest 按 platform
+派生 URL 并携带真摘要）；测试五件重写/扩充（见 test-plan.md 补记）；
+批次六文档补记。
+
+命令与结果（R8）：
+
+- `uv run ruff check src/chrys/app/aixcoding/update/
+  src/chrys/service/aixcoding/update/ aixcoding/tests/auto_update/
+  aixcoding/mock/update/server.py` → All checks passed!；
+  `ruff format --check` 同集合 → 13 files already formatted
+- `uv run pytest aixcoding/tests/auto_update/ -q` → **86 passed**
+  （client +4：sha256 三分支与按平台 URL；flow 重写：每次启动检查/
+  下载/复用/失败不计 D2/校验失败/就绪弹窗接线；dialog +2：就绪弹窗；
+  runner 重写：本地包构造形态 + e2e 五路径含 FAKE_INSTALL）
+- `uv run python aixcoding/tools/gen_customizations.py --strict` → check OK
+  — 130 registration row(s) / 205 marker(s) across 22 design(s),
+  24 retired id(s), 0 warning(s)
+- `uv run python aixcoding/tools/check_docs.py --closure` → OK
+- `uv run python aixcoding/tools/check_r2_diff.py --base HEAD` → OK
+  （upstream_changed=0：app.py/pyproject.toml/等待清单零改动）
+- `uv run pytest tests/architecture -k trajectory_wait -q` → 60 passed
+  （等待清单零漂移，无需刷新）
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32}
+  src/chrys` → All checks passed! ×3
+- 残留引用 grep：`update.commands`/`CHECK_INTERVAL_SECONDS` 仅剩上游
+  `app/update_check.py` 自身常量（D1 并存，不动）与过期 pycache
+
+本地全链路模拟（责任人要求「看看整个过程是否可以本地调试环境下模拟出来」，
+实跑通过）：`/tmp/aixcoding_update_demo.py`（PYTHONPATH=repo root）——
+mock 起服 → `check_for_update`（manifest 含 `artifact.url` 与假包真
+sha256）→ httpx 下载假包（245 bytes tar.gz，含 `aixcoding-cli` 桩）→
+sha256 校验通过 → `build_posix_wrapper` 真实路径（无逃生门）：等父进程
+退出 → 解包 → `./aixcoding-cli install`（桩回显）→ 重启标记生成、
+tally 零追加 → `FAKE_INSTALL=1`：安装跳过、标记文件含版本号、重启照常。
+全链路「检查 → 下载 → 校验 → 本地包安装 → 重启」在本地可完整复演。
+
+遗留与未做（继承上节）：
+
+- Windows 实机冒烟（§10 第 8 项；wrapper Windows 分支本轮仅命令串断言）；
+- 真实内网联调待后端发布 `artifact.url` 直链形态后复验（后端契约确认点：
+  manifest `artifact.sha256` 是否下发、URL 是否直链安装包）；
+- Smart Test 全量未重跑（本轮改动集中于 update 域 + 测试五件，归属套件
+  已全量跑过；定稿全量证据见上文「最终态 Smart Test」）；
+- git 写操作未执行（按规逐条授权）。
+
+### 2026-12-04 修订二十二处置（Windows「驱动器不存在」）
+
+范围：责任人提交现场问题记录（2026-12-03 整理，未入库）并裁决「可以」按
+§7 建议修复。AI 先行核查（对照修订二十一现行 `runner.py`）：D1-D4 仍
+成立、D5 已消除、§2 判定链整体消失（详见 plan.md 待办与 self-review
+补记）；随后实施：
+
+- `runner.py`：① catch 内 tally 行与 fake-install marker 行改
+  `Add-Content -LiteralPath … -ErrorAction SilentlyContinue` 并包
+  `try { } catch { }`，POSIX fail 行追加 `2>/dev/null || true`（记账绝不
+  掩盖安装失败）；② `Expand-Archive`/`Get-FileHash`/包内 `Test-Path`
+  改 `-LiteralPath`；③ Windows fallback 目录改 `%LOCALAPPDATA%\chrys\bin`
+  （候选 `aixcoding-cli.exe`/`chrys.exe`；`\usr\local\bin` 死条目消失）；
+  ④ `_windows_relaunch_snippet` 先探测再启动——绝对路径走
+  `[IO.File]::Exists()`（失效盘返回 False 而非抛 DriveNotFound）、裸命令
+  名走 `Get-Command -ErrorAction SilentlyContinue`，失败打
+  `_MANUAL_RELAUNCH_HINT`；⑤ `relaunch_argv()` Windows 上安装目录优先于
+  PATH（残留映射盘条目不再胜出），POSIX 顺序不变。
+- `test_runner.py`：+4 新用例（bare-name 校验、dotnet 校验、fallback
+  目录两形态、Windows 安装目录优先），shape 断言按 ①② 更新。
+
+命令与结果（R8）：
+
+- `uv run ruff check` / `ruff format`（runner.py、test_runner.py）→
+  All checks passed! / formatted
+- `uv run pytest aixcoding/tests/auto_update/ -q` → **90 passed**（+4）
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32}
+  src/chrys` → All checks passed! ×3
+- `gen_customizations.py --strict` → 130/205/22 design(s)/24 retired/0
+  （计数与修订二十一后一致）；`check_docs.py --closure` → OK；
+  `check_r2_diff.py --base HEAD` → OK（upstream_changed=0）
+
+遗留与未做：
+
+- Windows 实机按问题记录 §8 复现验收（把 `%LOCALAPPDATA%`/PATH 临时指向
+  失效盘符触发更新，确认只报安装原因/人话提示，不再出现
+  `DriveNotFoundException`）——并入既有「Windows 实机冒烟」待办；
+- 原始根因（§6 现场信息）因旧版被替换无法按原样采集，以 §8 验收为准。
+
+### 2026-12-04 评审意见处置（P1-P6）
+
+范围：责任人提交评审报告（2026-12-04，`feat/auto-update-v2` 未提交改动），
+按建议逐条处置（design 修订二十三）：
+
+- **P1**：`aixcoding/tests/mock/test_update_server.py` 两处集合断言纳入
+  `sha256` 并断言等于 `fake_package_digest()`；补 `test_external_download_url_carries_no_sha256`
+  （空摘要分支）与 `test_artifact_sha256_knob_overrides_the_manifest_digest`。
+- **P2**：`client.py::_parse_response` 对 `version` 复用 `_is_strict_semver`、
+  新增 `_is_http_url` 限定 `artifact.url` scheme；`test_client.py` 的
+  `test_silent_branches_return_none` 参数化新增 `absolute-path-version`、
+  `traversal-version`、`non-http-artifact-url` 三条。
+- **P4**：POSIX fake 分支 `mkdir -p "$(dirname …)"`，shape 断言补引号形态。
+- **P5**：两平台摘要复验挪到解包前；shape 断言补 `index(校验) < index(解包)`。
+- **P6**：~~改括号写法~~——实测本项目钉住的 ruff format（target
+  `py314`）会把 `except (A, B):` 反向归一化为 PEP 758 风格
+  `except A, B:`，括注改动无法保持（`ruff format --check` 全绿证明现形态
+  即项目规范格式）。结论：该风格是工具链既有选择，不属本批缺陷，维持
+  现状并在此留痕；如需强制括号风格，需单独裁决是否调整 formatter 配置
+  （超出本批范围）。
+- **P3**：风险留痕（后端 `artifact.sha256` 是否下发），**待责任人裁决**，
+  客户端维持现状。
+
+命令与结果（R8）——**门禁清单自此包含 `aixcoding/tests/mock`**（P1 漏网
+的直接原因即旧清单未覆盖该目录）：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock -q` →
+  **182 passed, 2 skipped**（auto_update 93 / mock 89）
+- `uv run pytest tests/app/aixcoding -q` → 目录不存在（评审命令中的该路径
+  为惯用写法，本批无此目录）
+- `uv run ruff check` / `ruff format --check`（update 两目录 + tests 两目录 +
+  mock server）→ All checks passed! / 18 files already formatted
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32}
+  src/chrys` → All checks passed! ×3
+- `gen_customizations.py --strict` → 130/205/22 design(s)/24 retired/0
+- `check_docs.py --closure` → OK；`check_r2_diff.py --base HEAD` → OK
+  （upstream_changed=0）
+
+遗留：
+
+- **P3 已裁决**（2026-12-04，见下节）：后端不下发摘要 → 支持整体退役；
+- Windows 实机复现验收（修订二十二遗留）不变。
+
+### 2026-12-04 修订二十四：`artifact.sha256` 支持退役
+
+范围：责任人裁决「真实接口没看到返回，去掉」。改动——
+`client.py`（`AppUpdate.sha256` 与解析删除；P2 的 version/url 严格校验
+保留）、`flow.py`（校验分支、`_sha256_matches`、`_drop_package`、
+校验失败文案删除；复用判定退化为版本匹配 + 文件存在；meta 不记摘要）、
+`runner.py`（`expected_sha256` 参数与两平台复验块删除；其余保持）、
+`mock/update/server.py`（manifest 不再带 `artifact.sha256`、
+`artifact_sha256` 旋钮与 `fake_package_digest()` 删除；假包路由保留）、
+四处测试同步（删摘要用例、改「无摘要步骤」断言）。
+
+命令与结果（R8）：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock -q` →
+  **174 passed, 2 skipped**
+- `uv run ruff check` / `ruff format --check`（update 两目录 + tests 两目录 +
+  mock server）→ All checks passed! / 18 files left unchanged
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32}
+  src/chrys` → All checks passed! ×3
+- `gen_customizations.py --strict` → 130/205/22/24/0；`check_docs.py
+  --closure` → OK；`check_r2_diff.py --base HEAD` → OK（upstream_changed=0）
+- 残留 grep：代码内 `sha256` 仅剩 client 注释一句（说明字段不在契约内）与
+  无关的 `catalog.py` 指纹
+- 本地全链路演示（`/tmp/aixcoding_update_demo.py`，PYTHONPATH=repo root）
+  实跑通过：检查（manifest 无摘要）→ 下载假包 → wrapper 本地包安装
+  （`install` 桩执行、重启标记生成、零 tally）→ FAKE_INSTALL 分支跳过安装
+  并写标记
+
+**残余风险（责任人明示接受，登记于 design 修订二十四）**：更新包无内容
+完整性校验、检查与下载均为明文 HTTP。
+
+### 2026-12-04 第二轮评审 N1/N2 处置
+
+范围：第二轮评审（2026-12-04 13:32）确认 P1-P6 全部闭环、可直接提交；
+新发现 N1（缓存回退确认后零反馈）、N2（`package.json` 文件名碰撞），本次
+顺手关闭（design 修订二十五）：
+
+- `flow.py`：`_confirm_update` 的「无 URL 且无已下载包」分支新增
+  `_NO_PACKAGE_NOTICE` 通知（不再静默）；`_safe_url_basename` 保留名单
+  加入 `_PACKAGE_META_NAME`。
+- `test_flow.py`：+2 用例（缓存回退确认后的通知链路；保留名单单元断言）。
+
+命令与结果（R8）：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock -q` →
+  **176 passed, 2 skipped**（+2）
+- `uv run ruff check` / `ruff format`（flow.py、test_flow.py）→
+  All checks passed! / unchanged
+- `generate/check_docs/check_r2_diff` 按既有清单复跑 → 全过（见下条终验）
+
+评审提及的 `ty` 单条诊断（`demo-workflow.py` 的 `chrys.workflows` 导入）
+经复核为评审沙箱环境解析问题，不在本批文件内；本机三平台 `ty` 仍全绿。
+
+### 2026-12-07 修订三十二处置（去失败闸、统一跳过判定、可见日志）
+
+> 标题原写作「修订三十二/三十三处置」，是把同期一处**已撤回的临时方案**误记成了
+> 修订三十三；修订三十三是随后的原生安装器改造（见本节之后的「修订三十三处置」），
+> 与失败闸/跳过判定无关。此处按实际内容更正标题。
+
+**范围**：`aixcoding-update.json` 成为唯一状态文件；D2（`update-failures` /
+`update-skip-today` / 阈值门）整体退役，wrapper 不再写任何计数；每次启动必发一次
+真实检查；新鲜应答与缓存回退共用同一条显示判定（`latest` 非空、≠ 运行版本、
+≠ `skipped_version`）——顺带修掉"新鲜 200 应答不比对 `skipped_version`，同一版本
+每次启动重复弹框"的缺陷；每次检查在 `aixcoding.update` 主通道写两条 INFO
+（请求 URL / 结果与候选），headers 与响应 body 仍只在 detail 卷。
+**SOURCE 门按责任人裁决保持不变**：源码 checkout 必须 `AIXCODING_UPDATE_FORCE=1`
+才自动检查/升级。
+> 2026-12-07 更正（编号口径）：本节末段原写「修订三十三被撤回，未落代码」，
+> 指的是**同期提出过、后被撤回的"放开/去掉 SOURCE 门"临时方案**（该方案未获
+> 修订号、未落任何代码）；**修订三十三是随后的原生安装器改造，已实现并落地**
+> （见下节「修订三十三处置」），与 SOURCE 门无关。两事不要混读。
+
+**命令与结果（R8）**：
+
+- `uv run ruff check src/ aixcoding/` → All checks passed!
+- `uv run ruff format --check src/ aixcoding/` → 1657 files already formatted
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32} src/chrys`
+  → 三平台均 All checks passed!
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/logging_coverage -n0 -q`
+  → **118 passed**
+- 顺手修掉 logging_coverage 一条陈旧用例：`start_update_and_exit` 自修订二十一
+  起要求 keyword-only 的 `package_path`，该用例一直红，现补传 `package_path`/`version`。
+- `uv run python aixcoding/tools/verify.py --smart --paths <本批 10 个文件>`
+  → 上游 **13794 passed, 9 skipped, 1 failed**；fork **1135 passed, 47 skipped, 6 failed**。
+  两条失败均为环境项、与本批无关：
+  - `tests/app/tui/screens/main/test_diff_preview_counting.py::test_exit_does_not_join_a_running_count`
+    —— 8 并行下子进程探针超 15s 预算；单跑（`-n0`）13.6s 通过；
+  - `aixcoding/tests/telemetry/test_binary_cd.py` 6 个参数化用例 —— 需要 GNU
+    `sha256sum`，本机未安装（`which sha256sum` 为空，报
+    `bash: sha256sum: command not found`）。
+
+### 2026-12-07 评审意见处置（1 边界裁决 + 4 文档准确性）
+
+**边界 1｜`forceUpgrade` 与 `skipped_version` 的优先级**：责任人 2026-12-07 更正
+裁决为 **force 优先**（取代同日先前"skip 优先"的临时口径）——同一版本先被跳过、
+后被服务端标 `forceUpgrade` 时，强更框照旧弹出（仅"立即更新"、不可取消），
+`skipped_version` 保留但不生效；强更框没有"跳过"按钮，不会自我重新武装；运行版本
+等于候选版本（服务端脏数据）时仍不弹。实现：`_should_ask` 在 `latest` 判定后加
+`if state.force_upgrade: return True`。锁定用例：`test_force_upgrade_overrides_a_skip`
+（流程级，断言强更变体再次弹出且 skip 记录保留）与 `test_should_ask_rules`
+（规则级，含"force + skipped → True"与"force + 等于运行版本 → False"）。
+文档同步：design 修订三十二 ③、requirements Q5 补裁、manual-testing §4。
+
+**文档准确性 2/3/4/5**：
+
+- `manual-testing.md` §4 状态规则：改为"`latest` 非空、且 ≠ 运行版本、且
+  ≠ `skipped_version` 时才弹框"（原句逻辑写反）。
+- `design.md` 修订三十二 ②：`[diagnostics.logging] panel = true` →
+  `[logging] panel = true`（真实解析见 `diagnostics/config.py`，与本批
+  `manual-testing.md` §6 口径一致）。
+- `manual-testing.md` §2 标题"四道门"→"五道门"（列表实为 5 条）。
+- `design.md` 修订三十二 ②：收紧为"请求行每次必有；结果行只覆盖 200/204/304，
+  失败分支为请求行 + WARNING、无结果行"，与 `client.py` 实现一致。
+
+**命令与结果（R8）**：
+
+- `uv run ruff check src/ aixcoding/` → All checks passed!
+- `uv run ruff format --check src/ aixcoding/` → 1657 files already formatted
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/logging_coverage -n0 -q`
+  → **119 passed**（+1：`test_force_upgrade_overrides_a_skip`）
+- `uv run python aixcoding/tools/verify.py --custom-full`
+  → **1136 passed, 47 skipped, 6 failed**；6 条失败仍全部是
+  `aixcoding/tests/telemetry/test_binary_cd.py` 需要 GNU `sha256sum`
+  （本机未安装，`bash: sha256sum: command not found`）的环境项，与本批无关。
+
+### 2026-12-07 修订三十三处置（更新包改为原生安装程序）
+
+**范围**：真实制品改为平台原生安装包（`.exe`/`.pkg`/`.deb`），包内不再有
+`aixcoding-cli` 入口与 `install` 子命令；OS 安装器自身要求安装时无运行中实例。
+wrapper 由"解压 → 包内 install → 新窗口重启"改为"等父进程退出 → **模拟双击**
+启动安装程序"，`relaunch_argv`/`install_log_path`/`-s` 会话恢复/失败 tally
+全部删除；`clientType` 改 `cli_v2` 并加 artifact 平台/架构不符拦截；就绪弹框
+文案改为"启动安装程序，向导可能提示管理员权限或未知发布者，安装完成后重新
+打开 AIxCoding"。
+
+**命令与结果（R8）**：
+
+- `uv run pytest aixcoding/tests/auto_update -n0 -q` → **85 passed**
+  （`test_runner.py` 按新契约整体重写；旧文件对 `install_log_path`/
+  `relaunch_argv` 的引用已无法导入）
+- `uv run pytest aixcoding/tests/mock -n0 -q` → **87 passed, 2 skipped**
+- `uv run ruff check` / `uv run ruff format --check`（本批改动面）→ 全绿
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32} src/chrys`
+  → 三平台全绿
+- `uv run python scripts/chrys_test.py --smart --paths <本批 9 个文件>` →
+  **tests 13795 passed / 9 skipped、architecture 325 passed**（PASSED）
+
+### 2026-12-07 修订三十四处置（所有平台统一 zip，客户端解压后启动）
+
+**范围**：后端 200 应答的 `artifact.url` 在所有平台都返回 zip（示例
+`release-installers-linux-aarch64-v0.35.4.zip`），平台安装程序在包内。客户端
+新增：`_package_problem`（只收 `.zip`、≥1024 字节、`PK\x03\x04`、包内至少含一个
+`.exe`/`.msi`/`.pkg`/`.deb`/`.rpm` 成员，显式排除 `aixcoding-cli.exe`）、
+`_unpack_installer`（下载线程内解压到 `unpacked/`，拒绝 `..`/盘符/symlink 成员，
+返回最浅安装程序）、复用再校验（每次启动重跑校验并核对 `installer`，失败删
+zip + `package.json` + `unpacked/` 后重新下载）。`package.json` 新增 `installer`
+字段（`as_posix()` 相对路径）。wrapper 不变：仍是等待 → 模拟双击。
+
+**评审处置（两轮）**：必修 1＝`logging_coverage` 用例按新签名调用
+`start_update_and_exit(config_dir, exit_app, *, package_path=…, version=…)`；
+必修 2＝缓存复用绕过校验（上段已堵）；第三轮必修＝mock 默认假包用
+`ZIP_DEFLATED` 把 4 KiB 零字节压成 219 字节、被 1024 字节下限拒收 —— 改
+`ZIP_STORED`，并新增跨模块断言（`server._fake_release_zip` 的字节直接喂
+`_package_problem` 为 `None`、`_unpack_installer` 解出 `.deb`）。低优先项：
+`_safe_url_basename` 注释措辞、Windows fake-install 补 `CreateDirectory`、
+元数据 `installer` 改用规范化成员拼接、design.md 重复句删除。
+
+**命令与结果（R8）**：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock aixcoding/tests/logging_coverage -n0 -q`
+  → **208 passed, 2 skipped**（auto_update 92；mock + logging_coverage 116）
+- `uv run ruff check` / `uv run ruff format --check`（21 个文件）→ All checks
+  passed! / already formatted
+- `uv run ty check --error-on-warning --python-platform {darwin,linux,win32} src/chrys`
+  → 三平台 All checks passed!
+- `uv run python aixcoding/tools/check_docs.py` → OK
+- `uv run python scripts/chrys_test.py --smart --paths <本批 11 个文件>` →
+  **tests 13795 passed / 9 skipped、architecture 325 passed**（PASSED）
+- 残余风险不变：明文 HTTP + 无内容摘要校验（责任人明示接受，修订二十四）；
+  真实性依赖平台签名（Authenticode / Developer ID / dpkg）。未知
+  `artifact.platform`/`architecture` 值仍放行（记录于 design 修订三十四⑪）。
+
+### 2026-12-09 PR #166 评审处置（design 修订三十五）
+
+**改动面**：`client.py`（`CheckOutcome` / `CheckResult`，204 与失败分离）、`flow.py`
+（缓存按结果分支、设备名拒绝、复用检查移入 `asyncio.to_thread`）、
+`service/aixcoding/update/__init__.py`（导出）、`app/aixcoding/update/__init__.py` 与
+`runner.py` 与 `mock/update/server.py`（docstring / 注释）。
+
+**新增用例**：B1 四条（204 清缓存候选、204 清强更、SKIPPED 不读不清、204 保留
+`skipped_version`）、F1 两条（未知 platform / architecture 放行）、F5 三条（成员路径、
+URL basename、解压路径拒绝设备名）；`test_client.py` 断言改按 `CheckOutcome` 判定。
+
+**命令与结果（R8）**：
+
+- `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock aixcoding/tests/logging_coverage -q`
+  → **218 passed, 2 skipped**（macOS；Windows 的差异来自平台 skipif，评审在 Windows
+  观察到 7 skipped，属同一批 POSIX e2e 与 model-catalog 平台用例）
+- `uv run ruff check` / `uv run ruff format --check`（9 个文件）→ All checks passed! /
+  already formatted
+- `uv run python scripts/chrys_test.py --smart --paths <本批 9 个文件>` →
+  tests 13795 passed / 9 skipped、architecture 324 passed（PASSED）
+- 责任人裁决（2026-12-09，design 修订三十五⑧）：**B3 撤销**「安装完成后自动打开」
+  （原文「现在不需要自动打开，因为流程被阻断，目前没法自动」）；**F2 维持现状**，gate
+  只拦 `SOURCE`（原文「现在默认就是升级使用原生方式」），`uv`/`pip`/`pipx` 的错配登记为
+  已知限制、不加 `InstallFlavor` 档位
+- **B2 实施（同日）**：Windows wrapper 改为 `-EncodedCommand`（base64(UTF-16LE)，argv
+  全 ASCII）+ `WriteConsoleW`（忽略控制台代码页，重定向/受限环境回退 `[Console]`）；
+  五条用户可见文案保持中文（ADR-0010；中途的英文方案已由第二轮评审 N1 撤销，design 修订
+  三十五⑪→⑬），`test_runner.py` 的 Windows 用例改为解码脚本后断言，新增
+  `test_wrapper_messages_are_chinese` 钉住中文单语。真实控制台渲染无法在 CI 复现；
+  `test-plan.md` 第 8 项曾因无 936 实机由**责任人 2026-12-09 裁决跳过**（原文「这个我没有，
+  跳过」，design 修订三十五⑫）；第二轮评审在代码页 936 的真机上实测：三条路径退出码正确，
+  五条中文文案、中文路径行、系统中文异常消息均可读，上轮乱码消失（design 修订三十五⑬），
+  该缺口关闭（证据来自评审方实测，责任人本人未跑）
+- **N2/N3/N4 实施（同日，design 修订三十五⑭）**：wrapper 启动握手——脚本第一句写
+  `<config_dir>/update-wrapper-started`（Windows 报到只用 cmdlet），`start_update_and_exit`
+  先删旧标记再 spawn，标记出现才 `exit_app()`，报到前退出或 10 秒（
+  `WRAPPER_STARTED_TIMEOUT_SECONDS`）内未报到则终止 wrapper、返回 False；脚本首行
+  `$ProgressPreference = 'SilentlyContinue'`（N3）；缺包 / 启动失败报告合并为一次
+  `Write-UpdateMessage` 并统一走 stderr（N4）。新增 7 条用例（见 `test-plan.md` 同日补记）
+- **R13 ③ 类豁免新增（责任人 2026-12-09 批准）**：`test_runner.py` 新增 `_NEEDS_POWERSHELL`
+  （`skipif(not WIN32)`）及两条真 PowerShell 5.1 e2e（握手、stderr 无 `#< CLIXML`）；
+  理由与已尝试的正当路径见 design 修订三十五⑭
+- 命令与结果（修订三十五⑭ 后复跑，macOS）：
+  - `uv run pytest aixcoding/tests/auto_update aixcoding/tests/mock aixcoding/tests/logging_coverage -q`
+    → **223 passed, 4 skipped**（2 条跳过为新增的 Windows-only 用例，2 条为 model-catalog
+    平台用例）
+  - `uv run ruff format` / `uv run ruff check`（本轮 3 个文件）→ All checks passed!
+  - `uv run ty check --error-on-warning --python-platform {darwin,linux,win32} src/chrys`
+    → 三平台 All checks passed!
+  - **未验证**：Windows 真机上的握手与 `#< CLIXML` 两项——开发机无 `pwsh`，Windows 脚本
+    除结构断言外只有两条尚未真实执行过的 Windows-only e2e（首次执行将是 Windows CI）；
+    ⑬ 形态的 936 真机证据早于本次改动，不能沿用于 ⑭
+- **F3 裁决（同日，A 方案）**：接受明文 HTTP + 零内容校验 + 执行 OS 安装器（原文「都是在内网，
+  外部人员访问不了」「这个保护也不是必须的」）；残余风险与重议条件见 design 修订三十五⑩
+- 未在本轮改动内：F4/F6/F8（既有登记）

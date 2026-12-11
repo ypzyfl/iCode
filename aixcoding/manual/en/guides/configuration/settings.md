@@ -4,7 +4,7 @@ AIxCoding-CLI settings control the interface appearance, default agent, sessions
 
 To edit `settings.yaml` directly or configure settings through environment variables, see the [AIxCoding-CLI settings file reference](../../reference/settings.md) for file locations, settings keys, and source precedence.
 
-## Settings dialog
+## 1. Settings dialog
 
 ### Open the Settings dialog
 
@@ -22,9 +22,9 @@ You can also open a tab directly with `/settings <tab>`:
 | --- | --- | --- |
 | General | `general` | Appearance, input and updates |
 | Models & Agents | `models` | Default agent, model roles, and request retries |
-| Safety | `safety` | Approval, project trust, credentials, diagnostics, and telemetry |
+| Safety | `safety` | Approval, working directory trust, credentials, diagnostics, and telemetry |
 | Sessions | `sessions` | Session titles, storage, and rollback snapshots |
-| Tools | `tools` | File search, images, web tools, agent questions, tool detail display, and workspace notices |
+| Tools | `tools` | File search, images, web tools, agent questions, and workspace notices |
 | Notifications | `notifications` | Notification toggles, delivery methods, and events |
 
 For example, enter `/settings safety` to open the **Safety** tab directly.
@@ -44,7 +44,7 @@ The status message at the bottom right of the Settings dialog explains when chan
 
 The "Takes effect" column in the following tables describes each setting's usual behavior.
 
-## Settings
+## 2. Settings
 
 ### General
 
@@ -59,9 +59,6 @@ The "Takes effect" column in the following tables describes each setting's usual
 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
-| Expand thinking by default | Disabled by default (`ui.chat.show_thinking`). When enabled, new thinking is expanded above the reply while the model writes it, when the model service returns it as readable text. When disabled, the folded row shows the estimated token count for that thinking and, once enough text has arrived, the speed in tokens per second. Either way, it folds to one line showing how the thinking begins once the model moves on to a tool call or its reply. You can click it at any time to read it in full. Thinking the service returns only in encrypted form is never shown. Thinking already in the conversation keeps its state when you change this. | Immediately |
-| Expand tool details by default | Disabled by default (`ui.chat.tool_groups_expanded`). When enabled, new tool groups are expanded by default. When disabled, they are collapsed and show only a summary and the current operation. You can click a tool group at any time to expand its details. | Immediately |
-| Automatically fold completed turns | Enabled by default (`ui.chat.fold_finished_turns`). After a successful reply, folds thinking, tool calls and intermediate replies under a header that counts the tool calls by kind, such as `12 tool calls: 8 reads · 4 commands`, or **Activity** when there were no tools. User messages, including mid-turn additions, and the final reply remain visible. Click the header to toggle one section, or type `/fold` to collapse or expand activity sections, tool groups, thinking and text between tool calls with the keyboard. Errors, interruptions and the last turn recovered after a crash stay visible; a turn without a visible final reply is not automatically folded. Existing folds keep your choice. | Future completed turns and sessions you open afterwards |
 | Full-color images | Enabled by default (`ui.chat.image_graphics`). In Ghostty, kitty and iTerm2 3.7.5 or later, images in the conversation, such as attached screenshots and images that tools return, are shown in full color at the terminal's own resolution; in WezTerm, VS Code and Windows Terminal 1.22 or later, at 10 by 20 pixels to a character cell. VS Code shows them only with `terminal.integrated.enableImages` on and GPU acceleration (`terminal.integrated.gpuAcceleration`) not turned off. Over SSH, Ghostty, kitty and iTerm2 show them in full color too when `COLORTERM=truecolor` is set on the remote host, for example in its shell profile. To tell which terminal it runs in, AIxCoding-CLI asks the terminal as it starts; a terminal that never answers delays the start by up to a second and a half. In other terminals, inside tmux, screen or Zellij, or with this setting off, images are drawn with colored blocks, two pixels to a character cell. In WezTerm, VS Code and Windows Terminal, an image shows as colored blocks while the conversation scrolls and sharpens once it stops. If images still show as blocks in Windows Terminal, start AIxCoding-CLI from a Windows Terminal tab rather than from a console window that Windows opened in Windows Terminal. | After restart |
 
 #### Input
@@ -93,7 +90,7 @@ This tab selects existing agent or model profiles; it does not edit them. For th
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
 | Session title model | Defaults to "Use active model". Used only when [Auto-generate session titles](#sessions) is enabled. | On close |
-| Approval judge model | Defaults to "Use active model". Used only in [automatic approval mode](./approval.md#understand-the-three-approval-modes). | On close |
+| Approval judge model | Defaults to "Use active model". Used only in [automatic approval mode](./approval.md#1-understand-the-three-approval-modes). | On close |
 | Buddy model | Defaults to "Use active model". Used for the Buddy companion feature. Lists the same model profiles as the other model roles; Buddy then uses that profile's own provider, address and model. | On close |
 
 #### LLM
@@ -108,20 +105,22 @@ This tab selects existing agent or model profiles; it does not edit them. For th
 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
-| Default approval mode | Sets the default approval mode for the next AIxCoding-CLI launch; it does not affect the current session. Only `manual` and `auto` are offered; to bypass approval in the current session, use `/approval bypass`. For switching the current session's mode and the differences between modes, see [Configure approval modes](./approval.md). | Saved immediately; applies at the next launch |
-| Automatic review strategy | **Direct review** (default) lets the model judge the action as a whole. **Individual risk checks** ask you to confirm detected risks such as file deletion or code publication. Used only in automatic mode. See [Choose how automatic review works](./approval.md#choose-how-automatic-review-works). | After closing Settings |
+| Default approval mode | Sets the default approval mode for the next AIxCoding-CLI launch; it does not affect the current session. Only `manual` and `auto` are offered; `/approval bypass` switches the current session to bypass and saves it as the default for the next launch. For switching the current session's mode and the differences between modes, see [Configure approval modes](./approval.md). | Saved immediately; applies at the next launch |
+| Automatic review strategy | **Direct review** (default) lets the model judge the action as a whole. **Individual risk checks** ask you to confirm detected risks such as file deletion or code publication. Used only in automatic mode. See [Choose how automatic review works](./approval.md#3-choose-how-automatic-review-works). | After closing Settings |
 | Human approval timeout (seconds) | Defaults to `0` (no timeout); positive values set a deadline in seconds. Negative values are adjusted to `0`. Applies to TUI human approvals; a timeout rejects the call. | After restarting AIxCoding-CLI |
-| Show the approval dialog only when Auto-Review flags a call | On by default. In automatic mode, no dialog opens while the approval judge model evaluates a call, and calls it judges safe run without one; the dialog opens only for flagged calls or when evaluation fails. When disabled, the dialog opens at once and shows **Evaluating**, so you can decide before evaluation finishes. Requests already waiting keep the behavior they started with. See [Handle approval requests in the TUI](./approval.md#handle-approval-requests-in-the-tui). | Immediately |
+| Show the approval dialog only when Auto-Review flags a call | On by default. In automatic mode, no dialog opens while the approval judge model evaluates a call, and calls it judges safe run without one; the dialog opens only for flagged calls or when evaluation fails. When disabled, the dialog opens at once and shows **Evaluating**, so you can decide before evaluation finishes. Requests already waiting keep the behavior they started with. See [Handle approval requests in the TUI](./approval.md#4-handle-approval-requests-in-the-tui). | Immediately |
 
-#### Project trust
+#### Working directory trust
 
-Project settings, hooks, and skills come with the repository you open, so all three are off by default. When the working directory has any of them that are not loaded, AIxCoding-CLI shows a notice naming the setting to turn on.
+These user-level switches control what AIxCoding-CLI loads from each session’s primary working directory. All three are off by default. When a switch keeps a source unloaded, AIxCoding-CLI shows a notice identifying the switch.
+
+If AIxCoding-CLI cannot save a backup during upgrade, it leaves the older trust keys in place and reads them at startup. The notification, theme, and Buddy settings can still be upgraded. If the older and renamed keys for a switch disagree, AIxCoding-CLI turns the switch off and names it in a warning.
 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
-| Load project settings | Reads `.chrys/settings.yaml` in the current working directory and applies its project settings, such as request retries, automatic session titles, and working directory notices. See [Project-level settings](../../reference/settings.md#project-level-settings) for allowed keys and override restrictions. | On close |
-| Load project hooks | Controls whether AIxCoding-CLI loads hooks from `.chrys/hooks` in the current working directory; it does not affect user-level hooks. To create and validate hooks, see [Configure and write hooks](../extensions/hooks.md). For the complete configuration fields, see the [Hooks configuration reference](../../reference/hooks.md). | On close |
-| Load project skills | Controls whether AIxCoding-CLI loads skills from `.agents/skills` in the current working directory; it does not affect your own skills directories. See [Install and use skills](../extensions/skills.md). | On close |
+| Load working directory settings | Reads `.chrys/settings.yaml` in the current working directory and applies supported settings such as request retries, automatic session titles, and working directory notices. See [Working-directory settings](../../reference/settings.md#5-working-directory-settings) for allowed keys and override restrictions. | On close |
+| Load working directory hooks | Controls whether AIxCoding-CLI loads hooks from `.chrys/hooks` in the current working directory; it does not affect user-level hooks. To create and validate hooks, see [Configure and write hooks](../extensions/hooks.md). For the complete configuration fields, see the [Hooks configuration reference](../../reference/hooks.md). | On close |
+| Load working directory skills | Controls whether AIxCoding-CLI loads skills from `.agents/skills` in the current working directory; it does not affect your own skills directories. See [Install and use skills](../extensions/skills.md). | On close |
 
 #### Credentials
 
@@ -133,7 +132,7 @@ Project settings, hooks, and skills come with the repository you open, so all th
 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
-| Capture raw model HTTP requests | Records model requests and responses for troubleshooting. **Logs may contain API keys, complete prompts, and model responses in plain text.** Enable this only while troubleshooting and protect the log files. When finished, turn it off promptly and restart AIxCoding-CLI. The log file, `llm_raw_http.jsonl`, is stored in the current session folder; see [Find the session ID and storage location](../daily-use/sessions.md#find-the-session-id-and-storage-location). | After restart |
+| Capture raw model HTTP requests | Records model requests and responses for troubleshooting. **Logs may contain API keys, complete prompts, and model responses in plain text.** Enable this only while troubleshooting and protect the log files. When finished, turn it off promptly and restart AIxCoding-CLI. The log file, `llm_raw_http.jsonl`, is stored in the current session folder; see [Find the session ID and storage location](../daily-use/sessions.md#8-find-the-session-id-and-storage-location). | After restart |
 
 After enabling raw capture, fully quit and restart AIxCoding-CLI, resume the affected session, and send a request. The log is created when that request is sent; enabling the checkbox does not capture requests from the current process.
 
@@ -158,13 +157,13 @@ Ordinary 500/502/503 errors remain retryable. A 403 without content-filter evide
 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
-| Auto-generate session titles | Makes additional model requests to generate titles based on the conversation. **Once you set a session title manually, AIxCoding-CLI stops updating that session's title automatically.** To set or clear a manual title, see [Change a session title](../daily-use/sessions.md#change-the-session-title). | On close |
+| Auto-generate session titles | Makes additional model requests to generate titles based on the conversation. **Once you set a session title manually, AIxCoding-CLI stops updating that session's title automatically.** To set or clear a manual title, see [Change a session title](../daily-use/sessions.md#2-change-the-session-title). | On close |
 
 #### Location
 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
-| Session storage root | Determines where AIxCoding-CLI saves sessions. Leave blank to use the default location; sessions are stored in the root's `sessions` subdirectory. "In use" shows the `sessions` directory used by the current launch. After changing the root, restart AIxCoding-CLI to use the new location; until then, sessions continue to be saved in the directory shown under "In use". **After restart, new sessions are saved in the new directory, but existing session files are not moved automatically.** To continue using existing sessions at the new location, see [Migrate session storage](../daily-use/sessions.md#migrate-session-storage). | After restart |
+| Session storage root | Determines where AIxCoding-CLI saves sessions. Leave blank to use the default location; sessions are stored in the root's `sessions` subdirectory. "In use" shows the `sessions` directory used by the current launch. After changing the root, restart AIxCoding-CLI to use the new location; until then, sessions continue to be saved in the directory shown under "In use". **After restart, new sessions are saved in the new directory, but existing session files are not moved automatically.** To continue using existing sessions at the new location, see [Migrate session storage](../daily-use/sessions.md#9-migrate-session-storage). | After restart |
 
 #### Rollback
 
@@ -188,11 +187,11 @@ Ordinary 500/502/503 errors remain retryable. A 403 without content-filter evide
 
 #### Web search
 
-These settings apply to agents that include the web tools, which are off by default. See [Configure web tools](./web-tools.md). An agent profile that sets its own mode, result count, or timeout overrides these values for that agent. Project settings cannot change them.
+These settings apply to agents that include the web tools, which are off by default. See [Configure web tools](./web-tools.md). An agent profile that sets its own mode, result count, or timeout overrides these values for that agent. Working directory settings cannot change them.
 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
-| Web search mode | `auto` (default) lets agents that include web search use it. An agent that configures no search provider sends its queries to Exa's public search endpoint, a third-party service; see [Where web requests go](./web-tools.md#where-web-requests-go). `off` turns web search off. An agent profile that sets its own mode uses that mode instead. | On close |
+| Web search mode | `auto` (default) lets agents that include web search use it. An agent that configures no search provider sends its queries to Exa's public search endpoint, a third-party service; see [Where web requests go](./web-tools.md#2-where-web-requests-go). `off` turns web search off. An agent profile that sets its own mode uses that mode instead. | On close |
 | Results per web search | Number of results a search returns when the agent does not ask for a number, from 1 to 20. The default is 8. | On close |
 | Web fetch mode | `on` (default) lets agents that include web fetch read pages by URL. `off` turns web fetch off. An agent profile that sets its own mode uses that mode instead. | On close |
 | Web proxy URL | An `http://` or `https://` proxy used only by web tools, without credentials or a path. Leave blank to connect directly. Web tools ignore proxy environment variables such as `HTTP_PROXY`. | On close |
@@ -240,3 +239,5 @@ Values are checked with the same rules the web tools use before they are saved, 
 | Agent needs input | Controls whether a notification is triggered when the agent needs input. | Immediately |
 | Agent finished | Controls whether a notification is triggered when the agent finishes a task. | Immediately |
 | Agent error | Controls whether a notification is triggered when the agent encounters an error. | Immediately |
+
+---

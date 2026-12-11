@@ -4,7 +4,7 @@ When the AIxCoding-CLI terminal interface runs inside a terminal that speaks the
 
 This works automatically. There is nothing to enable and no configuration: as soon as AIxCoding-CLI starts, it begins reporting, and it keeps the terminal's picture current through every turn.
 
-## What AIxCoding-CLI reports
+## 1. What AIxCoding-CLI reports
 
 | AIxCoding-CLI moment | Reported state |
 | --- | --- |
@@ -20,10 +20,12 @@ While several decisions are pending at once — two approvals, an approval plus 
 
 When you continue an interrupted turn, reporting returns to `working` as soon as the retry takes over, even while the previous turn is finishing cancellation. Creating or restoring a chat or workflow session, or switching between chat and workflow mode, clears the previous result.
 
-## Where it shows up
+## 2. Where it shows up
 
 Terminals that implement the protocol decide how to present it; check your terminal's documentation for whether it consumes OSC 7501 and what it does with the reports. Terminals that do not know the protocol ignore it completely, so AIxCoding-CLI's reporting never disturbs them. If you run AIxCoding-CLI inside a terminal multiplexer, the multiplexer is the terminal AIxCoding-CLI reports to — the status only reaches your outer terminal if the multiplexer passes the protocol through.
 
 What AIxCoding-CLI sends is the state, the stable program identifier `AIxCoding-CLI` (`app=AIxCoding-CLI`), and, where noted above, a short single line of text (a tool name, a question, the opening of a reply or an error). When you quit AIxCoding-CLI, it reports `idle` one last time: quitting is taken as having seen the result, so a finished run does not keep notifying after you left. This also applies when you quit with a workflow error dialog still open.
 
 Reporting is enabled only in the native TUI, including its chat and workflow modes. Browser sessions (`aixcoding-cli serve`) and headless commands (`aixcoding-cli run` and `aixcoding-cli workflow run`) do not send OSC 7501 reports.
+
+---

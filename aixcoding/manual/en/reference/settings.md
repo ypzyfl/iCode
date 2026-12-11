@@ -1,21 +1,19 @@
 # AIxCoding-CLI settings file reference
 
-`settings.yaml` stores AIxCoding-CLI interface preferences, the default agent, and session and tool settings. This page lists common settings by purpose and explains file locations and format, how to write values, precedence when multiple sources are present, and which settings project files can override.
+`settings.yaml` stores AIxCoding-CLI interface preferences, the default agent, and session and tool settings. This page lists common settings by purpose and explains file locations and format, how to write values, precedence when multiple sources are present, and which settings working directory files can override.
 
 For steps to change settings in the terminal user interface (TUI) and when those changes take effect, see [Configure AIxCoding-CLI settings](../guides/configuration/settings.md).
 
-## Inspect enterprise telemetry requests
-
-Start iCode with `AIXCODING_TELEMETRY_LOG_PAYLOAD=1` to capture independent enterprise telemetry POSTs. In the terminal UI, open **F6 → aixcoding → Telemetry reports**. Select a request and use **Copy report** to copy the full JSON. Each record includes the URL, endpoint, peer IP and port when available, request body, HTTP status or failure type, and elapsed time.
-
-The same records are written to `aixcoding-logs/aixcoding.detail.log` in the iCode configuration directory. Request fields retain their original values, including any tool input or code in the payload. Authentication headers are excluded. Remove the environment variable before starting iCode to turn capture off.
-
-## File locations and format
+## 1. File locations and format
 
 | Configuration source | macOS / Linux | Windows | Purpose |
 | --- | --- | --- | --- |
 | User settings | `~/.chrys/settings.yaml` | `%APPDATA%\chrys\settings.yaml` | Store personal settings; the TUI Settings dialog writes to this file |
-| Project settings | `.chrys/settings.yaml` in the working directory | Same as macOS / Linux | Override some settings for that working directory; not loaded by default |
+| Working directory settings | `.chrys/settings.yaml` in the working directory | Same as macOS / Linux | Override some settings for that working directory; not loaded by default |
+
+Quit all running AIxCoding-CLI instances before upgrading. AIxCoding-CLI rewrites old names in settings, approval files, and workflow records once, keeping the originals in `<config_dir>/backups/<version>/`. Older versions cannot use rewritten data or data saved in the new format, including pending hook jobs and workflows continued after upgrading. To keep the option of going back, back up the entire configuration directory and any session directory stored elsewhere. Restore files from `backups/<version>/` to their original locations. Restore `backups/<version>/sessions/` to your actual session directory, the `sessions/` subdirectory of `storage.session_root_dir` if set. A `.<sha256>` suffix marks another original of the same file, backed up later. Use the copy without a suffix by default.
+
+This backup also keeps the original `settings.yaml` when AIxCoding-CLI imports old notification preferences or updates a retired theme or buddy model setting. If the backup cannot be written, AIxCoding-CLI leaves the original settings in place.
 
 AIxCoding-CLI looks for `.chrys/settings.yaml` only in the current session's working directory. It does not search parent directories or subdirectories.
 
@@ -35,11 +33,11 @@ After editing settings manually, save the file and run `/reload` while the TUI i
 
 The same reload scans the agent and model profile directories. A newly added model can be selected in the same edit. If an existing profile file is invalid, AIxCoding-CLI keeps its last loaded definition and names the file. If you rename an agent, AIxCoding-CLI moves its file to match the new name after the replacement builds successfully. It also fills in missing agent IDs and removes references to the retired Plan agent when appropriate. If you add or remove a same-name override for the active built-in agent, `/reload` keeps that agent selected even if the override has its own ID. Removing a custom active agent selects an available launch agent. Removing the selected model selects another available model. If no model can take over, the current runtime stays available. A failed file migration reports which files were already changed so you can correct the problem and retry.
 
-The reload also reads your [hooks](../guides/extensions/hooks.md#apply-edits-with-reload) again and [reconnects MCP servers](../guides/extensions/mcp.md#reconnect-with-reload).
+The reload also reads your [hooks](../guides/extensions/hooks.md#6-apply-edits-with-reload) again and [reconnects MCP servers](../guides/extensions/mcp.md#4-reconnect-with-reload).
 
-## Settings keys
+## 2. Settings keys
 
-In the tables, “None” means there is no corresponding environment variable, and “Unset” means the key has no saved value (it is omitted or left empty). For general rules on writing values and handling invalid values, see [Value syntax and invalid values](#value-syntax-and-invalid-values).
+In the tables, “None” means there is no corresponding environment variable, and “Unset” means the key has no saved value (it is omitted or left empty). For general rules on writing values and handling invalid values, see [Value syntax and invalid values](#4-value-syntax-and-invalid-values).
 
 ### Interface and input
 
@@ -48,13 +46,10 @@ In the tables, “None” means there is no corresponding environment variable, 
 | `ui.theme` | `CHRYS_THEME` | `chrys` | String; use a theme name from the TUI theme list (press **F9** to open it). The retired name `chrys-dark` is read as `chrys`; other unknown names fall back to the default theme |
 | `ui.locale` | `CHRYS_LOCALE` | `system` | String; `system` follows the system language. You can also set `en` or `zh-Hans`. Unsupported languages fall back to English; this does not change the language of model responses |
 | `ui.editor.keymap` | `CHRYS_EDITOR_KEYMAP` | `standard` | String; `standard`, `emacs`, or `vim` selects the input editor's key bindings |
-| `ui.chat.tool_groups_expanded` | None | `false` | Boolean; whether newly displayed tool groups expand their details by default |
-| `ui.chat.show_thinking` | None | `false` | Boolean; whether new readable thinking is expanded above the reply in the TUI. When `false`, the folded row shows an estimated token count and, once enough text has arrived, the recent speed. Either way it folds once the model moves on. Thinking the service returns only in encrypted form is never shown |
-| `ui.chat.fold_finished_turns` | None | `true` | Boolean; automatically fold intermediate activity after successful replies. Applies to future completed turns and subsequently opened sessions; existing sections keep their state. User messages and final replies remain visible |
 | `ui.chat.image_graphics` | None | `true` | Boolean; ask the terminal what it is at startup, and in Ghostty, kitty, iTerm2 3.7.5 or later, WezTerm, VS Code with terminal images on and Windows Terminal 1.22 or later show conversation images in full color with the terminal's own graphics; when `false` the terminal is not asked and, as in other terminals, images are drawn with colored blocks. Read at startup |
 | `ui.chat.file_snapshot_inline_chars` | `CHRYS_TUI_FILE_SNAPSHOT_INLINE_CHARS` | `131072` | Integer; limits the before-and-after file content loaded directly with a file edit card, measured by their combined byte size. Within the limit, content loads with the card and the header shows the exact numbers of added and deleted lines. Above the limit, if snapshot references are available, content is read only when the diff is expanded, and the header does not show exact line counts. `0` or a negative value sets the limit to zero; inline content may still be retained when no snapshot references are available. This setting controls only how the card loads content; `mutations.snapshot.max_file_mb` and `mutations.snapshot.skip_binary` determine whether file content is backed up |
 | `history.prompt.enabled` | `CHRYS_HISTORY_DISABLE` | `true` | Boolean; save and read input history across sessions. Disabling it does not delete existing records. The environment variable has the opposite meaning: only the exact value `1` disables history; other values do not |
-| `app.update_check` | `CHRYS_UPDATE_CHECK` | `true` | Boolean; once a day, when the TUI starts, look up the newest AIxCoding-CLI version and, when it is newer, show it on the welcome screen with the command that upgrades AIxCoding-CLI. The request carries none of your personal information or data. `aixcoding-cli run`, `aixcoding-cli acp` and `aixcoding-cli serve` never check |
+| `app.update_check` | `CHRYS_UPDATE_CHECK` | `true` | Boolean; once a day, when the TUI starts, look up the newest AIxCoding-CLI version and, when it is newer, show it on the welcome screen with the command that upgrades AIxCoding-CLI. The request carries none of your personal information or data. `aixcoding-cli run` and `aixcoding-cli serve` never check |
 | `workspace.mru_max_entries` | `CHRYS_WORKSPACE_MRU_MAX_ENTRIES` | `20` | Integer; maximum number of recently used working directories to retain, capped at `100`. `0` or a negative value disables recording |
 
 ### Agents, models, and requests
@@ -68,28 +63,28 @@ Model role keys take the ID or unique name of an existing model profile. `model.
 | `model.role.approval_judge` | `CHRYS_MODEL_PROFILE_APPROVAL_JUDGE` | Unset | String; the model profile used for automatic approval. Uses the current model when unset |
 | `model.role.session_title` | `CHRYS_MODEL_PROFILE_SESSION_TITLE` | Unset | String; the model profile used to generate session titles automatically. Uses the current model when unset |
 | `model.role.buddy` | `CHRYS_MODEL_PROFILE_BUDDY` | Unset | String; the model profile used by Buddy, with that profile's own provider, address and model. Uses the current model when unset |
-| `llm.retry.max_transient` | `CHRYS_MAX_TRANSIENT_RETRIES` | `null` | Integer or `null`; `null` uses the default retry count for the launch command: `10` for the TUI (including `aixcoding-cli serve`) and `aixcoding-cli acp`, or `18` for `aixcoding-cli run` and `aixcoding-cli workflow run`. The wait before each retry grows, up to 10 minutes. `0` disables automatic retries for transient errors; negative values are invalid; capped at `50` |
+| `llm.retry.max_transient` | `CHRYS_MAX_TRANSIENT_RETRIES` | `null` | Integer or `null`; `null` uses the default retry count for the launch command: `10` for the TUI (including `aixcoding-cli serve`), or `18` for `aixcoding-cli run` and `aixcoding-cli workflow run`. The wait before each retry grows, up to 10 minutes. `0` disables automatic retries for transient errors; negative values are invalid; capped at `50` |
 | `llm.credential_command.ttl_seconds` | `CHRYS_CREDENTIAL_COMMAND_TTL_SECONDS` | `3600` | Integer; how long, in seconds, a value from a `{{!command}}` placeholder is used before the next request runs the command again. Minimum `60`. A value the service refuses is replaced at once. Takes effect after a restart. See Get an API key from a command |
 
 Transient error retries handle recoverable errors such as temporary network failures, request timeouts, and rate limits. Raising the count also increases the wait and number of requests before a final failure. This number is not the total number of model requests for the entire task.
 
-### Approval and project trust
+### Approval and working directory trust
 
 The `approval` keys control approval behavior when an agent requests an operation. For the differences between the three modes and configuration steps, see [Configure approval modes](../guides/configuration/approval.md).
 
 | YAML key | Environment variable | Default | Type, values, and effect |
 | --- | --- | --- | --- |
 | `approval.default_mode` | `CHRYS_DEFAULT_APPROVAL_MODE` | `manual` | String; `manual` for manual approval, `auto` for automatic approval, or `bypass` to bypass approval. Setting the default mode does not switch the current session's mode |
-| `approval.auto_review` | `CHRYS_APPROVAL_AUTO_REVIEW` | `direct` | `direct` selects **Direct review**; `formal` selects **Individual risk checks**, which ask you to confirm detected risks such as file deletion or code publication. See [Choose how automatic review works](../guides/configuration/approval.md#choose-how-automatic-review-works). Used only in `auto` mode. Close Settings to apply changes made there; after editing the file directly, run `/reload`. Set it in your user settings; projects cannot override it. Invalid values use `direct` |
+| `approval.auto_review` | `CHRYS_APPROVAL_AUTO_REVIEW` | `direct` | `direct` selects **Direct review**; `formal` selects **Individual risk checks**, which ask you to confirm detected risks such as file deletion or code publication. See [Choose how automatic review works](../guides/configuration/approval.md#3-choose-how-automatic-review-works). Used only in `auto` mode. Close Settings to apply changes made there; after editing the file directly, run `/reload`. Set it in your user settings; working directories cannot override it. Invalid values use `direct` |
 | `approval.timeout_seconds` | `CHRYS_APPROVAL_TIMEOUT_SECONDS` | `0` | Integer; seconds to wait for human approval in the TUI. `0` disables the timeout; positive values set a deadline. Negative values are raised to `0`. Timeout rejects the tool call. Restart AIxCoding-CLI to apply |
-| `ui.approval.defer_while_judging` | None | `true` | Boolean; in automatic mode, whether the TUI opens the approval dialog only when the approval judge model flags a call or evaluation fails. `false` opens it at once while the call is evaluated. `aixcoding-cli run` is not affected |
-| `project.config_enabled` | None | `false` | Boolean; whether to load project settings for each working directory. Must be enabled in user settings |
-| `project.hooks_enabled` | None | `false` | Boolean; whether to load project hooks from `.chrys/hooks` in the working directory. Must be enabled in user settings. Does not affect user-level hooks |
-| `project.skills_enabled` | None | `false` | Boolean; whether to load project skills from `.agents/skills` in the working directory. Must be enabled in user settings. The agent's own “Load skills from working folder” option must also stay on |
+| `ui.approval.defer_while_judging` | None | `true` | Boolean; in automatic mode, whether the TUI opens the approval dialog only when the approval judge model flags a call or evaluation fails. `false` opens it at once while the call is evaluated. `aixcoding-cli run` ignores it |
+| `workdir.config_enabled` | None | `false` | Boolean; whether to load working directory settings for each working directory. Must be enabled in user settings |
+| `workdir.hooks_enabled` | None | `false` | Boolean; whether to load working directory hooks from `.chrys/hooks` in the working directory. Must be enabled in user settings. Does not affect user-level hooks |
+| `workdir.skills_enabled` | None | `false` | Boolean; whether to load working directory skills from `.agents/skills` in the working directory. Must be enabled in user settings. The agent's own “Load skills from working folder” option must also stay on |
 
-If you manually set the default approval mode to `bypass` in YAML or an environment variable, approval is bypassed the next time AIxCoding-CLI starts with that default. When you switch to `bypass` with `/approval` in the TUI, AIxCoding-CLI saves `auto` as the default mode; the TUI Settings dialog does not offer `bypass`.
+Use `/approval bypass` to switch to bypass mode and save it as the default. If you set `CHRYS_DEFAULT_APPROVAL_MODE`, its value takes precedence at startup and appears as read-only in Settings. Whenever the TUI starts in bypass mode, it warns that tools can run without approval.
 
-Project settings, project hooks, and project skills come from the repository you open, so all three are off by default and each is turned on separately: enabling one does not enable the others. When the working directory has any of them that are off, AIxCoding-CLI shows a notice naming the setting to turn on. Hooks are external commands that AIxCoding-CLI runs on specific events; for authoring and configuration, see [Configure and write hooks](../guides/extensions/hooks.md). For skills, see [Install and use skills](../guides/extensions/skills.md).
+Working directory settings, working directory hooks, and working directory skills come from the repository you open, so all three are off by default and each is turned on separately: enabling one does not enable the others. When the working directory has any of them that are off, AIxCoding-CLI shows a notice naming the setting to turn on. Hooks are external commands that AIxCoding-CLI runs on specific events; for authoring and configuration, see [Configure and write hooks](../guides/extensions/hooks.md). For skills, see [Install and use skills](../guides/extensions/skills.md).
 
 ### Sessions and file recovery
 
@@ -101,7 +96,7 @@ Project settings, project hooks, and project skills come from the repository you
 | `mutations.snapshot.max_file_mb` | `CHRYS_MUTATION_SNAPSHOT_MAX_FILE_MB` | `50` | Integer; maximum size of an individual file backup, in MiB. `0` or a negative value removes the size limit. Files above the limit are still recorded as changed, but their content is not backed up, so that record cannot be used to display a diff or restore the file |
 | `mutations.snapshot.skip_binary` | `CHRYS_MUTATION_SNAPSHOT_SKIP_BINARY` | `true` | Boolean; whether to skip backing up binary file content. When set to `false`, the per-file size limit still applies |
 
-Changing the session storage root does not automatically move existing sessions. If the specified directory is unavailable, AIxCoding-CLI reports it and falls back to the default location. For migration steps, see [Move session storage](../guides/daily-use/sessions.md#migrate-session-storage).
+Changing the session storage root does not automatically move existing sessions. If the specified directory is unavailable, AIxCoding-CLI reports it and falls back to the default location. For migration steps, see [Move session storage](../guides/daily-use/sessions.md#9-migrate-session-storage).
 
 ### Tools and working directory changes
 
@@ -121,7 +116,7 @@ Tools may also have their own output limits, such as limits on MCP results and s
 
 ### Web tools
 
-These keys configure the `web_search` and `web_fetch` tools, which are off by default and must also be added to an agent. They have no corresponding environment variables and can be set only in user settings; project settings cannot set them. The TUI **Settings** dialog shows the common keys on the **Tools** tab; set the others in the user `settings.yaml`. For how the tools use these values, see [Configure web tools](../guides/configuration/web-tools.md).
+These keys configure the `web_search` and `web_fetch` tools, which are off by default and must also be added to an agent. They have no corresponding environment variables and can be set only in user settings; working directory settings cannot set them. The TUI **Settings** dialog shows the common keys on the **Tools** tab; set the others in the user `settings.yaml`. For how the tools use these values, see [Configure web tools](../guides/configuration/web-tools.md).
 
 Origin lists take exact origins (scheme, host, and optional port, such as `https://docs.example.com`) without paths, queries, credentials, or wildcards. Write a list as a YAML list or as a JSON array string; the TUI saves lists as JSON strings. An empty string is an empty list. In the two mode keys, `true` or an unquoted `on` means `auto` for search and `on` for fetch, and `false` or an unquoted `off` means `off`. Values are checked with the same rules the tools use, and an invalid value is reported, with what is wrong, and ignored.
 
@@ -180,53 +175,48 @@ To send a notification, the master switch, the corresponding event switch, and a
 | YAML key | Environment variable | Default | Type, values, and effect |
 | --- | --- | --- | --- |
 | `log.raw_http_capture` | `CHRYS_DEBUG_LLM_RAW_HTTP_LOG` | `false` | Boolean; write raw model HTTP requests and responses to `llm_raw_http.jsonl` in the current session directory |
-| `otel.enabled` | `CHRYS_OTEL` | `false` | Boolean; enable OpenTelemetry export |
-| `otel.endpoint` | `CHRYS_OTEL_ENDPOINT` | Unset | String; telemetry collector endpoint. With no endpoints configured, only traces and logs are saved locally. Standard OTLP endpoint environment variables take precedence over this setting. Configuring an endpoint stops local storage, with no local fallback if export fails |
-| `otel.sensitive_data` | `CHRYS_OTEL_SENSITIVE_DATA` | `false` | Boolean; additionally record prompts, model responses, tool arguments, and tool results, which may contain private information. Enable this only after confirming where the data will go and who can access it |
 
-For data storage locations, collector connections, authentication, and metric queries, see the OpenTelemetry reference.
+## 3. Source precedence
 
-## Source precedence
-
-Each key is resolved independently in the following order, using the first valid value. Project settings must also meet the restrictions under [Project-level settings](#project-level-settings).
+Each key is resolved independently in the following order, using the first valid value. Working directory settings must also meet the restrictions under [Working-directory settings](#5-working-directory-settings).
 
 | Priority | Source |
 | --- | --- |
 | 1 | Explicit choices in the current session, command-line arguments, or behavior fixed by the launch command |
 | 2 | Environment variables already present when the process starts |
-| 3 | Project settings that are enabled and permitted to apply |
+| 3 | Working directory settings that are enabled and permitted to apply |
 | 4 | User settings |
 | 5 | Built-in defaults |
 
-AIxCoding-CLI does not load or migrate `.env` files from the working directory or user configuration directory. Set any variables you still need from those files in the environment that launches AIxCoding-CLI, then restart AIxCoding-CLI. This includes provider API keys, proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), OpenTelemetry variables (`OTEL_*`), and variables referenced by placeholders such as `{{MCP_API_TOKEN}}` in MCP headers or `{{MY_GATEWAY_TOKEN}}` in model `extra_headers`. Write user settings in the user `settings.yaml`, and project settings in `.chrys/settings.yaml`.
+AIxCoding-CLI does not load or migrate `.env` files from the working directory or user configuration directory. Set any variables you still need from those files in the environment that launches AIxCoding-CLI, then restart AIxCoding-CLI. This includes provider API keys, proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), and variables referenced by placeholders such as `{{MCP_API_TOKEN}}` in MCP headers or `{{MY_GATEWAY_TOKEN}}` in model `extra_headers`. Write user settings in the user `settings.yaml`, and working directory settings in `.chrys/settings.yaml`.
 
-## Value syntax and invalid values
+## 4. Value syntax and invalid values
 
-These are the general rules for values in settings files and environment variables. For per-key constraints such as limits and the meaning of `null`, see the “Type, values, and effect” column under [Settings keys](#settings-keys).
+These are the general rules for values in settings files and environment variables. For per-key constraints such as limits and the meaning of `null`, see the “Type, values, and effect” column under [Settings keys](#2-settings-keys).
 
 - Write booleans as `true` or `false` in YAML. Corresponding environment variables accept `1`, `true`, `yes`, `on` and `0`, `false`, `no`, `off`, case-insensitively. Exceptions where an environment variable has the opposite meaning or accepts only a specific spelling are noted in the relevant row.
 - Write integers as numbers. For keys with stated limits, out-of-range values are adjusted to the boundary; keys that explicitly prohibit negative values reject them. Special meanings of `0` or negative values, such as disabling a feature or removing a limit, follow the relevant row.
-- Omitted keys and empty strings generally do not provide an override. To remove a setting from a file, delete the key. A value from another source may still apply afterward (see [Source precedence](#source-precedence)).
-- Keys whose type is “Integer or `null`” accept `null`, with the meaning described in the relevant row. User settings and project files handle `null` differently; see [Project-level settings](#project-level-settings).
-- Unknown keys are reported and do not take effect. Most invalid values are ignored and reported, and resolution continues with lower-priority sources. For example, if an environment variable is invalid but user settings contain a valid value, the user setting is used. Six keys behave differently: `approval.default_mode`, `approval.auto_review`, `tools.result.ceiling_tokens`, `log.raw_http_capture`, `otel.sensitive_data`, and `mutations.trace.fsatrace_path`. Once resolution encounters an invalid value for one of these keys, it immediately uses the built-in default and stops, without falling back to lower-priority sources. For example, an unrecognized approval mode uses the default `manual`.
+- Omitted keys and empty strings generally do not provide an override. To remove a setting from a file, delete the key. A value from another source may still apply afterward (see [Source precedence](#3-source-precedence)).
+- Keys whose type is “Integer or `null`” accept `null`, with the meaning described in the relevant row. User settings and working directory files handle `null` differently; see [Working-directory settings](#5-working-directory-settings).
+- Unknown keys are reported and do not take effect. Most invalid values are ignored and reported, and resolution continues with lower-priority sources. For example, if an environment variable is invalid but user settings contain a valid value, the user setting is used. Five keys behave differently: `approval.default_mode`, `approval.auto_review`, `tools.result.ceiling_tokens`, `log.raw_http_capture`, and `mutations.trace.fsatrace_path`. Once resolution encounters an invalid value for one of these keys, it immediately uses the built-in default and stops, without falling back to lower-priority sources. For example, an unrecognized approval mode uses the default `manual`.
 
-## Project-level settings
+## 5. Working-directory settings
 
-Project settings are not loaded by default. First enable them in the user `settings.yaml`, or turn on “Load project settings” under “Settings → Safety” in the TUI:
+Working directory settings are not loaded by default. First enable them in the user `settings.yaml`, or turn on “Load working directory settings” under “Settings → Safety” in the TUI:
 
 ```yaml
-project:
+workdir:
   config_enabled: true
 ```
 
-Once enabled, project settings apply to the working directories you open. Project files can configure only the keys in the following table.
+Once enabled, working directory settings apply to the working directories you open. Working directory files can configure only the keys in the following table.
 
-For keys with restrictions on the direction of an override, project values are accepted only in the direction listed in the table. The comparison uses the value in user YAML, or the built-in default if the user has not set one. For `llm.retry.max_transient`, an unset or `null` user value uses the default for the launch command as the comparison baseline. Keys without a direction restriction use the project value directly. Environment variables are not part of this comparison, but still take precedence over project settings. A `null` value in a project file does not provide an override.
+For keys with restrictions on the direction of an override, working directory values are accepted only in the direction listed in the table. The comparison uses the value in user YAML, or the built-in default if the user has not set one. For `llm.retry.max_transient`, an unset or `null` user value uses the default for the launch command as the comparison baseline. Keys without a direction restriction use the working directory value directly. Environment variables are not part of this comparison, but still take precedence over working directory settings. A `null` value in a working directory file does not provide an override.
 
-| Key allowed in project settings | Allowed override direction |
+| Key allowed in working directory settings | Allowed override direction |
 | --- | --- |
 | `llm.retry.max_transient` | Can only reduce or maintain the retry count |
-| `tools.result.ceiling_tokens` | Can only lower or maintain the result length limit. `0` means unlimited and is the least restrictive value; a project can use `0` only when the user setting is already `0` |
+| `tools.result.ceiling_tokens` | Can only lower or maintain the result length limit. `0` means unlimited and is the least restrictive value; a working directory can use `0` only when the user setting is already `0` |
 | `session.title.auto` | Can disable automatic titles; cannot re-enable them if the user has disabled them |
 | `mutations.parallel_implicit_tools` | Can disable parallel execution; cannot re-enable it if the user has disabled it |
 | `mutations.coordination.enabled` | Can enable distinguishing changes across sessions; cannot disable it if the user has enabled it |
@@ -235,7 +225,7 @@ For keys with restrictions on the direction of an override, project values are a
 | `context.warn_threshold_pct` | Can override within the range `0`–`1` |
 | `trajectory.verify_commands` | Can replace the verification command list |
 
-Web tool keys (`tools.web_search.*`, `tools.web_fetch.*`, and `tools.web_egress.*`) are not in this table, so a project cannot turn on web search or widen where web tools may connect.
+Web tool keys (`tools.web_search.*`, `tools.web_fetch.*`, and `tools.web_egress.*`) are not in this table, so a working directory cannot turn on web search or widen where web tools may connect.
 
 For example, write the following in `.chrys/settings.yaml` in the working directory:
 
@@ -245,11 +235,11 @@ llm:
     max_transient: 3
 ```
 
-After enabling project settings and reloading, if the user has not set a retry count, the project's `3` retries apply. If user YAML already sets `1`, the project's `3` is rejected and `1` still applies. A valid value in the startup environment always takes precedence.
+After enabling working directory settings and reloading, if the user has not set a retry count, the working directory’s `3` retries apply. If user YAML already sets `1`, the working directory’s `3` is rejected and `1` still applies. A valid value in the startup environment always takes precedence.
 
-AIxCoding-CLI reports and ignores disallowed project keys, values that exceed override restrictions, and unknown keys, while continuing to apply other valid settings.
+AIxCoding-CLI reports and ignores disallowed working directory keys, values that exceed override restrictions, and unknown keys, while continuing to apply other valid settings.
 
-## Differences between launch commands
+## 6. Differences between launch commands
 
 | Launch command | Behavior related to settings files |
 | --- | --- |
@@ -257,9 +247,11 @@ AIxCoding-CLI reports and ignores disallowed project keys, values that exceed ov
 | `aixcoding-cli run` | Always bypasses approval and does not wait for user answers; the default approval mode and question timeout settings do not change these behaviors |
 | `aixcoding-cli serve` | Hosts the TUI in a browser; configuration files and environment variables come from the machine running the AIxCoding-CLI service |
 
-## When a setting does not take effect
+## 7. When a setting does not take effect
 
 1. Confirm that the settings file is in the correct location and that you have saved it and run `/reload` (or restarted AIxCoding-CLI for settings the summary says need a restart or the next launch).
 2. Check for a higher-priority source. Deleting a key from YAML does not clear values from other sources.
-3. For project settings, confirm that loading is enabled in user settings and that the key and override direction meet the restrictions.
-4. Check the messages AIxCoding-CLI reports at startup. For how invalid values and unknown keys are handled, see [Value syntax and invalid values](#value-syntax-and-invalid-values); for directory-related messages, check [File locations and format](#file-locations-and-format).
+3. For working directory settings, confirm that loading is enabled in user settings and that the key and override direction meet the restrictions.
+4. Check the messages AIxCoding-CLI reports at startup. For how invalid values and unknown keys are handled, see [Value syntax and invalid values](#4-value-syntax-and-invalid-values); for directory-related messages, check [File locations and format](#1-file-locations-and-format).
+
+---

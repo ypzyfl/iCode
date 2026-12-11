@@ -2,9 +2,9 @@
 
 When an agent makes a tool call, such as running a Shell command or writing a file, AIxCoding-CLI may require approval first. This guide explains how to choose an approval mode and handle approval requests in the terminal user interface (TUI), as well as how approval settings differ across ways of running AIxCoding-CLI.
 
-## Understand the three approval modes
+## 1. Understand the three approval modes
 
-The approval mode determines how AIxCoding-CLI handles tool calls that require approval. Which calls require approval depends on both the `approval` policy in the agent profile and AIxCoding-CLI's safety rules. See the [approval field in the agent profile reference](../../reference/agent-profile.md#approval).
+The approval mode determines how AIxCoding-CLI handles tool calls that require approval. Which calls require approval depends on both the `approval` policy in the agent profile and AIxCoding-CLI's safety rules. See the [approval field in the agent profile reference](../../reference/agent-profile.md#9-approval).
 
 The three approval modes behave as follows:
 
@@ -18,9 +18,9 @@ The three approval modes behave as follows:
 
 > **Tip**
 >
-> **Manual mode does not mean every tool call opens a dialog.** It means that calls requiring approval are decided by the user. Calls that do not require approval or qualify for automatic approval run directly. See [Understand automatic approval and safety protections](#understand-automatic-approval-and-safety-protections).
+> **Manual mode does not mean every tool call opens a dialog.** It means that calls requiring approval are decided by the user. Calls that do not require approval or qualify for automatic approval run directly. See [Understand automatic approval and safety protections](#6-understand-automatic-approval-and-safety-protections).
 
-## Switch approval modes in the TUI
+## 2. Switch approval modes in the TUI
 
 Use either of these methods to switch the current approval mode in the TUI:
 
@@ -31,11 +31,11 @@ You can switch modes while a task is running. Approval requests that are already
 
 ### Set the default approval mode
 
-With the default settings unchanged, the TUI starts in manual approval mode on its first launch. Switching the current approval mode also updates the default for the next launch: choosing manual or automatic mode saves that mode as the default. Choosing bypass mode applies only to the current run; to avoid continuing to bypass approval protections after a restart, the default for the next launch is saved as automatic mode.
+The TUI starts in manual mode on first launch with the default settings. When you switch modes, AIxCoding-CLI saves your choice for the next launch, including bypass. Each time the TUI starts in bypass mode, a warning reminds you that tools can run without approval.
 
 To change only the default for the next launch without changing the current approval mode, press **F10** to open **Settings** and change **Default approval mode** on the **Safety** tab. **Settings** does not offer bypass mode as a default that can be saved.
 
-## Choose how automatic review works
+## 3. Choose how automatic review works
 
 Automatic mode uses **Direct review** by default. Direct review judges the action as a whole; **Individual risk checks** use a fixed checklist and ask you to confirm any flagged risk.
 
@@ -66,24 +66,24 @@ Individual risk checks cover these actions:
 
 When no risk is found, the action can run automatically. If something is unclear, AIxCoding-CLI reviews the action again before deciding whether to run it or ask you. For workflows started without task input, actions with no detected risk also get this extra review. If review fails or times out, an approval dialog lets you decide what to do.
 
-This setting applies only in automatic mode. Actions that do not need approval and [approvals you have already remembered](#remember-approvals) continue to work as before.
+This setting applies only in automatic mode. Actions that do not need approval and [approvals you have already remembered](#5-remember-approvals) continue to work as before.
 
-## Handle approval requests in the TUI
+## 4. Handle approval requests in the TUI
 
 Tool calls that require approval open an **Approval Required** dialog showing the tool name and call arguments. For file edits, it also shows the planned diff so you can review changes before they are made. An argument too long to show at once, such as the whole content of a file, appears in a box with a scroll bar: scroll it with the mouse wheel, or click it and use the arrow keys, **Page Up**, **Page Down**, **Home** and **End** to read it to the end. Characters that could hide text or change the order it shows in, such as terminal control codes, appear as **�**; copying an argument still gives its original text.
 
-- Press **Y** to approve or **N** to decline, or click the corresponding button. You cannot close the dialog with **Esc**. If you set a [human approval timeout](#set-the-human-approval-timeout), a request you have not answered when it runs out is declined.
+- Press **Y** to approve or **N** to decline, or click the corresponding button. You cannot close the dialog with **Esc**. If you set a [human approval timeout](#9-set-the-human-approval-timeout), a request you have not answered when it runs out is declined.
 - When declining, you can provide a reason. The reason is sent to the agent to help it adjust its next steps. Once a reason is entered, the approve button is disabled.
 - In automatic mode, no dialog opens while the approval judge model evaluates a call; **Reviewing** appears, after a spinning icon, to the left of the approval mode label in the upper-right corner. Calls the model judges safe run without a dialog. If the model judges a call suspicious, the dialog opens with the title **Flagged by Auto-Review**, shows the reason, and waits for a person to decide. The cursor starts in the reason field so that a stray key press does not approve the call: type a reason and decline, or press **Tab** to move to the buttons. If the approval judge model is unavailable, or evaluation fails or times out, the dialog opens for a person to decide instead of approving the tool call automatically.
 - To see each call while it is evaluated, press **F10** to open **Settings** and turn off **Show the approval dialog only when Auto-Review flags a call** on the **Safety** tab. The dialog then opens at once and shows **Evaluating**: it closes by itself if the model judges the call safe, and you can approve or decline before evaluation finishes.
-- While a dialog waits for your decision, the terminal tab shows `?` before its title, so you can tell from another tab that AIxCoding-CLI needs you. See [Follow a task in the terminal tab](../daily-use/sessions.md#follow-a-task-in-the-terminal-tab).
+- While a dialog waits for your decision, the terminal tab shows `?` before its title, so you can tell from another tab that AIxCoding-CLI needs you. See [Follow a task in the terminal tab](../daily-use/sessions.md#3-follow-a-task-in-the-terminal-tab).
 
-## Remember approvals
+## 5. Remember approvals
 
 You can let AIxCoding-CLI remember a Shell command or a file change you approve, so the same request does not ask you again. The approval dialog for a Shell command or a file write or edit shows a **Remember Approval** box:
 
 1. Check **Don't ask again for this command** (for files: **Don't ask again to modify these files**).
-2. Choose **This session** or **This project**. **This session** also applies after you restore the session; **This project** also applies in your other sessions in the same project.
+2. Choose **This session** or **This working directory**. **This session** also applies after you restore the session; **This working directory** also applies in your other sessions using the same physical directory that are not in a workspace. In a session that belongs to a [workspace](../daily-use/workspaces.md#3-workspaces), the second choice is **This workspace**, which applies in the workspace's other sessions; leaving the workspace ends reuse of its approvals in the session. The original command and path constraints still apply.
 3. Select **Approve**.
 
 The next time the agent makes the same request, it runs without a dialog. Only that command, or those files, are remembered; other operations still ask. Approving without checking the box approves this one call only. A few cases are never remembered:
@@ -105,17 +105,22 @@ Use the `aixcoding-cli approval` command to see and remove what you have remembe
 
 ```bash
 aixcoding-cli approval list                          # everything you have remembered
-aixcoding-cli approval list --project /work/demo     # only one project
+aixcoding-cli approval list --workdir /work/demo     # only one working directory
 aixcoding-cli approval list --session SESSION_ID --json
 aixcoding-cli approval revoke GRANT_ID               # remove one approval by its ID from the list
-aixcoding-cli approval clear --project /work/demo    # remove all approvals for one project
+aixcoding-cli approval clear --workdir /work/demo    # remove all approvals for one working directory
 aixcoding-cli approval clear --session SESSION_ID    # remove all approvals for one session
+aixcoding-cli approval clear --workspace NAME       # remove all shared approvals for one workspace
 aixcoding-cli approval clear --all                   # remove everything
 ```
 
-Approvals for a session are deleted with that session and are not copied to a branch you create with `/fork`. Approvals for a project stay until you remove them.
+Pass `--workdir` with `--session` to limit the selection to that session’s grants for the directory. A removed directory can still be used as a filter.
 
-## Understand automatic approval and safety protections
+Both filters require a non-empty value. Use `clear --all` on its own to remove every grant.
+
+Approvals for a session are deleted with that session and are not copied to a branch you create with `/fork`. Approvals for a working directory or a workspace stay until you remove them. Pass a workspace name or ID to `--workspace` to select its shared approvals; for a deleted workspace, use its full ID.
+
+## 6. Understand automatic approval and safety protections
 
 The following operations usually run without an approval dialog:
 
@@ -126,9 +131,9 @@ Shell commands and file reads or writes that access sensitive targets such as `.
 
 Skill scripts run locally with the current user's permissions, without sandbox isolation, so they request approval by default. When the session uses bypass mode, skill scripts run without asking. Before installing or running a third-party skill, review its `SKILL.md`, scripts, and related files to make sure they are trustworthy.
 
-Web tools send requests to outside services, so the `web_search` and `web_fetch` kinds also request approval by default, even when the agent's `approval.default` is `auto`. Explicit `approval.overrides` rules for these kinds or tool names still take precedence. In automatic mode the approval judge model may approve them, and in bypass mode they run without asking. Provider-run search, such as DeepSeek's server-side `web_search`, happens on the provider's side and is not covered by these approval rules. See [Configure web tools](./web-tools.md#approve-web-tool-calls).
+Web tools send requests to outside services, so the `web_search` and `web_fetch` kinds also request approval by default, even when the agent's `approval.default` is `auto`. Explicit `approval.overrides` rules for these kinds or tool names still take precedence. In automatic mode the approval judge model may approve them, and in bypass mode they run without asking. Provider-run search, such as DeepSeek's server-side `web_search`, happens on the provider's side and is not covered by these approval rules. See [Configure web tools](./web-tools.md#3-approve-web-tool-calls).
 
-## Verify approval modes in the TUI
+## 7. Verify approval modes in the TUI
 
 Select the built-in Code agent, then submit this request:
 
@@ -142,17 +147,19 @@ This command only displays the version and does not modify files, but it is not 
 - In automatic mode, **Reviewing** appears to the left of the approval mode label while the approval judge model evaluates the command. The model will usually judge it safe, and the AIxCoding-CLI version is displayed without an approval dialog. If the model flags it as suspicious, the dialog shows the evaluation reason and waits for a decision.
 - In bypass mode, the command runs and displays the AIxCoding-CLI version without an approval dialog.
 
-## Approval modes in other ways of running AIxCoding-CLI
+## 8. Approval modes in other ways of running AIxCoding-CLI
 
 Other ways of running AIxCoding-CLI use the following approval modes and switching methods:
 
 - **Headless CLI (`aixcoding-cli run`)**: Always bypasses approval and provides no approval-related options.
 - **Browser-hosted TUI (`aixcoding-cli serve`)**: Use the TUI operations described earlier to switch approval modes and handle approval requests.
 
-## Set the human approval timeout
+## 9. Set the human approval timeout
 
 Press **F10** → **Settings** → **Safety**, then set **Human approval timeout (seconds)** in the **Approval** section. This setting applies to the TUI. The default is **0 (no timeout)**; positive values set a deadline in seconds. Negative values are adjusted to **0**. Restart AIxCoding-CLI after saving.
 
 With a positive timeout configured, the TUI timer starts when the approval dialog is shown and the call is ready for a human decision. Waiting behind another approval dialog and preparing its content (including file diffs) do not use up the timeout. If no response arrives before the timeout, AIxCoding-CLI rejects that tool call.
 
 Without a timeout, a request waits until you approve or decline it, it is cancelled, or the session closes.
+
+---

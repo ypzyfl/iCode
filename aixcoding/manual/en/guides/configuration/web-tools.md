@@ -6,11 +6,11 @@ The web tools let an agent look things up on the internet: `web_search` finds pa
 
 `web_search` is separate from the "File search" tools (`grep` and `glob`), which only search files on your machine.
 
-## Turn on web tools
+## 1. Turn on web tools
 
 ### Add the tools to an agent
 
-Enter `/agents tools` in the input field, select the agent, check **Web search**, **Web fetch**, or both, and click "Save". Both are available straight away. Web search sends its queries to Exa (exa.ai) unless you choose another provider, so read [Where web requests go](#where-web-requests-go) before you turn it on.
+Enter `/agents tools` in the input field, select the agent, check **Web search**, **Web fetch**, or both, and click "Save". Both are available straight away. Web search sends its queries to Exa (exa.ai) unless you choose another provider, so read [Where web requests go](#2-where-web-requests-go) before you turn it on.
 
 To do the same in an agent profile, add the tool kinds to `tools.builtins`:
 
@@ -19,7 +19,7 @@ tools:
   builtins: [filesystem.read, search, web_search, web_fetch]
 ```
 
-Web tools belong to each agent separately. A sub-agent such as General gets them only if its own profile includes them. To add them to a built-in agent, edit and save it in the TUI; AIxCoding-CLI then saves your own copy of that agent (see [Override built-in agents](../../reference/agent-profile.md#override-built-in-agents)).
+Web tools belong to each agent separately. A sub-agent such as General gets them only if its own profile includes them. To add them to a built-in agent, edit and save it in the TUI; AIxCoding-CLI then saves your own copy of that agent (see [Override built-in agents](../../reference/agent-profile.md#3-override-built-in-agents)).
 
 ### Turn a web tool off
 
@@ -35,15 +35,15 @@ tools:
 
 Changes in **Settings** apply when you close the dialog. Changes to an agent's tools apply from the next request.
 
-## Where web requests go
+## 2. Where web requests go
 
-With `web_search` turned on and no provider configured, the default mode `auto` sends your search queries to **Exa's public, anonymous search endpoint at `https://mcp.exa.ai/mcp`**. Exa is a third-party search service. No API key or account is needed. AIxCoding-CLI sends only what the agent searches for and how many results it wants, not your files or the conversation itself; the agent writes the queries, so they can include details from your task. The service has free-tier rate limits and can be unavailable. To send queries somewhere else, [choose a search provider](#choose-a-search-provider); to stop searching, set the mode to `off`.
+With `web_search` turned on and no provider configured, the default mode `auto` sends your search queries to **Exa's public, anonymous search endpoint at `https://mcp.exa.ai/mcp`**. Exa is a third-party search service. No API key or account is needed. AIxCoding-CLI sends only what the agent searches for and how many results it wants, not your files or the conversation itself; the agent writes the queries, so they can include details from your task. The service has free-tier rate limits and can be unavailable. To send queries somewhere else, [choose a search provider](#4-choose-a-search-provider); to stop searching, set the mode to `off`.
 
-`web_fetch` requests each URL directly from the website that hosts it, or through the [web proxy](#control-network-access) if you set one. Requests identify themselves with the user agent `Chrys-Web/1.0` and never send cookies or stored credentials.
+`web_fetch` requests each URL directly from the website that hosts it, or through the [web proxy](#5-control-network-access) if you set one. Requests identify themselves with the user agent `Chrys-Web/1.0` and never send cookies or stored credentials.
 
 Search results and fetched pages are returned to the agent as tool results, so they are also sent to the model provider along with the rest of the conversation. Requests are made only when the agent calls a tool, never at startup.
 
-## Approve web tool calls
+## 3. Approve web tool calls
 
 The `web_search` and `web_fetch` kinds require approval by default. This default applies after any explicit `approval.overrides` rules and before the profile's `approval.default`, so an agent's `default: auto` does not remove it. The current approval mode decides how the request is handled, as for any other tool:
 
@@ -53,7 +53,7 @@ The `web_search` and `web_fetch` kinds require approval by default. This default
 
 To stop being asked about searches, set an override in the agent profile, for example `approval.overrides: {web_search: auto}`. See [Configure approval modes](./approval.md).
 
-## Choose a search provider
+## 4. Choose a search provider
 
 Configure search providers in the agent profile under `tools.web_search`. The fields are listed in the [agent profile reference](../../reference/agent-profile.md#toolsweb_search). Each provider has an ID of your choice in `providers`, and the mode decides how providers are used:
 
@@ -65,7 +65,7 @@ Configure search providers in the agent profile under `tools.web_search`. The fi
 
 `true` and `false` are also accepted: `true` means `auto` (`on` for `web_fetch`) and `false` means `off`.
 
-If the combination is invalid, such as `auto` with a `providers` map but no `fallback_chain`, the agent starts without its web tools and AIxCoding-CLI shows a warning with the reason (see [When web tools do not appear](#when-web-tools-do-not-appear)). An unknown mode or a malformed provider entry makes the whole profile invalid instead.
+If the combination is invalid, such as `auto` with a `providers` map but no `fallback_chain`, the agent starts without its web tools and AIxCoding-CLI shows a warning with the reason (see [When web tools do not appear](#10-when-web-tools-do-not-appear)). An unknown mode or a malformed provider entry makes the whole profile invalid instead.
 
 ### Search services that need no key
 
@@ -123,7 +123,7 @@ AIxCoding-CLI reads the key from the environment that started AIxCoding-CLI. Set
 
 In `auto` mode, AIxCoding-CLI tries the providers in `fallback_chain` in order and returns the first answer, including an empty one. It moves on to the next provider when:
 
-- The provider runs out of its share of the time limit (see [Time limits and retries](#time-limits-and-retries)).
+- The provider runs out of its share of the time limit (see [Time limits and retries](#7-time-limits-and-retries)).
 - A connection error, HTTP 5xx, 408, or 429 persists after one retry.
 - The provider cannot be reached: its name cannot be resolved, it resolves to a private address, or the connection is refused in a way a retry cannot fix (for example, a certificate rejected by a proxy).
 - The request is too large for the provider, such as a long query that no longer fits in its URL.
@@ -232,9 +232,9 @@ tools:
 
 DeepSeek's Fetch API is a separate endpoint. AIxCoding-CLI's `web_fetch` reads pages directly and does not call it; to use DeepSeek Fetch, wrap it in an MCP server or a script tool.
 
-## Control network access
+## 5. Control network access
 
-Network access for web tools is set only in your user settings. Project settings and agent profiles cannot change it, so a repository you open cannot widen what the tools may reach. The common search options are on the **Tools** tab of **Settings**; the fetch lists are set in the user `settings.yaml`. For every key, see the [settings file reference](../../reference/settings.md#web-tools).
+Network access for web tools is set only in your user settings. Working directory settings and agent profiles cannot change it, so a repository you open cannot widen what the tools may reach. The common search options are on the **Tools** tab of **Settings**; the fetch lists are set in the user `settings.yaml`. For every key, see the [settings file reference](../../reference/settings.md#web-tools).
 
 ```yaml
 tools:
@@ -283,7 +283,7 @@ With `remote`, AIxCoding-CLI sends the host name to the proxy, and the proxy dec
 
 AIxCoding-CLI never switches to `remote` on its own. Adding the fake-IP range to `private_origins` is not a substitute: the lists hold single origins, and exempting the range would also let names that resolve to your own network through.
 
-## Filter search results by domain
+## 6. Filter search results by domain
 
 The agent can limit a search to `allowed_domains` or exclude `blocked_domains`, but not both at once. A domain also covers its subdomains. AIxCoding-CLI always checks the results itself, and how much the provider helps depends on the provider:
 
@@ -293,7 +293,7 @@ The agent can limit a search to `allowed_domains` or exclude `blocked_domains`, 
 
 When the filter removes results, the search output reports how many.
 
-## Time limits and retries
+## 7. Time limits and retries
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -304,7 +304,7 @@ Within a search, each remaining provider gets an equal share of the time left. A
 
 Set these limits in the user `settings.yaml` (`tools.web_search.timeout_seconds` and `tools.web_fetch.timeout_seconds`, 1 to 120 seconds), or per agent under `tools.web_search` and `tools.web_fetch` in the profile.
 
-## Limits of fetched pages and search results
+## 8. Limits of fetched pages and search results
 
 - `web_fetch` reads one URL with GET. It accepts text, HTML, JSON, and XML. HTML is converted to Markdown after scripts, styles, forms, and hidden templates are removed. PDFs, images, and other binary files are refused, and the body of an error response is never returned.
 - The `prompt` the agent passes to `web_fetch` is shown to you and included with the page as a focus hint. No second model reads the page.
@@ -317,13 +317,13 @@ Set these limits in the user `settings.yaml` (`tools.web_search.timeout_seconds`
 
 Search results and page text come from outside sources. AIxCoding-CLI marks them as untrusted data for the agent; check the source links before relying on important claims.
 
-## Provider-run search
+## 9. Provider-run search
 
 Some model services can run web search themselves. When a model profile declares such a tool in its `chat_options`, for example `{"tools": [{"type": "web_search"}]}`, the provider's tool takes over that name. If the agent also includes the matching AIxCoding-CLI tool, the local tool is turned off for that run and AIxCoding-CLI shows a notice once. This works per name: a provider-run `web_search` leaves a local `web_fetch` in place.
 
 Provider-run search happens on the model provider's side, so AIxCoding-CLI's approval rules and network settings do not apply to it. To use AIxCoding-CLI's own tools instead, remove the declaration from the model's `chat_options`.
 
-## When web tools do not appear
+## 10. When web tools do not appear
 
 If AIxCoding-CLI cannot set up an agent's web tools, for example because a key variable is missing or a custom endpoint is not granted, the agent still starts without them and AIxCoding-CLI shows a warning that names the agent and the reason. If a key variable is missing or has changed, set it in the launch environment and restart AIxCoding-CLI. For other configuration fixes, save the agent again or restart AIxCoding-CLI.
 
@@ -334,3 +334,5 @@ Also check that:
 - The model profile does not declare a provider-run web tool with the same name.
 
 To see which tools are loaded, enter `/runtime` in the input field; see [Tool kinds and names](../../reference/tool-kinds-and-names.md).
+
+---

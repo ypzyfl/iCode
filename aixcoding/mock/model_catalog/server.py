@@ -64,6 +64,16 @@ from aixcoding.mock.auth.server import (
 from aixcoding.mock.auth.server import (
     build_handler_class as build_auth_handler_class,
 )
+from aixcoding.mock.evaluation.server import (
+    EVALUATION_ROUTE,
+    MockEvaluationConfig,
+)
+from aixcoding.mock.evaluation.server import (
+    MODES as EVALUATION_MODES,
+)
+from aixcoding.mock.evaluation.server import (
+    build_handler_class as build_evaluation_handler_class,
+)
 from aixcoding.mock.model_catalog.modes import (
     DEFAULT_DELAY,
     MODES,
@@ -478,19 +488,25 @@ def build_handler_class() -> type[BaseHTTPRequestHandler]:
     return CatalogMockHandler
 
 
-def build_combined_handler_class(auth_state: MockAuthState) -> type[BaseHTTPRequestHandler]:
-    """One handler for both backends: auth paths go to it, the rest to us.
+def build_combined_handler_class(
+    auth_state: MockAuthState,
+    evaluation: MockEvaluationConfig | None = None,
+) -> type[BaseHTTPRequestHandler]:
+    """One handler for the mounted backends: each path goes to its owner.
 
     The client logs in before it can sync a catalog, so a single local
-    environment has to answer for both. Both parents subclass
-    :class:`~http.server.BaseHTTPRequestHandler`, so the combined class just has
-    to say which parent answers a request — and to arbitrate the two methods
-    they spell differently.
+    environment has to answer for both. The evaluation mock (user-evaluation
+    batch) rides along on the same port and validates tokens against the same
+    login state. All parents subclass
+    :class:`~http.server.BaseHTTPRequestHandler`, so the combined class just
+    has to say which parent answers a request — and to arbitrate the two
+    methods the first two spell differently.
     """
     catalog_cls = build_handler_class()
     auth_cls = build_auth_handler_class(auth_state)
+    evaluation_cls = build_evaluation_handler_class(evaluation or MockEvaluationConfig(), auth_state)
 
-    class CombinedMockHandler(catalog_cls, auth_cls):  # type: ignore[misc]
+    class CombinedMockHandler(catalog_cls, auth_cls, evaluation_cls):  # type: ignore[misc]
         def do_GET(self) -> None:
             if _is_auth_route(self.path):
                 auth_cls.do_GET(self)
@@ -500,6 +516,8 @@ def build_combined_handler_class(auth_state: MockAuthState) -> type[BaseHTTPRequ
         def do_POST(self) -> None:
             if _is_auth_route(self.path):
                 auth_cls.do_POST(self)
+            elif _is_evaluation_route(self.path):
+                evaluation_cls.do_POST(self)
             else:
                 catalog_cls.do_POST(self)
 
@@ -524,6 +542,11 @@ def _is_auth_route(target: str) -> bool:
     return urlsplit(target).path.startswith(AUTH_ROUTE_PREFIXES)
 
 
+def _is_evaluation_route(target: str) -> bool:
+    """Whether *target* belongs to the mounted evaluation mock."""
+    return urlsplit(target).path == EVALUATION_ROUTE
+
+
 def create_server(
     *,
     state: CatalogMockState | None = None,
@@ -532,16 +555,19 @@ def create_server(
     port: int = DEFAULT_PORT,
     quiet: bool = False,
     auth: MockAuthConfig | None = None,
+    evaluation: MockEvaluationConfig | None = None,
 ) -> CatalogMockServer:
     """Build a stopped mock server ready for ``serve_forever()``.
 
     *auth* mounts the login mock on the same port (its paths, see
-    ``AUTH_ROUTE_PREFIXES``); ``None`` serves the catalog alone.
+    ``AUTH_ROUTE_PREFIXES``); ``None`` serves the catalog alone. With the
+    login mock mounted, the evaluation mock is mounted too (*evaluation*
+    picks its mode; the default answers ``ok``).
     """
     if host not in _LOOPBACK_HOSTS:
         raise ValueError("The model catalog mock server may bind only to a loopback address.")
     auth_state = MockAuthState(auth) if auth is not None else None
-    handler = build_combined_handler_class(auth_state) if auth_state else build_handler_class()
+    handler = build_combined_handler_class(auth_state, evaluation) if auth_state else build_handler_class()
     server = CatalogMockServer(
         (host, port),
         handler,
@@ -563,17 +589,21 @@ def start(
     delay: float = DEFAULT_DELAY,
     quiet: bool = False,
     auth: MockAuthConfig | None = None,
+    evaluation: MockEvaluationConfig | None = None,
 ) -> RunningCatalogMock:
     """Start the mock (returns once bound; the server thread is a daemon); loopback binds only.
 
     *auth* mounts the login mock on the same port, so one origin covers both
-    backends the client talks to before it can sync a catalog.
+    backends the client talks to before it can sync a catalog (plus the
+    evaluation mock, in the mode *evaluation* names).
     """
     if host not in _LOOPBACK_HOSTS:
         raise ValueError("The model catalog mock server may bind only to a loopback address.")
     state = CatalogMockState(mode=mode, delay=delay)
     source = CatalogSource(Path(catalog_file) if catalog_file else None)
-    server = create_server(state=state, source=source, host=host, port=port, quiet=quiet, auth=auth)
+    server = create_server(
+        state=state, source=source, host=host, port=port, quiet=quiet, auth=auth, evaluation=evaluation
+    )
     thread = threading.Thread(target=server.serve_forever, name="chrys-model-catalog-mock", daemon=True)
     thread.start()
     displayed = f"[{host}]" if ":" in host else host
@@ -626,6 +656,12 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         default="auto",
         help="auth mock mode (default auto: no browser confirmation needed)",
     )
+    parser.add_argument(
+        "--evaluation-mode",
+        choices=EVALUATION_MODES,
+        default="ok",
+        help="user-evaluation mock mode mounted alongside the auth mock (default ok)",
+    )
     return parser
 
 
@@ -645,6 +681,7 @@ def main(argv: list[str] | None = None) -> int:
             delay=args.delay,
             quiet=args.quiet,
             auth=auth,
+            evaluation=MockEvaluationConfig(mode=args.evaluation_mode) if auth is not None else None,
         )
     except (OSError, ValueError) as exc:
         logger.error("mock failed to start: %s", exc)

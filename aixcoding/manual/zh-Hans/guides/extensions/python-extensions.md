@@ -20,20 +20,20 @@
 
 1. 将以下文件保存为 `~/.chrys/extensions/hello.py`（Windows 为 `%APPDATA%\chrys\extensions\hello.py`）：
 
-   ```python
-   """Greetings for trying out extensions."""
+```python
+"""Greetings for trying out extensions."""
 
-   from typing import Annotated
+from typing import Annotated
 
-   from chrys.extensions import Extension
+from chrys.extensions import Extension
 
-   extension = Extension()
+extension = Extension()
 
-   @extension.tool(requires_approval=False)
-   async def hello_greet(name: Annotated[str, "Who to greet"]) -> str:
-       """Greet someone by name."""
-       return f"Hello, {name}!"
-   ```
+@extension.tool(requires_approval=False)
+async def hello_greet(name: Annotated[str, "Who to greet"]) -> str:
+    """Greet someone by name."""
+    return f"Hello, {name}!"
+```
 
 2. 启动 AIxCoding-CLI，输入 `/agents tools`，在“扩展”下勾选 `hello`，然后点击“保存”。
 3. 对智能体说：“用 hello_greet 向小明问好。”对话中会显示这次工具调用及其参数和结果。
@@ -46,25 +46,19 @@
 
 - **作为文件或文件夹安装**：将扩展复制到 AIxCoding-CLI 配置目录的 `extensions` 文件夹中（macOS 和 Linux 为 `~/.chrys/extensions/`，Windows 为 `%APPDATA%\chrys\extensions\`）。扩展可以是单个文件 `<扩展 ID>.py`，也可以是文件夹 `<扩展 ID>/`：其中的 `__init__.py` 定义扩展，旁边还可以放其他模块（参阅[将扩展拆分为多个文件](#将扩展拆分为多个文件)）：
 
-  ```text
-  extensions/
-  ├── hello.py             # 扩展“hello”
-  └── tracker/             # 扩展“tracker”
-      ├── __init__.py
-      └── client.py
-  ```
+```text
+extensions/
+├── hello.py             # 扩展“hello”
+└── tracker/             # 扩展“tracker”
+    ├── __init__.py
+    └── client.py
+```
 
-  以 `_` 或 `.` 开头的名称会被忽略。以这种方式安装的扩展只能导入它自己的模块，以及 AIxCoding-CLI 自身运行环境中已有的模块。
+以 `_` 或 `.` 开头的名称会被忽略。以这种方式安装的扩展只能导入它自己的模块，以及 AIxCoding-CLI 自身运行环境中已有的模块。
 
-- **作为 Python 包安装**，适用于作者已发布为包的扩展。将它安装到 AIxCoding-CLI 所在的运行环境中。如果你用 uv 安装了 AIxCoding-CLI，用 `--with` 指定扩展的包名：
+- **作为 Python 包安装**，适用于作者已发布为包的扩展。将它安装到 AIxCoding-CLI 所在的运行环境中。AIxCoding-CLI 离线安装包无法添加额外的包，请改用文件方式安装扩展。
 
-  ```bash
-  uv tool install aixcoding-cli --with aixcoding-cli-pyproject
-  ```
-
-  uv 只保留最近一次命令中指定的包，因此每次都要列出你使用的所有扩展。以包的方式安装时，扩展需要的库也会一并安装。AIxCoding-CLI 离线安装包无法添加额外的包，请改用文件方式安装扩展。
-
-AIxCoding-CLI 只在这两处查找扩展，不会从项目文件夹中加载。
+AIxCoding-CLI 只在这两处查找扩展，不会从工作目录中加载。
 
 扩展的 ID 即其文件名或文件夹名，或其所在包为它指定的名称。ID 只能使用小写字母、数字和 `_`，必须以字母开头，并且不能与 AIxCoding-CLI 某个内置工具类别的 ID（例如 `shell`、`todo` 或 `sleep`）相同。如果两处安装了 ID 相同的扩展，两份都不会加载：请删除其中一份。
 
@@ -148,10 +142,17 @@ AIxCoding-CLI 在导入扩展时会检查每个工具：函数不是 `async def`
 | --- | --- |
 | `cwd` | 当前[工作目录](../daily-use/workspaces.md#工作目录)；以它为基准解析相对路径 |
 | `workspace_dirs` | 工作目录，以及其后的各个附加工作目录 |
-| `agent_name` | 调用该工具的智能体名称 |
+| `agent_name` | 调用该工具的智能体所使用的 profile 名 |
+| `caller_name` | 主智能体的 profile 名、子代理注册的工具名（如 `Explore`）或工作流节点 ID |
+| `invocation_type` | 与 `invocation_id` 对应的调用类型。扩展回调中为 `turn`、`sub_agent` 或 `workflow_node`，在调用之外为 `None` |
+| `invocation_id` | 当前主智能体回合、单次子代理调用或工作流节点激活的 ID，在调用之外为 `None` |
 | `session_id` | 会话 ID，或 `None` |
 | `data_dir` | 存放扩展自身文件的文件夹，跨会话保留：AIxCoding-CLI 配置目录中的 `extension-data/<扩展 ID>` |
 | `session_data_dir` | 存放扩展在本会话中文件的文件夹，位于会话目录内；会话没有目录时为 `None`。复刻会话时会复制这个文件夹，因此请保存相对于它的路径 |
+
+如果把名为 `Researcher` 的 profile 注册为工具 `Explore`，插件会读到 `agent_name="Researcher"` 和 `caller_name="Explore"`。并行调用两次 `Explore`，调用方名称和类型相同，调用 ID 各不相同。每次调用内部，工具、钩子和每轮上下文读到的这三个值一致。
+
+单次调用独享的资源可用 `(session_id, invocation_type, invocation_id)` 作键。同一会话内，若要让同名、同类型调用方的多次调用共享资源，可用 `(session_id, invocation_type, caller_name)` 作键。工作流节点重试时保留调用 ID，再次激活时获得新 ID。
 
 AIxCoding-CLI 会在工具首次使用这两个文件夹时创建它们，且只有你可以读取。上下文只在传给它的那次调用中有效：不要留到之后的调用中使用。工具只能通过其结果改变 AIxCoding-CLI 的状态；它修改的其他内容都是文件和服务，就像你运行的任何程序一样。
 
@@ -272,7 +273,7 @@ async def hide_tokens(call: ToolCall, result: ToolResult) -> str | None:
 - **调用后**：钩子接收该 `ToolCall` 和一个 `ToolResult`：`text` 是模型读到的内容；`failed` 表示调用是否未成功；`rejected` 表示调用是否被你、某个钩子或某个扩展拒绝；`duration_ms` 是耗时。返回文本即替换模型读到的内容，结果中的图片和其他附件会保留；返回 `None` 则保持不变。如果工具抛出了异常，无论钩子返回什么，模型读到的都是该错误。
 - **顺序**：钩子依次运行，先按智能体启用扩展的顺序，再按各扩展中声明的顺序，每个钩子看到的都是前一个钩子留下的内容。它们在你于 `hooks.yaml` 中配置的钩子之前运行。
 - **失败**：调用前钩子如果抛出 `ToolError` 以外的异常、运行时间超过超时时间（默认 10 秒，可用 `@extension.before_tool(timeout=...)` 设置），或返回的不是 dict，就会拒绝该调用。调用后钩子如果抛出异常、运行超时或返回的不是文本，结果会被替换为一条说明 AIxCoding-CLI 已隐去该结果的提示。这两种消息都会说明是哪个扩展的哪个钩子；错误本身不会展示给模型，在 TUI 中 AIxCoding-CLI 会把它记录在配置目录的 `logs/debug.log` 中。
-- **钩子看不到的调用**：由模型服务商自行运行的工具（例如服务商自带的网页搜索）、参数与工具不符的调用，以及[如果你在调用后钩子运行期间中断了调用，该调用保留工具返回的结果。
+- **钩子看不到的调用**：由模型服务商自行运行的工具（例如服务商自带的网页搜索）、参数与工具不符的调用。如果你在调用后钩子运行期间中断了调用，该调用保留工具返回的结果。
 
 同一个模型回复中的多个调用会同时运行，因此针对不同调用的钩子也可能同时运行。
 
@@ -282,12 +283,14 @@ async def hide_tokens(call: ToolCall, result: ToolResult) -> str | None:
 
 ```python
 # tracker/client.py
+
 def search_issues(query: str) -> list[dict[str, str]]:
     ...  # the request to the tracker, as in the example above
 ```
 
 ```python
 # tracker/__init__.py
+
 """Search issues in the team's issue tracker."""
 
 import asyncio
@@ -324,7 +327,7 @@ def test_reads_the_version(tmp_path):
     assert asyncio.run(pyproject_version(ctx)) == "1.2.0"
 ```
 
-`ToolContext.for_testing(cwd, data_dir=..., session_data_dir=..., agent_name=..., session_id=...)` 只为工具提供你传入的文件夹：未传入 `data_dir` 时访问 `ctx.data_dir` 会报错；未传入 `session_data_dir` 时 `ctx.session_data_dir` 为 `None`。
+`ToolContext.for_testing(cwd, data_dir=..., session_data_dir=..., agent_name=..., session_id=..., caller_name=..., invocation_type=..., invocation_id=...)` 只为工具提供你传入的文件夹：未传入 `data_dir` 时访问 `ctx.data_dir` 会报错；未传入 `session_data_dir` 时 `ctx.session_data_dir` 为 `None`。
 
 上下文和工具钩子同样是普通的异步函数。用 `TurnContext.for_testing(tmp_path, prompt="...")` 调用上下文；用你构造的 `ToolCall` 和 `ToolResult` 调用钩子：
 
@@ -377,7 +380,7 @@ dev = ["aixcoding-cli", "pytest"]
 
 | 现象 | 检查什么 |
 | --- | --- |
-| “工具”标签页中没有该扩展 | 文件位于配置目录的 `extensions` 文件夹中（而不是项目文件夹中），名称以 `.py` 结尾或是包含 `__init__.py` 的文件夹，且名称不以 `_` 或 `.` 开头。以包的方式安装时，包必须装在 AIxCoding-CLI 所在的运行环境中。 |
+| “工具”标签页中没有该扩展 | 文件位于配置目录的 `extensions` 文件夹中（而不是工作目录中），名称以 `.py` 结尾或是包含 `__init__.py` 的文件夹，且名称不以 `_` 或 `.` 开头。以包的方式安装时，包必须装在 AIxCoding-CLI 所在的运行环境中。 |
 | “扩展”下显示“已跳过 …” | ID 不符合上面的 ID 规则，或与某个内置工具类别重名。请重命名文件或文件夹。 |
 | 警告说智能体启动时未包含该扩展 | 警告会说明原因：扩展未安装、安装了两份、导入失败（消息中会给出错误），或其中某个工具的名称已被其他工具使用。 |
 | 调用结果为“Error: Function failed.” | 工具抛出了 `ToolError` 以外的异常。在 TUI 中，AIxCoding-CLI 会把它记录在配置目录的 `logs/debug.log` 中。对于需要让模型知道的失败，请抛出 `ToolError`。 |
