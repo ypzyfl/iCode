@@ -33,6 +33,8 @@ type -a aixcoding-cli
 
 安装的程序位于 `/usr/local/lib/aixcoding-cli/aixcoding-cli`，两个系统命令在 `/usr/local/bin`，双击入口为 `/Applications/AIxCoding-CLI.app`。选择错误架构的 PKG 会在安装检查阶段被拒绝。
 
+若旧版 ARM 包在 M 系列 Mac 上双击时提示安装 Rosetta，可先在终端运行 `/usr/local/bin/aixcoding-cli`。重新生成的 PKG 会为启动入口声明与主程序一致的原生架构；安装同版本新包即可更新入口。目标机首次双击仍需试装确认。
+
 ## 发布人员
 
 独立流读取指定正式 Release 的原压缩包及 SHA256SUMS.txt，两个 macOS runner 自动完成二次打包，不需本地打包或 Apple 凭据；PKG和校验/来源记录仅上传 Artifacts。主 CD、原 Release 附件均不修改。
@@ -48,6 +50,8 @@ Choose the `aarch64` PKG for Apple Silicon or `x86_64` for Intel. Run **AIxCodin
 These packages are unsigned. macOS or organizational policies may block them; ask your endpoint administrator to confirm admission. The installer does not disable security checks. Validate installation and first launch on an actual offline managed Mac.
 
 Open AIxCoding-CLI from Applications to launch Terminal, or run `aixcoding-cli` / `aixcoding`. Install a newer PKG to upgrade, or reinstall the same PKG without `--force`. User settings and sessions are retained. Do not use the application's own install/uninstall commands for this system package. An older `~/.local/bin` command may shadow it: check `/usr/local/bin/aixcoding-cli --version` and `type -a aixcoding-cli`.
+
+If an older ARM package prompts for Rosetta when opened on an M-series Mac, try `/usr/local/bin/aixcoding-cli` in Terminal. Rebuilt packages declare the launcher's native architecture to match the CLI; reinstalling the same version updates the launcher. First launch still needs verification on the target Mac.
 
 Native packaging and disposable-runner installation checks run in GitHub Actions only; no local packaging or Apple credentials are needed. The upgrade probe uses a synthetic older receipt, not a downloaded previous release. Local tests simulate the native command boundary and are not evidence of successful real Installer/Gatekeeper evaluation.
 

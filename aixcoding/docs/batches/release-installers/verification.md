@@ -1,5 +1,17 @@
 # 验证记录：正式 Release 安装包独立验证
 
+## 2026-12-11 macOS 原生启动回归
+
+基于 `main_aixcoding_cli` 的 `6451ab5b`，在 `fix/macos-native-launcher` 修复脚本 App 的原生架构声明。通过 `uv run --no-project --python /Volumes/外接SSD/Projects/iCode/.venv/bin/python` 复用已有环境，`PYTHONPATH` 显式指向当前树；未安装新依赖。
+
+修改前 macOS 测试 33 passed；新增回归后 14 failed/29 passed，缺失声明与未拒绝无效声明均复现。修复后 `pytest aixcoding/tests/packaging -n0 -q` 为 156 passed。
+
+`python aixcoding/tools/verify.py --smart --paths` 显式列出本次八个改动文件：首次运行因沙箱禁止绑定 loopback 端口而失败；同一命令在允许本地端口的环境重跑，Summary PASSED，custom 1571 passed/49 skipped，上游 Smart 无适用测试，非上游完整套件通过。Ruff check/format（两个 Python 文件）、`check_docs.py --closure`、`gen_customizations.py --strict`（148 登记/227 marker、0 warning）和 R2/R3 差异检查通过；后两项确认上游改动为零，R2 有既存文档解析警告。
+
+记录文件：`/tmp/aixcoding-native-launcher-red.log`、`/tmp/aixcoding-native-launcher-smart-unsandboxed.log`。无本地真实打包、安装、GitHub Actions 或 M1 GUI 验收；原生启动声明修复不能当作目标机已验证。
+
+两个独立子会话复核无 blocker，第二轮请求 `gpt-6.1-sol`；首轮另行实测 macOS 测试 43 passed、文档闭环 OK。未采纳的非阻塞夹具增强及目标机待验收项见 self-review.md。
+
 ## 2026-12-04 范围切换
 
 责任人明确修改为 release-only，并先独立流水线验证、以后再接主 CD。此前 MAC/DEB 测试结果属于旧接线方案，不能充当本阶段独立工作流通过的证据。
