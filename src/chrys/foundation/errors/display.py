@@ -276,7 +276,7 @@ def _describe_network(result: ErrorClassification, route_probe: Callable[[], boo
 
 
 def _provider_text(result: ErrorClassification) -> str | None:
-    """The model service's own failure wording, trimmed and capped; None when it gave none."""
+    """The model service's own failure wording, folded to one line, trimmed and capped; None when it gave none."""
     signal = result.signal
     text = signal.message if signal is not None else None
     if not isinstance(text, str):
@@ -284,6 +284,10 @@ def _provider_text(result: ErrorClassification) -> str | None:
     text = text.strip()
     if not text:
         return None
+    # One line: the display message is a single-line surface, whose sanitizer
+    # would otherwise turn each newline into U+FFFD and break the terminal
+    # card's "already shown" comparison against the raw text.
+    text = " ".join(text.split())
     return text if len(text) <= _MAX_PROVIDER_TEXT else f"{text[:_MAX_PROVIDER_TEXT]}…"
 
 

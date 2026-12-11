@@ -146,7 +146,7 @@ _COMPATIBILITY_CODES = {
         ("S00RA003", "", 422, "request_rejected", False),
         ("S00RA004", "INVALID_MODEL", 404, "request_rejected", False),
         ("S00QB005", "EMITTER_TIMEOUT", 408, "request_rejected", True),
-        ("S00QB007", "CLIENT_STOP", 418, "request_rejected", True),
+        ("S00QB007", "CLIENT_STOP", 418, "request_rejected", False),
         ("S00QB008", "NETWORK_ERROR", 499, "connection_lost", True),
         ("S00QB009", "CANCEL_FAILED", 500, "server_error", True),
         ("S00QB010", "MSG_SYSTEM_EXCEPTION_TIMEOUT", 408, "request_rejected", True),
@@ -165,7 +165,7 @@ _COMPATIBILITY_CODES = {
         ("S00QQ001", "QUEUE_FULL", 429, "rate_limited", True),
         ("S00QQ002", "QUEUE_TIMEOUT", 408, "request_rejected", True),
         ("S00QQ003", "QUEUE_DUPLICATE", 409, "request_rejected", True),
-        ("S00QQ004", "QUEUE_CANCELLED", 409, "request_rejected", True),
+        ("S00QQ004", "QUEUE_CANCELLED", 409, "request_rejected", False),
         ("S00QQ005", "QUEUE_CONTINUATION_ERROR", 502, "server_error", True),
         ("S00QQ006", "REQUEST_ALREADY_RUNNING", 409, "request_rejected", True),
         ("S00QQ007", "REQUEST_NOT_FOUND", 404, "request_rejected", True),
@@ -285,6 +285,9 @@ def test_unknown_unified_code_without_status_keeps_prefix_policy(code: str, retr
         ("S00RA001", 422, False),
         ("S00RP001", 403, False),
         ("S00RZ999", 502, False),
+        # User-initiated stop/cancel: terminal beside the prefix rule.
+        ("S00QB007", 418, False),
+        ("S00QQ004", 409, False),
         ("S00QQ002", 408, True),
         ("S00QB008", 499, True),
         ("S00QA099", 403, True),
@@ -295,7 +298,7 @@ def test_unknown_unified_code_without_status_keeps_prefix_policy(code: str, retr
     ],
 )
 def test_retryable_prefix_policy(code: str, status: int, retryable: bool) -> None:
-    """Every current or future S00 code follows the R-prefix rule through translation."""
+    """Every current or future S00 code follows the R-prefix rule through translation, bar the stop/cancel pair."""
     verdict = verdict_for(code, status)
     assert verdict.unified_code == code
     assert verdict.retryable is retryable

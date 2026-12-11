@@ -304,3 +304,49 @@ uv run python aixcoding/tools/check_docs.py --closure → OK
 评审的 blocker-1/2/3、major-1～4 本轮不修改（涉及重试语义、展示口径与带外挂点，需单独裁决）；
 major-5 的 marker 归属提示与 design §五 R1 对照表本轮未补。design 的 R2 行数与登记表已按实际更新，
 **需责任人重签**（R10）。
+
+## 2026-12-11 第二轮评审整改复验
+
+按责任人 2026-12-11 的裁决：blocker-2 与 major-1 修复、major-5 补齐 marker 与 R1 表；
+blocker-1 记为已知风险、blocker-3 记为非目标；major-2/3/4 待裁决（design §十一）。
+
+### 1. 改动
+
+- **blocker-2**：`foundation/errors/display.py::_provider_text` 在截断前把文案折叠为单行
+  （单行面上的换行会被 sanitizer 换成 U+FFFD，并让终态卡的"已展示"比较失效）；
+  `event_handlers.py::on_error` 的去重改为两侧空白归一化后比较。
+  新增锚点：`aixcoding/tests/llm/test_gateway_display_v2.py::test_multiline_provider_text_folds_to_one_line`、
+  `tests/app/tui/screens/main/test_error_display.py::test_a_wrapped_provider_text_is_not_repeated_as_the_raw_line`。
+- **major-1**：`gateway_status/codes.py` 增 `_TERMINAL_UNIFIED_CODES = {"S00QB007", "S00QQ004"}`
+  （用户主动停止/取消），`_unified_retryable` 先判例外；码表两行与 `test_retryable_prefix_policy`
+  的参数同步为 `False`。
+- **major-5**：`event_handlers.py` 的 7 处 `facts` 透传各补同一 marker，登记点
+  `tui-error-shows-unified-code` 计数 1→7；design §五 补 R1 逐行归属表。
+
+### 2. 门禁与测试
+
+```text
+uv run ruff check src/ tests/ aixcoding/tests/ → All checks passed
+uv run ruff format --check（同范围）→ 3096 files already formatted
+uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys → 三平台全绿
+uv run pytest aixcoding/tests/llm aixcoding/tests/tui → 311 passed
+uv run pytest tests/app/tui/screens/main/test_error_display.py \
+  tests/app/tui/screens/test_model_config_test_button.py tests/foundation/i18n \
+  tests/orchestration/engine/test_rollback_swap.py → 418 passed, 4 skipped
+uv run pytest tests/architecture/test_layering.py -n0 → 223 passed
+uv run python aixcoding/tools/gen_customizations.py --strict
+  → check OK — 158 registration row(s) / 244 marker(s) / 0 warning
+uv run python aixcoding/tools/check_docs.py --closure → OK
+```
+
+### 3. 差异面
+
+- `event_handlers.py` 对主干：**+44/−15（`-U0` 16 hunk）**；`display.py` +63；
+  `test_error_display.py` +80/−2；`test_rollback_swap.py` 与主干一致（不在改动集）。
+- hunk 口径统一为 `git diff -U0`；默认 `-U3` 会把相邻块合并，两种数字不可混用。
+
+### 4. 未处理项
+
+major-2（`S00` 前缀识别过宽）、major-3（非网关 `error.code` 撞旧名）、major-4（上游测试换了被测对象）
+待裁决。design 的 R2 行数、登记计数与正文（§A 终态例外、§五 R1 表、§十一 裁决记录）已更新，
+**需责任人重签**（R10）。

@@ -61,6 +61,16 @@ def test_long_provider_text_is_capped() -> None:
     assert text.startswith("x" * 500)
 
 
+def test_multiline_provider_text_folds_to_one_line() -> None:
+    # The display message is a single-line surface: a newline would be replaced
+    # by U+FFFD there and the terminal card would repeat the raw text.
+    exc = _failure("模型排队已满，\n请稍后重试")
+    text = _text(exc)
+    assert text == "模型排队已满， 请稍后重试"
+    assert "\n" not in text
+    assert "\ufffd" not in text
+
+
 @pytest.mark.parametrize("kind", [ErrorKind.SERVER_ERROR, ErrorKind.AUTH_FAILED, ErrorKind.OVERLOADED])
 def test_rule_is_not_tied_to_one_kind(kind: ErrorKind) -> None:
     exc = ProviderResponseError("boom", f"上游报错：{kind}", kind=kind, retryable=False)

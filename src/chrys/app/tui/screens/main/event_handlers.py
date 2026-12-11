@@ -1593,6 +1593,7 @@ class BackendEventHandler:
         """Render an auto-retry banner inside the owning sub-agent card."""
         if not _chat_sub_agent(event.origin):
             return
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
         message = (
             event.message
             if event.display_message is None
@@ -1637,6 +1638,7 @@ class BackendEventHandler:
             event.last_error,
             event.retry_attempts,
             event.diagnostic_path,
+            # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
             last_error_display=(
                 None
                 if event.last_error_display is None
@@ -2040,6 +2042,7 @@ class BackendEventHandler:
         arrives), and no turn ran, so the transcript and retry mode stay as they are.
         """
         message = event.message if event.display_message is None else self._render_display(event.display_message)
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
         self.notify(
             append_unified_code(message, event.facts), title=_WARNING_TITLE.bind(), severity="warning", timeout=8
         )
@@ -2122,7 +2125,7 @@ class BackendEventHandler:
     async def on_error(self, event: Error) -> None:
         if event.code in {"manual_settings_reload_failed", "manual_settings_reload_denied"}:
             self.notify(
-                self._render_display_with_hint(event.display_message, event.display_hint, event.facts)
+                self._render_display_with_hint(event.display_message, event.display_hint)
                 if event.display_message and event.display_hint
                 else event.display_message or event.message,
                 title=SETTINGS_TITLE.bind(),
@@ -2166,6 +2169,7 @@ class BackendEventHandler:
         )
         # UI surfaces show the localized display when the producer attached
         # one; ``full_msg`` keeps the raw protocol text for debug lines.
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
         display_full = (
             full_msg
             if event.display_message is None
@@ -2242,6 +2246,7 @@ class BackendEventHandler:
         terminal_request = GcAbsorbRequested(GcAbsorbReason.TURN_TERMINAL, terminal_boundary=True) if was_live else None
         # Build a short version for the status bar (strip JSON payload); its
         # one line has no room for the hint.
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
         short_msg = (
             full_msg
             if event.display_message is None
@@ -2256,7 +2261,9 @@ class BackendEventHandler:
         # would repeat it; one line says it better. Anything else keeps both.
         if with_raw and event.display_message is not None:
             shown = self._render_display(event.display_message).strip()
-            if shown and shown in raw_msg:
+            # Whitespace-normalised on both sides: the display folds the service's
+            # wording to one line while the raw text may wrap it.
+            if shown and " ".join(shown.split()) in " ".join(raw_msg.split()):
                 with_raw = False
         if with_raw:
             chat_msg = f"{display_full}\n{self._extract_error_detail(raw_msg)}"
@@ -2420,6 +2427,7 @@ class BackendEventHandler:
         # the open intermediate assistant message would otherwise act as
         # stale attach points for the re-run's tool calls, causing new
         # sub-agent cards to appear under the old assistant block.
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
         retry_msg = (
             event.message
             if event.display_message is None

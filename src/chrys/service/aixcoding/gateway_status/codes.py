@@ -244,8 +244,17 @@ def verdict_for(err_code: str, status: int | None) -> GatewayVerdict:
     )
 
 
+# User-initiated stop/cancel scenes: the user ended the attempt, so no retry
+# lane may send it again. The bare ``S00R`` prefix misses these two (owner
+# ruling 2026-12-11; kept beside the prefix rule rather than in the table
+# because the rows' own verdicts are pre-v2 history).
+_TERMINAL_UNIFIED_CODES: Final = frozenset({"S00QB007", "S00QQ004"})
+
+
 def _unified_retryable(code: str) -> bool:
     """The signed retry policy for every current or future ``S00…`` code."""
+    if code in _TERMINAL_UNIFIED_CODES:
+        return False
     return not code.startswith("S00R")
 
 

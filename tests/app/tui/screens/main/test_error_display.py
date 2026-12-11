@@ -18,7 +18,7 @@ from chrys.app.tui.screens.main.state import MainScreenState, RunState
 from chrys.foundation.branding import APP_DISPLAY_NAME
 from chrys.foundation.config.settings import Settings
 from chrys.foundation.errors import ROUTE_EXTENSION_KEY, ErrorKind, Origin, RouteFacts, clean_error_message
-from chrys.foundation.errors.display import _DNS_FAILED, _MAYBE_OFFLINE, display_fields
+from chrys.foundation.errors.display import _DNS_FAILED, _MAYBE_OFFLINE, _PROVIDER_TEXT, display_fields
 from chrys.foundation.events.types import (
     AgentLoadFailed,
     Error,
@@ -167,6 +167,21 @@ def test_turn_error_appends_unified_code_to_ui_only() -> None:
     shown = f"{message}(S00QQ001) {hint}"
     assert surfaces.chat_errors == [f"{shown}\n{_RAW}"]
     assert [Localizer("en").render(item) for item in surfaces.status] == [f"Error: {message}(S00QQ001)"]
+
+
+def test_a_wrapped_provider_text_is_not_repeated_as_the_raw_line() -> None:
+    """A multi-line service message folds to one line and the raw line stays away."""
+    handler, surfaces = _handler(LocaleController(Settings(locale="en")))
+    event = Error(
+        code="executor_error",
+        message="模型排队已满\n请稍后重试",
+        display_message=_PROVIDER_TEXT.bind(message="模型排队已满 请稍后重试"),
+        facts=_facts(),
+    )
+
+    asyncio.run(handler.on_error(event))
+
+    assert surfaces.chat_errors == ["模型排队已满 请稍后重试(S00QQ001)"]
 
 
 def test_other_errors_with_a_display_still_show_it_alone() -> None:

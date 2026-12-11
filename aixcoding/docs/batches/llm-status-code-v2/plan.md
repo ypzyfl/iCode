@@ -31,15 +31,19 @@ R2 清单已批准，具体文件、行数与登记点以 `design.md` 当前 R2 
 （活文档；吸收 retry-logic / desktop-wire-reference-v3 草稿并按最终实现修正 3 处口径）。
 本分支的验证与审计证据见 `verification.md` 追加节；未推送。
 
-**2026-12-11 上游改动收敛（评审 major-5 部分整改）**：按责任人裁决，只做两项、不改任何重试语义——
+**2026-12-11 上游改动收敛（评审 major-5 部分整改）**：按责任人裁决——
 ① 删除 `event_handlers.py::on_error` 中 `session_fork_failed` / `session_clear_failed` 两处追码追加
 （这两类事件构造不带 `facts`，追加恒为 no-op，属死代码）；② 把追码规则从上游文件移到定制包
 `gateway_status/tui_copy.py::append_unified_code`，上游 `_render_display_with_hint` 只留一行调用。
 连带效果：`tests/orchestration/engine/test_rollback_swap.py` 的夹具随之恢复原状，该文件退出本批
 上游改动集（R2 表与登记表 `test-rollback-renderer-code` 同步删除）。
-`event_handlers.py` 对主干的差异由 +53/−18（15 hunk）收敛为 +37/−16（13 hunk）；行为逐字不变。
-评审的其余 finding（blocker-1/2/3、major-1～4）按责任人指令本轮不处理。
-R2 表与登记表已更新，**需责任人在 design.md 重签**（R10）。
+行为逐字不变。hunk 口径：本文此前记的 15/13 为 `git diff -U0` 计数；默认 `-U3` 会把相邻块合并。
+
+**2026-12-11 第二轮评审整改（aa860a9a 之后）**：blocker-2 修复（多行文案折叠单行 + 去重空白归一化）、
+major-1 修复（`S00QB007` / `S00QQ004` 终态例外）、major-5 补 7 处 `facts` 透传 marker 与 §五 R1 对照表；
+blocker-1 记为已知风险（重试策略后续统一调整）、blocker-3 记为非目标（无 trace 路径不挂 carrier），
+详见 design §十一。`event_handlers.py` 对主干最终为 +44/−15（`-U0` 16 hunk）；major-2/3/4 待裁决。
+R2 表、登记表（`tui-error-shows-unified-code` 计数 1→7）与 design 正文均已更新，**需责任人再次重签**。
 
 ## 待办
 

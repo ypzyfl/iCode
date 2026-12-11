@@ -109,20 +109,22 @@ carrier：GatewayFailure（unified_code / err_code / trace_id / retryable）挂�
 
 域字母含义：`RA` 网关业务校验（现行规范域）；`UP` 模型调用失败（现行规范域）；`QB` 网关系统级
 失败；`RP` 鉴权校验（现行规范域）；`QA`/`QP` 已废弃规范域的兼容别名；`QQ` 排队。
-`S00QB007`（`CLIENT_STOP`）**已由服务端移除**，码表行保留为兼容别名、不设特殊否决分支
-（2026-12-10 增补，见 design.md）。
+`S00QB007`（`CLIENT_STOP`）**已由服务端移除**，码表行保留为兼容别名，并在统一重试规则里
+作为终态例外（2026-12-11 裁决，见 design.md）。
 
-### 2.2 统一重试规则：`S00R` 系列不重试，其余 `S00…` 全可重试
+### 2.2 统一重试规则：`S00R` 系列与停止/取消两类码不重试，其余 `S00…` 全可重试
 
-裁决出处：责任人 2026-12-10 确认，见 `llm-status-code-v2/design.md` §A 与文首增补段。
+裁决出处：责任人 2026-12-10 确认、2026-12-11 增补终态例外，见 `llm-status-code-v2/design.md` §A。
 
-- 实现：`codes.py::_unified_retryable` —— `not code.startswith("S00R")`。
-  即**第 4 位域字母为 `R` 的码（RA、RP 两个域）终态不重试；其余一切 `S00…` 码（含未来新增的
-  未知码、透明码）一律可重试**。
+- 实现：`codes.py::_unified_retryable` —— 命中 `_TERMINAL_UNIFIED_CODES`（`S00QB007`、`S00QQ004`）
+  则 `False`，否则 `not code.startswith("S00R")`。
+  即**第 4 位域字母为 `R` 的码（RA、RP 两个域）与用户主动停止/取消的两个码终态不重试；其余一切
+  `S00…` 码（含未来新增的未知码、透明码）一律可重试**。
 - 生效位置：`codes.py::verdict_for` 出口——凡 8 位码（表内精确行、透明码、未知码）的裁决，
   `retryable` 一律取 `_unified_retryable`，**码表行内置 retryable 被统一规则覆盖**（行值只是
-  v2 前旧判定）。因此旧表标"否"的排队重复/取消/超时、鉴权别名域（QP）、请求非法别名域（QA）、
-  `CLIENT_STOP`/`NETWORK_ERROR`/`CANCEL_FAILED` 等，现在**都是可重试**（详见 §4.5.1）。
+  v2 前旧判定）。因此旧表标"否"的排队重复/超时、鉴权别名域（QP）、请求非法别名域（QA）、
+  `NETWORK_ERROR`/`CANCEL_FAILED` 等，现在**都是可重试**；排队取消（`S00QQ004`）与
+  `CLIENT_STOP`（`S00QB007`）保持不重试（详见 §4.5.1）。
   唯一的重试语义变更就是这条前缀规则（design.md §七）。
 - 边界：统一规则只作用于 `S00…` 码；**v1 旧名帧保持 `_V1_VERDICTS` 冻结判定**，不适用前缀规则。
 - `kind` 与数值状态不被该规则覆盖：`kind` 仍取码表行；帧内自带的数字状态优先于行内状态
@@ -205,7 +207,8 @@ carrier：GatewayFailure（unified_code / err_code / trace_id / retryable）挂�
 
 > 本节判定链为：网关码 → `verdict_for`（§2.2 统一规则）→ `ProviderResponseError(explicit_retryable=…)`
 > / carrier 覆盖钩子 → `classify_error` → wire 重试车道。逐码明细已按**最终统一规则**重刷；
-> 旧稿把 `S00QB007/QB008/QQ002/QQ003/QQ004/QQ006` 等列为"不重试"的口径已作废。
+> 旧稿把 `S00QB007/QB008/QQ002/QQ003/QQ004/QQ006` 等一概列为"不重试"的口径已作废；
+> 2026-12-11 起其中 `S00QB007` 与 `S00QQ004`（用户主动停止/取消）恢复为终态例外，其余按统一规则重试。
 
 ### 4.1 预算（次数）
 
@@ -272,7 +275,7 @@ carrier：GatewayFailure（unified_code / err_code / trace_id / retryable）挂�
 | S00QB004 | 502 | server_error | 是 | 是 | UPSTREAM_STREAM_ERROR | 同上 |
 | S00QB005 | 408 | request_rejected | 是 | 是 | EMITTER_TIMEOUT | |
 | S00QB006 | 408 | request_rejected | 是 | 是 | MODEL_TIME_OUT | QB006 亦为兼容别名 |
-| S00QB007 | 418 | request_rejected | 否 | **是** | CLIENT_STOP | **服务端已移除该场景**；行保留为兼容别名，不设否决分支（2026-12-10 增补） |
+| S00QB007 | 418 | request_rejected | 否 | **否** | CLIENT_STOP | 用户主动停止：终态例外（2026-12-11）；服务端已移除该场景，行保留为兼容别名 |
 | S00QB008 | 499 | connection_lost | 否 | **是** | NETWORK_ERROR | 统一规则覆盖旧"否" |
 | S00QB009 | 500 | server_error | 否 | **是** | CANCEL_FAILED | /cancel 自身失败；统一规则覆盖旧"否" |
 | S00QB010 | 408 | request_rejected | 是 | 是 | MSG_SYSTEM_EXCEPTION_TIMEOUT | |
@@ -301,7 +304,7 @@ carrier：GatewayFailure（unified_code / err_code / trace_id / retryable）挂�
 | S00QQ001 | 429 | rate_limited | 是 | 是 | QUEUE_FULL | 队列腾出槽位即可成功 |
 | S00QQ002 | 408 | request_rejected | 否 | **是** | QUEUE_TIMEOUT | 统一规则覆盖旧"否" |
 | S00QQ003 | 409 | request_rejected | 否 | **是** | QUEUE_DUPLICATE | 同上 |
-| S00QQ004 | 409 | request_rejected | 否 | **是** | QUEUE_CANCELLED | 同上 |
+| S00QQ004 | 409 | request_rejected | 否 | **否** | QUEUE_CANCELLED | 用户主动取消：终态例外（2026-12-11） |
 | S00QQ005 | 502 | server_error | 是 | 是 | QUEUE_CONTINUATION_ERROR | 规范"未归码"，暂定 502；统一规则下可重试（design 已裁决，非开放项） |
 | S00QQ006 | 409 | request_rejected | 否 | **是** | REQUEST_ALREADY_RUNNING | 统一规则覆盖旧"否" |
 | S00QQ007 | 404 | request_rejected | 否 | **是** | REQUEST_NOT_FOUND | 同上 |
