@@ -80,11 +80,16 @@ carrier：GatewayFailure（unified_code / err_code / trace_id / retryable）挂�
    **之前**，非自有 trace 也要拿到 carrier；已有 carrier 不覆盖——流内已挂过的更具体裁决优先）。
    取码来源：
    - 响应头 `x-csas-status-code`，含规范示例里的容错拼写 `x-csas-staus-code`
-     （`gateway_status/outband.py::header_code`，两拼写都读，值须 `S00` 开头）；
-   - 契约 A 响应体的 `error.code` 或顶层 `code`（`attach.py::_body_code`，8 位码或码表旧名均可）；
+     （`gateway_status/outband.py::header_code`，两拼写都读，值须符合码形状）；
+   - 契约 A 响应体的 `error.code` 或顶层 `code`（`attach.py::_body_code`）：8 位码按形状采信；
+     旧名只在 body 带网关契约特征（顶层数值 `code` 在 HTTP 区间，或 `error.traceId` 存在）时采信，
+     避免别家 provider 的 `error.code`（如 `NETWORK_ERROR`）被当网关码；
    - `traceId` 从契约 A 的 `error.traceId` / 顶层取（`attach.py::_trace_id`）。
    然后以 `verdict_for(code, 真实状态)` 计算裁决并挂 `GatewayFailure`；旧名经
    `codes.py::unified_code_of` 反查补 `unified_code`。
+   **码形状**：固定族 `S00` + 两个大写域字母 + 三位数字；`S00UM…`（模型错误码）与
+   `S00UN…`（三位 HTTP 状态）按前缀。仅以 `S00` 开头而形状不符的串（`S00`、`S00abc`、
+   `S00QQ0010` 等）不识别、不挂载体。
 
 ### 1.3 排队帧：位置 / 放行 / 拒绝
 

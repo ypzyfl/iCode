@@ -45,6 +45,11 @@ blocker-1 记为已知风险（重试策略后续统一调整）、blocker-3 记
 详见 design §十一。`event_handlers.py` 对主干最终为 +44/−15（`-U0` 16 hunk）；major-2/3/4 待裁决。
 R2 表、登记表（`tui-error-shows-unified-code` 计数 1→7）与 design 正文均已更新，**需责任人再次重签**。
 
+**2026-12-11 第三轮整改（major-2/3/4）**：major-2 增码形状校验（`S00[A-Z]{2}\d{3}` / `S00UM…` /
+`S00UN…`），畸形 `S00…` 串不再当网关码；major-3 带外 body 的旧名仅在网关契约特征
+（顶层数值码或 `traceId`）下采信；major-4 恢复 RATE_LIMITED + 服务端原话用例并断言新行为，
+模板让位场景另留一条上游用例。对应 §十一 已更新为已修。
+
 ## 待办
 
 - [x] `requirements.md`（需求 + 裁决 + 验收）

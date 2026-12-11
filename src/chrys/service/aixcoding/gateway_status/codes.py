@@ -25,6 +25,7 @@ status's coarse kind instead of vanishing into ``unknown``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
@@ -184,6 +185,25 @@ _FINAL_KINDS: Final = frozenset(
 )
 
 
+# The fixed families are ``S00`` + two domain letters + three digits. ``S00UM…``
+# carries the model's own error code (not enumerable) and ``S00UN…`` the nginx
+# status; both are shape-checked by prefix. Anything else that merely starts
+# with ``S00`` is not a gateway code and must not be treated as one.
+_FIXED_CODE_RE: Final = re.compile(r"S00[A-Z]{2}\d{3}")
+
+
+def is_unified_code_shape(code: str) -> bool:
+    """Whether *code* has the gateway's 8-digit shape (fixed, UM or UN family)."""
+    if _FIXED_CODE_RE.fullmatch(code):
+        return True
+    if code.startswith(_UN):
+        tail = code[len(_UN) :]
+        return len(tail) == 3 and tail.isdigit()
+    if code.startswith(_UM):
+        return len(code) > len(_UM) and code[len(_UM) :].isalnum()
+    return False
+
+
 def is_legacy_code(code: str) -> bool:
     """Whether *code* is a legacy errCode from the frozen v1 vocabulary."""
     return code in _V1_VERDICTS
@@ -191,12 +211,12 @@ def is_legacy_code(code: str) -> bool:
 
 def is_gateway_code(code: str) -> bool:
     """Whether *code* belongs to the gateway vocabulary (legacy or 8-digit)."""
-    return code in KNOWN_ERR_CODES or code.startswith("S00")
+    return code in KNOWN_ERR_CODES or is_unified_code_shape(code)
 
 
 def is_unknown_unified_code(code: str) -> bool:
     """Whether *code* is an unrecognised ``S00…`` code outside the transparent families."""
-    return code.startswith("S00") and code not in _BY_UNIFIED and not code.startswith((_UM, _UN))
+    return is_unified_code_shape(code) and code not in _BY_UNIFIED and not code.startswith((_UM, _UN))
 
 
 def verdict_for(err_code: str, status: int | None) -> GatewayVerdict:
@@ -229,7 +249,7 @@ def verdict_for(err_code: str, status: int | None) -> GatewayVerdict:
             retryable,
             err_code=err_code,
         )
-    unified_code = err_code if err_code.startswith("S00") else None
+    unified_code = err_code if is_unified_code_shape(err_code) else None
     if status is None:
         retryable = _unified_retryable(unified_code) if unified_code is not None else True
         return GatewayVerdict(None, None, retryable, unified_code=unified_code)
@@ -273,6 +293,6 @@ def _transparent_verdict(code: str) -> GatewayVerdict | None:
 
 def unified_code_of(err_code: str) -> str | None:
     """The 8-digit code that corresponds to a legacy *err_code*, when one exists."""
-    if err_code.startswith("S00"):
+    if is_unified_code_shape(err_code):
         return err_code
     return _UNIFIED_FROM_LEGACY.get(err_code)

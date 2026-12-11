@@ -22,7 +22,13 @@ from typing import Any
 from chrys.foundation.errors import ProviderResponseError
 
 from .carrier import GatewayFailure, attach
-from .codes import KNOWN_ERR_CODES, is_gateway_code, is_unknown_unified_code, verdict_for
+from .codes import (
+    KNOWN_ERR_CODES,
+    is_gateway_code,
+    is_unified_code_shape,
+    is_unknown_unified_code,
+    verdict_for,
+)
 
 _detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
 """File-only technical channel (ADR-0017): reaches a file on every surface, at
@@ -89,14 +95,14 @@ def unified_code_of_body(body: object) -> str | None:
     """The 8-digit code a gateway error body names, without classifying the failure.
 
     Log lines that must keep the old errCode read this beside it. Legacy names
-    and numeric statuses answer None; an unknown ``S00…`` code still answers
-    itself so the gap stays visible in the log.
+    and numeric statuses answer None; an unknown ``S00…`` code of the right
+    shape still answers itself so the gap stays visible in the log.
     """
     if not isinstance(body, dict):
         return None
     for key in ("error_code", "err_code", "code"):
         value = body.get(key)
-        if isinstance(value, str) and value.startswith("S00"):
+        if isinstance(value, str) and is_unified_code_shape(value):
             return value
     return None
 
@@ -114,9 +120,10 @@ def _code_of(body: dict[str, Any]) -> str | None:
         return value
     # ``err_code`` is the v1 gateway field: accept any non-empty string, as that
     # shape always did — a code the codebook does not know yet still degrades to
-    # its numeric status instead of slipping through unrecognised.
+    # its numeric status instead of slipping through unrecognised. An ``S00…``
+    # value that fails the shape check is not a gateway code at all.
     value = body.get("err_code")
-    if isinstance(value, str) and value:
+    if isinstance(value, str) and value and not (value.startswith("S00") and not is_unified_code_shape(value)):
         return value
     value = body.get("code")
     return value if _is_gateway_name(value) else None
@@ -124,7 +131,7 @@ def _code_of(body: dict[str, Any]) -> str | None:
 
 def _is_code(value: object) -> bool:
     """Whether *value* is a non-empty string naming a gateway code (known or not)."""
-    return isinstance(value, str) and bool(value) and (value.startswith("S00") or is_gateway_code(value))
+    return isinstance(value, str) and bool(value) and (is_unified_code_shape(value) or is_gateway_code(value))
 
 
 def _is_gateway_name(value: object) -> bool:

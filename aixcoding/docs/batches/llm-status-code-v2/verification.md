@@ -347,6 +347,32 @@ uv run python aixcoding/tools/check_docs.py --closure → OK
 
 ### 4. 未处理项
 
-major-2（`S00` 前缀识别过宽）、major-3（非网关 `error.code` 撞旧名）、major-4（上游测试换了被测对象）
-待裁决。design 的 R2 行数、登记计数与正文（§A 终态例外、§五 R1 表、§十一 裁决记录）已更新，
-**需责任人重签**（R10）。
+major-2/3/4 已在第三轮整改（见下节）。design 的 R2 行数、登记计数与正文（§A 终态例外、
+§B 码形状、§C 契约特征、§五 R1 表、§十一 裁决记录）已更新，**需责任人重签**（R10）。
+
+## 2026-12-11 第三轮整改复验（major-2/3/4）
+
+- **major-2**：`codes.py` 新增 `is_unified_code_shape`（固定族 `S00[A-Z]{2}\d{3}`；
+  `S00UM…` 非空字母数字后缀；`S00UN…` 三位数字后缀），并在 `is_gateway_code` /
+  `is_unknown_unified_code` / `unified_code_of` / `verdict_for` / `translate` / `attach` /
+  `outband.header_code` / `retryable_rejection` 统一使用；畸形串不挂载体、不改写判定。
+  新增参数化用例 `test_malformed_code_never_reads_as_a_gateway_failure`（7 种畸形串）。
+- **major-3**：`attach.py::_body_code` 对 body 旧名增加网关契约特征门槛（顶层数值 `code` 在
+  HTTP 区间，或 `error.traceId` 存在）；新增 `test_non_gateway_body_code_does_not_steer_the_verdict`。
+- **major-4**：`tests/app/tui/screens/test_model_config_test_button.py` 恢复 RATE_LIMITED +
+  服务端原话用例（断言原话展示、模板不出现、原文随后），保留 CONTEXT_OVERFLOW 的模板让位用例。
+
+门禁与测试：
+
+```text
+uv run ruff check src/ tests/ aixcoding/tests/ → All checks passed
+uv run ruff format --check（同范围）→ 全绿
+uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys → 三平台全绿
+uv run pytest aixcoding/tests/llm aixcoding/tests/tui → 319 passed
+uv run pytest tests/app/tui/screens/main/test_error_display.py \
+  tests/app/tui/screens/test_model_config_test_button.py tests/foundation/i18n \
+  tests/orchestration/engine/test_rollback_swap.py → 419 passed, 4 skipped
+uv run pytest tests/architecture/test_layering.py -n0 → 223 passed
+uv run python aixcoding/tools/gen_customizations.py --strict → 158 行 / 244 marker / 0 warning
+uv run python aixcoding/tools/check_docs.py --closure → OK
+```

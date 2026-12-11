@@ -31,7 +31,7 @@ from typing import Any
 
 import httpx
 
-from .codes import is_gateway_code, is_legacy_code, unified_code_of, verdict_for
+from .codes import is_gateway_code, is_legacy_code, is_unified_code_shape, unified_code_of, verdict_for
 
 _detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
 """File-only technical channel (ADR-0017): reaches a file on every surface, at
@@ -139,6 +139,6 @@ def header_code(headers: httpx.Headers | None) -> str | None:
         return None
     for name in ("x-csas-status-code", "x-csas-staus-code"):
         value = headers.get(name)
-        if isinstance(value, str) and value.startswith("S00"):
+        if isinstance(value, str) and is_unified_code_shape(value):
             return value
     return None

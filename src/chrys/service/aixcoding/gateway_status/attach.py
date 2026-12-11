@@ -23,7 +23,7 @@ import logging
 from typing import Any
 
 from .carrier import GatewayFailure, attach, read
-from .codes import is_gateway_code, is_unknown_unified_code, unified_code_of, verdict_for
+from .codes import is_gateway_code, is_unified_code_shape, is_unknown_unified_code, unified_code_of, verdict_for
 from .outband import header_code
 
 _detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
@@ -74,15 +74,38 @@ def attach_outband_failure(exc: BaseException) -> None:
 
 
 def _body_code(body: Any) -> str | None:
-    """The 8-digit (or legacy) code the exception body names, when it names one."""
+    """The 8-digit code the exception body names, when it names one.
+
+    A well-formed unified code qualifies on its own. A legacy name does too only
+    when the body carries the gateway's own contract markers (a numeric top-level
+    ``code`` in the HTTP range or a ``traceId``): another provider's envelope may
+    spell ``NETWORK_ERROR`` in ``error.code``, and reading that would let that
+    provider's failure steer the gateway verdict.
+    """
     if not isinstance(body, dict):
         return None
     error = body.get("error")
     candidates = (error.get("code") if isinstance(error, dict) else None, body.get("code"))
+    gateway_contract = _is_gateway_contract_body(body, error)
     for value in candidates:
-        if isinstance(value, str) and value and (value.startswith("S00") or is_gateway_code(value)):
+        if not isinstance(value, str):
+            continue
+        if is_unified_code_shape(value):
+            return value
+        if gateway_contract and is_gateway_code(value):
             return value
     return None
+
+
+def _is_gateway_contract_body(body: dict[str, Any], error: Any) -> bool:
+    """Whether *body* carries the gateway's contract markers, not another provider's envelope."""
+    code = body.get("code")
+    if type(code) is int and 100 <= code <= 599:
+        return True
+    if isinstance(error, dict):
+        trace_id = error.get("traceId")
+        return isinstance(trace_id, str) and bool(trace_id)
+    return False
 
 
 def _trace_id(body: Any) -> str | None:

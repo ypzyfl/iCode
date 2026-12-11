@@ -67,8 +67,11 @@ class _Spec:
 
 8 位码（含透传 `S00UM…`/`S00UN…`）统一读 `error_code`（责任人 2026-12-08 裁决：已与其他客户端商定，
 与需求文档示例一致；规范 6.4 表头的 `llm_code` 视为笔误，不兼容）。取码顺序：`error_code` →
-`err_code`（v1 帧的原字段，任意非空串都接受，未知码按数值退化）→ `code`（仅当命中网关旧名，即
-排队拒绝帧的旧形态）。`detail` 只进日志，不改 `message`。
+`err_code`（v1 帧的原字段，任意非空串都接受，未知码按数值退化；以 `S00` 开头但不符合码形状的串除外）→
+`code`（仅当命中网关旧名，即排队拒绝帧的旧形态）。`detail` 只进日志，不改 `message`。
+**码形状**：固定族 `S00` + 两个大写域字母 + 三位数字；`S00UM…` 后缀为模型错误码、`S00UN…` 后缀为
+三位 HTTP 状态。仅以 `S00` 开头而形状不符的串（`S00`、`S00abc`、`S00QQ0010` 等）不是网关码，
+不挂载体、不改写重试判定。
 
 ### C. 带外：不归一，读码并覆盖重试判定（纯定制 + 两个上游钩子）
 
@@ -81,7 +84,9 @@ HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层�
    `exc.body`，把 `GatewayFailure(status=真实状态, err_code=旧名, unified_code, trace_id, retryable)`
    挂到异常上，让非流式场景也能拿到 `providerCode` / `errorCode` / `requestId`，并供分类钩子读取。
    - 挂载点必须在 `if not self._owned: return` **之前**，否则非自有 trace 拿不到；
-   - **已有 carrier 不覆盖**（流内已由队列守卫挂过）。
+   - **已有 carrier 不覆盖**（流内已由队列守卫挂过）；
+   - body 里的旧名只在带网关契约特征时采信（顶层数值 `code` 在 HTTP 区间，或 `error.traceId` 存在），
+     避免别家 provider 的 `error.code`（如 `NETWORK_ERROR`）被当网关码改写重试判定。
 3. `classify_error()`（上游 1 点，约 8 行）在既有 `transient` 计算完成后，读取
    `ProviderSignal.source` 上 carrier 的 `retryable: bool | None`；非 `None` 时覆盖 `transient`。
    上游只做属性读取、`bool` 类型守卫与全吞错，不判断 `S00R`，也不导入 service 定制包
@@ -154,7 +159,7 @@ HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层�
 | `src/chrys/foundation/errors/classify.py` | `classify_error` 读取 carrier 的 `retryable` 并覆盖 `transient`；属性读取 + `bool` 守卫 + 全吞错 | +8 | 新点 `gateway-retryable-override` |
 | `locales/chrys.pot`、`locales/zh-Hans/LC_MESSAGES/chrys.po` | 新增 msgid `error.kind.provider_text`（zh 译文 `{message}`） | 再生成 | 生成物，无 marker |
 | `tests/foundation/i18n/_error_catalog_oracle_ids.py` | 登记新 msgid（oracle 夹具与目录必须同批更新） | +2 | 新点 `test-provider-text-msgid` |
-| `tests/app/tui/screens/test_model_config_test_button.py` | 该用例改用保留模板的 kind，断言仍为「描述行 + 原文」按序出现 | +7/−3 | 新点 `test-provider-text-kind` |
+| `tests/app/tui/screens/test_model_config_test_button.py` | 新增「服务端原话优先」用例；保留模板的 kind 用例断言「描述行 + 原文」按序出现 | +34/−3 | 新点 `test-provider-text-kind` |
 | `tests/app/tui/screens/main/test_error_display.py` | 覆盖主错误、重试、子 Agent 暂停的 UI 追码；多行文案折叠后终态卡不重复原文 | +80/−2 | 新点 `test-unified-code-fixture` |
 
 ## 定制点登记预告
@@ -273,8 +278,8 @@ HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层�
 | blocker-2（多行文案 U+FFFD、终态卡重复） | **已修**：`display.py::_provider_text` 先折叠单行再截断；`on_error` 去重改为空白归一化比较；补两条测试锚定。 |
 | blocker-3（无 trace 的调用不挂 carrier） | **非目标**（责任人裁决）：无 trace 路径（模型配置页"测试连接"等）不产生 ACP 会话，带外 `errorCode` 不覆盖；`ExchangeRecorder.failed` 挂点不移动。 |
 | major-1（CLIENT_STOP / QUEUE_CANCELLED 可重试） | **已修**：`_TERMINAL_UNIFIED_CODES` 显式终态例外；码表、翻译链路与排队文案同步。 |
-| major-2（`S00` 前缀识别过宽） | 待裁决，本轮未改。 |
-| major-3（非网关 `error.code` 撞旧名） | 待裁决，本轮未改。 |
-| major-4（上游测试换了被测对象） | 待裁决，本轮未改。 |
+| major-2（`S00` 前缀识别过宽） | **已修**：新增码形状校验（固定族/UM/UN），畸形串不挂载体、不改写判定；补参数化用例。 |
+| major-3（非网关 `error.code` 撞旧名） | **已修**：body 旧名仅在带网关契约特征（顶层数值码或 `traceId`）时采信；补用例。 |
+| major-4（上游测试换了被测对象） | **已修**：恢复 RATE_LIMITED + 服务端原话用例并断言新行为；模板让位场景另留一条用例。 |
 | major-5（event_handlers.py 分散、marker 不足） | **已整改**：规则归位定制包、删两处死代码、7 处 `facts` 透传补 marker（登记计数 7），§五 已补 R1 对照表。 |
 | minor（hunk 口径 / 重签表述 / R1 表缺失） | hunk 口径在 plan/verification 标明为 `git diff -U0`；R1 表已补；整改记录以本节为准。 |

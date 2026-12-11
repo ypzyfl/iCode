@@ -832,3 +832,24 @@ def test_is_gateway_code_covers_both_vocabularies() -> None:
     assert is_gateway_code("S00QQ099")
     assert is_gateway_code("S00UM1001")
     assert not is_gateway_code("rate_limit_exceeded")
+
+
+@pytest.mark.parametrize("code", ["S00", "S00abc", "S00QQ0010", "S00QQ01", "S00Q1", "s00QQ001", "S00UM"])
+def test_malformed_code_never_reads_as_a_gateway_failure(code: str) -> None:
+    """Only the gateway's 8-digit shape qualifies; a bare ``S00`` prefix is not enough."""
+    assert not is_gateway_code(code)
+
+    frame = _Bare({"error_code": code, "code": 409, "message": "malformed"})
+    assert translate_gateway_failure(frame) is None
+
+    outband = _Bare({"error": {"code": code}}, status=409, headers={"x-csas-status-code": code})
+    attach_outband_failure(outband)
+    assert read(outband) is None
+
+
+def test_non_gateway_body_code_does_not_steer_the_verdict() -> None:
+    """Another provider's error.code spelling a legacy gateway name is not a gateway failure."""
+    exc = _Bare({"error": {"code": "NETWORK_ERROR", "message": "upstream went away"}}, status=502)
+    attach_outband_failure(exc)
+    assert read(exc) is None
+    assert classify_error(exc).retryable is True

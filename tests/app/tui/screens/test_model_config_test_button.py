@@ -269,6 +269,31 @@ async def test_success_without_api_style_names_only_the_model(fake_llm: FakeLLM,
     assert _ADDRESS_AND_ELAPSED.fullmatch(lines[1]), lines[1]
 
 
+async def test_failure_shows_the_provider_text_and_then_the_raw_error(fake_llm: FakeLLM) -> None:
+    async def fail() -> Any:
+        # The service's own wording outranks the kind template (v2); the raw
+        # error still follows it.
+        raise ProviderResponseError("rate_limit", "too many requests zz", retryable=False, kind=ErrorKind.RATE_LIMITED)
+
+    fake_llm.behavior = fail
+    registry, profile = single_profile_registry(base_url=URL)
+
+    async with open_model_config(registry, global_default_profile_id=profile.id) as (screen, pilot):
+        await _press_test(screen, pilot)
+        dialog = await _wait_for_result(pilot, success=False)
+        body = _dialog_text(dialog)
+
+        assert "too many requests zz" in body
+        assert "The model service is rate limiting requests." not in body
+        assert body.index("too many requests zz") < body.index("rate_limit:")
+
+        await pilot.press("escape")
+        dismissed = await wait_until(
+            lambda: dialog not in pilot.app.screen_stack, timeout=NOTHING_HAPPENS_WINDOW, pilot=pilot
+        )
+        assert not dismissed, "a non-timeout result needs Ok"
+
+
 async def test_failure_shows_the_described_error_and_the_raw_error(fake_llm: FakeLLM) -> None:
     async def fail() -> Any:
         # AIxCoding gateway status v2: a kind whose template keeps the described line (owner ruling 2026-12-08):

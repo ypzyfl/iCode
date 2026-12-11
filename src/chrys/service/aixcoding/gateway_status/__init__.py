@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from .attach import attach_outband_failure
 from .carrier import CARRIER_ATTRIBUTE, GatewayFailure, read
-from .codes import KNOWN_ERR_CODES, verdict_for
+from .codes import KNOWN_ERR_CODES, is_unified_code_shape, verdict_for
 from .outband import OutbandGatewayObserver
 from .translate import translate_gateway_failure, unified_code_of_body
 from .tui_copy import append_unified_code
@@ -48,8 +48,8 @@ __all__ = [
 def retryable_rejection(legacy_code: str | None, raw: object) -> bool:
     """Whether a queue rejection keeps the retry card under the unified-code policy."""
     code = unified_code_of_body(raw) or legacy_code
-    if code is not None and code.startswith("S00"):
-        # Any unified code follows the prefix policy, including one not yet in the table.
+    if code is not None and is_unified_code_shape(code):
+        # Any well-formed unified code follows the prefix policy, including one not yet in the table.
         return verdict_for(code, None).retryable
     return code in KNOWN_ERR_CODES and verdict_for(code, None).retryable
 
