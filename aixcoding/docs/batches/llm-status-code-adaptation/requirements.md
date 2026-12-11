@@ -90,9 +90,12 @@ C 端（bocsoft CSAS LLM 代理网关）已定义统一状态码规范：同一�
       `_queue_status` 推送桌面（`status=QUEUE_FULL` + 网关帧体原样），时序早于同次失败的
       `_chrys/retry_attempt`；每次尝试的拒绝都推送（不去重）。`QUEUE_TIMEOUT` 既有"收到即推"
       保持并有测试锁定（v1.6 已实现，本轮只补锁定）。
-- [ ] **v1.9**：TUI 对可重试拒绝（QUEUE_FULL）不撤重试卡、不清排队横幅（可重试性以
-      `gateway_status` 映射表为事实源）；终态拒绝维持既有行为。`QUEUE_CANCELLED` 维持不推
-      （用户主动取消，v1.6 口径不变）。
+- [ ] **v1.9**：TUI 对可重试拒绝（QUEUE_FULL）不撤重试卡（可重试性以 `gateway_status`
+      映射表为事实源）；终态拒绝维持既有行为。`QUEUE_CANCELLED` 维持不推（用户主动取消，
+      v1.6 口径不变）。v1.9 原始“不清排队横幅”口径已由 v1.10 修正。
+- [x] **v1.10**（2026-12-10 责任人已签认）：`S00QQ001 / QUEUE_FULL` 与
+      `S00QQ002 / QUEUE_TIMEOUT` 被拒绝后，TUI 清除排队横幅与“取消排队”按钮，只保留重试卡；
+      下次真实排队帧到达时撤下重试卡并恢复排队信息。
 
 ## 开放问题
 

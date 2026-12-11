@@ -1,0 +1,378 @@
+# 验证记录：网关 8 位状态码（`S00…`）与失败文案展示适配（v2 批次）
+
+> 活文档（不签认）。本记录补充于 2026-12-09，验证基线为 `b79be1be`。命令均在 Windows、Python 3.14.10 开发机实际执行；失败项如实记录。
+
+## 2026-12-09 定制行为测试
+
+```bat
+uv run pytest aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_display_v2.py aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_cancel.py -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"
+```
+
+结果：**142 passed in 3.78s**。
+
+覆盖：8 位码映射、UM/UN 前缀、未知码退化、流内字段拼写、旧形态兼容、带外响应头/契约 A、carrier 挂载与不覆盖、ACP 字段、上游文案优先、模板回退、重试通知、长文案截断、排队日志双码。
+
+## 2026-12-09 上游回归测试
+
+```bat
+uv run pytest tests/foundation/errors/test_display.py tests/foundation/errors/test_failure_facts.py tests/foundation/i18n/test_catalog_oracle.py tests/app/acp/test_server_failures.py tests/app/tui/screens/main/test_error_display.py tests/app/tui/screens/test_model_config_test_button.py -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"
+```
+
+结果：**224 passed in 39.15s**。
+
+覆盖：错误展示、失败事实、i18n oracle、ACP 失败字段与 hint、TUI 错误/重试/子 Agent 暂停追码、模型配置测试按钮。
+
+## 2026-12-09 Lint 与格式
+
+```bat
+uv run ruff check --no-fix src/chrys/service/aixcoding/gateway_status src/chrys/service/aixcoding/llm_queue/queue_frames.py src/chrys/app/aixcoding/startup src/chrys/service/llm/observer.py src/chrys/foundation/models/failures.py src/chrys/foundation/errors/facts.py src/chrys/foundation/errors/display.py src/chrys/app/acp/errors.py src/chrys/app/tui/screens/main/event_handlers.py aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_display_v2.py aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_cancel.py tests/foundation/errors/test_display.py tests/foundation/errors/test_failure_facts.py tests/foundation/i18n/test_catalog_oracle.py tests/app/acp/test_server_failures.py tests/app/tui/screens/main/test_error_display.py tests/app/tui/screens/test_model_config_test_button.py tests/foundation/i18n/_error_catalog_oracle_ids.py
+uv run ruff format --check src/chrys/service/aixcoding/gateway_status src/chrys/service/aixcoding/llm_queue/queue_frames.py src/chrys/app/aixcoding/startup src/chrys/service/llm/observer.py src/chrys/foundation/models/failures.py src/chrys/foundation/errors/facts.py src/chrys/foundation/errors/display.py src/chrys/app/acp/errors.py src/chrys/app/tui/screens/main/event_handlers.py aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_display_v2.py aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_cancel.py tests/foundation/errors/test_display.py tests/foundation/errors/test_failure_facts.py tests/foundation/i18n/test_catalog_oracle.py tests/app/acp/test_server_failures.py tests/app/tui/screens/main/test_error_display.py tests/app/tui/screens/test_model_config_test_button.py tests/foundation/i18n/_error_catalog_oracle_ids.py
+```
+
+结果：Ruff **All checks passed**；Format **27 files already formatted**。
+
+## 2026-12-09 类型检查
+
+```bat
+uv run ty check --error-on-warning --python-platform win32 src/chrys
+uv run ty check --error-on-warning --python-platform linux src/chrys
+uv run ty check --error-on-warning --python-platform darwin src/chrys
+```
+
+结果：三平台均 **All checks passed**。
+
+## 2026-12-09 定制点登记对账
+
+```bat
+uv run python aixcoding/tools/gen_customizations.py --strict
+```
+
+结果：**214 registration rows / 294 markers / 0 warnings**，对账通过。
+
+## 2026-12-09 统一验证入口
+
+```bat
+uv run python aixcoding/tools/verify.py --smart --paths src/chrys/service/aixcoding/gateway_status src/chrys/service/aixcoding/llm_queue/queue_frames.py src/chrys/app/aixcoding/startup src/chrys/service/llm/observer.py src/chrys/foundation/models/failures.py src/chrys/foundation/errors/facts.py src/chrys/foundation/errors/display.py src/chrys/app/acp/errors.py src/chrys/app/tui/screens/main/event_handlers.py aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_display_v2.py aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_cancel.py tests/foundation/errors/test_display.py tests/foundation/errors/test_failure_facts.py tests/foundation/i18n/test_catalog_oracle.py tests/app/acp/test_server_failures.py tests/app/tui/screens/main/test_error_display.py tests/app/tui/screens/test_model_config_test_button.py tests/foundation/i18n/_error_catalog_oracle_ids.py
+```
+
+结果：**未通过**。定制全量套件在本机遇到既有环境失败（缺 `pwsh`、Windows 无 macOS symlink 权限），随后 `verify.py` 在输出含替换字符时触发 GBK `UnicodeEncodeError`，未进入完整 Summary。该结果不作为本批次回归通过证据；直接相关测试结果见前两节。
+
+## 2026-12-09 静态复核探针
+
+```bat
+uv run python -c "from chrys.service.aixcoding.gateway_status.codes import verdict_for; print(verdict_for('S00QQ008', None)); print(verdict_for('S00QQ099', 429))"
+```
+
+结果：
+
+```text
+GatewayVerdict(status=400, kind=<ErrorKind.REQUEST_REJECTED: 'request_rejected'>, retryable=False, unified_code='S00QQ008', err_code='')
+GatewayVerdict(status=429, kind=<ErrorKind.RATE_LIMITED: 'rate_limited'>, retryable=True, unified_code=None, err_code='S00QQ099')
+```
+
+该输出暴露两项待整改问题，详见 `self-review.md`：`S00QQ008` 未保留规范要求的旧码 `INVALID_REQUEST`；未知 `S00QQ099` 的 `unified_code` 为 `None`，带外路径无法按原码记录未知码日志。
+
+## 2026-12-09 文档校验
+
+```bat
+uv run python aixcoding/tools/check_docs.py
+uv run python aixcoding/tools/check_docs.py --closure
+```
+
+结果：默认校验 **OK**；closure 仅剩 **1 个错误**：`self-review.md` 仍为草案，按 R10 必须由责任人整改复审并签认后才能关闭。缺失文件错误已消除。
+
+## 2026-12-09 Blocker 修复复验
+
+### 1. 行为测试
+
+```bat
+uv run pytest aixcoding/tests/llm/test_gateway_status_v2.py -n0 -q -p no:cacheprovider
+uv run pytest aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_display_v2.py aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_cancel.py -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"
+```
+
+结果：目标文件 **39 passed**；相关定制套件 **148 passed**。
+
+新增覆盖：`S00QQ008 → INVALID_REQUEST`、共享旧码反向映射保持 `S00QA001`、未知码流内/带外保留与日志、未知码不输出 `providerCode`、带外已知 S00 码正确记录旧码。
+
+### 2. 上游回归
+
+```bat
+uv run pytest tests/foundation/errors/test_display.py tests/foundation/errors/test_failure_facts.py tests/foundation/i18n/test_catalog_oracle.py tests/app/acp/test_server_failures.py tests/app/tui/screens/main/test_error_display.py tests/app/tui/screens/test_model_config_test_button.py -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"
+```
+
+结果：**224 passed**。
+
+### 3. 静态门禁
+
+```bat
+uv run ruff check --no-fix <5 个修改的 Python 文件>
+uv run ruff format --check <5 个修改的 Python 文件>
+uv run ty check --error-on-warning --python-platform {win32,linux,darwin} src/chrys
+uv run python aixcoding/tools/gen_customizations.py --strict
+```
+
+结果：Ruff、Format、Ty 三平台、定制登记对账全部通过。
+
+### 4. 修复后探针
+
+```bat
+uv run python -c "from chrys.service.aixcoding.gateway_status.codes import verdict_for, unified_code_of; print(verdict_for('S00QQ008', None)); print(verdict_for('S00QQ099', 429)); print(unified_code_of('INVALID_REQUEST'))"
+```
+
+结果：
+
+```text
+GatewayVerdict(status=400, kind=<ErrorKind.REQUEST_REJECTED: 'request_rejected'>, retryable=False, unified_code='S00QQ008', err_code='INVALID_REQUEST')
+GatewayVerdict(status=429, kind=<ErrorKind.RATE_LIMITED: 'rate_limited'>, retryable=True, unified_code='S00QQ099', err_code='')
+S00QA001
+```
+
+## 2026-12-10 重试规则增补
+
+### 1. 定制行为测试
+
+```bat
+uv run pytest -n 0 aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_display_v2.py aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_progress.py aixcoding/tests/llm/test_model_queue_cancel.py -m "not integration and not gc_calibration" -q
+```
+
+结果：**244 passed in 11.03s**。
+
+覆盖：R 前缀统一不重试、其他 S00 统一重试、旧非 S00 行为不变、RA/RP 新码与 QA/QP 兼容别名、39 个已知码全表断言、流内/带外 carrier 一致性、真实 `APIStatusError` 全链路、严格 bool 守卫与异常吞没、ACP 排队 `errorCode`、TUI 排队重试卡一致性。
+
+### 2. 上游回归与架构
+
+```bat
+uv run pytest -n 0 tests/foundation/errors tests/orchestration/invoker/test_wire_retry_policy_adapter.py tests/kernel/test_wire_retry.py -m "not integration and not gc_calibration" -q
+uv run pytest -n 0 tests/architecture/test_layering.py -q
+```
+
+结果：上游回归 **806 passed in 17.08s**；分层守卫 **223 passed in 34.56s**。
+
+### 3. 静态门禁
+
+```bat
+uv run ruff check <本次 12 个 Python 文件>
+uv run ruff format --check <本次 12 个 Python 文件>
+uv run ty check --error-on-warning --python-platform linux src/chrys
+uv run ty check --error-on-warning --python-platform darwin src/chrys
+uv run ty check --error-on-warning --python-platform win32 src/chrys
+uv run python aixcoding/tools/gen_customizations.py --strict
+uv run python aixcoding/tools/check_docs.py
+```
+
+结果：Ruff、Format、Ty 三平台全部通过；定制登记对账 **215 rows / 295 markers / 0 warnings**；文档校验 **OK**。
+
+### 4. 独立复审与 R2 修正
+
+- 复审 AI：CodeBuddy `verifier`，只读独立审查。
+- 技术行为：未发现 blocker；R 前缀、carrier、classify 钩子、QA/QP 别名、ACP/TUI 队列一致性均通过。
+- 治理 blocker：`event_handlers.py` 相对上游基线实际为 **+46/−13**，已签 R2 清单为 **+37/−11**，且排队拒绝判定未写入 R2 描述。
+- 处置：设计 R2 行已按实际快照修正为 **+46/−13**，补充“统一码优先的排队拒绝重试卡判定”；责任人已于确认意见⑦追认。
+- 两个 minor 已补齐测试：非 bool/异常 carrier 不覆盖原判定；首轮 39 个已知码全表断言（最终权威码表补齐结果见下节）。
+
+### 5. 统一验证入口（未通过，环境限制）
+
+```bat
+chcp 65001 >nul && set "PYTHONUTF8=1"&& uv run python aixcoding/tools/verify.py --smart --paths <本次改动文件>
+```
+
+结果：**未通过**。完整定制套件报告 **46 failed, 1640 passed, 73 skipped**；首个失败为
+`aixcoding/tests/internal_installer/test_install_internal_mirror_scripts.py::test_install_ps1_online_channel_contract`，
+与本次改动无关，且进程被既有 `[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED]` 日志中断，未进入上游 architecture 套件。
+该结果不作为本批次通过证据；直接相关结果见本节第 1–3 项。
+
+## 2026-12-10 最终增量复验
+
+### 1. 权威码表与边界修复
+
+- 补齐 `S00UP001–004` 与 `S00QB999` 的旧 errCode 映射；旧 `QB001–004/006/011` 保留为兼容别名。
+- `S00UP006` 未进入固定码表，按权威 §3.5 不引入。
+- 未知统一码在 TUI 排队拒绝中按前缀判定：未知非 R 保留重试卡，未知 R 清除重试卡；无 raw 时旧 legacy 行为不变。
+- 测试独立枚举 **29 个权威/现存固定码 + 15 个兼容别名 = 44 个已知码**，并断言生产表集合完整。
+
+### 2. 行为测试
+
+```bat
+uv run pytest -n 0 aixcoding/tests/llm/test_gateway_status_v2.py aixcoding/tests/llm/test_gateway_display_v2.py aixcoding/tests/llm/test_gateway_status.py aixcoding/tests/llm/test_model_queue_frames.py aixcoding/tests/llm/test_model_queue_progress.py aixcoding/tests/llm/test_model_queue_cancel.py -m "not integration and not gc_calibration" -q
+uv run pytest -n 0 tests/foundation/errors tests/orchestration/invoker/test_wire_retry_policy_adapter.py tests/kernel/test_wire_retry.py -m "not integration and not gc_calibration" -q
+uv run pytest -n 0 tests/architecture/test_layering.py -q
+```
+
+结果：相关定制套件 **267 passed in 21.62s**；上游回归 **806 passed**；分层守卫 **223 passed**。
+
+新增端到端锚点：真实 `ExchangeRecorder.failed()` 驱动带外 carrier 挂载，并断言 `classify_error → failure_facts → failure_fields`；另补 `raw=None` 时未知统一码首参边界。
+
+### 3. 静态与文档门禁
+
+- Ruff / Format：通过。
+- Ty：Linux / macOS / Windows 三平台通过。
+- `gen_customizations.py --strict`：**215 rows / 295 markers / 0 warnings**。
+- `check_docs.py --closure`：**OK**。
+- 修正文档陈旧项：UN504 后缀说明、双表事实来源、TUI 未知码注释、失效测试路径、历史 minor 状态与最终记录引用。
+
+### 4. 独立复审结论
+
+- `verifier` 最终增量复审：**0 blocker，有条件通过**；剩余为文档/测试追踪 minor。
+- 上述 minor 已在本轮修复：补 `ExchangeRecorder.failed` 端到端测试、统一码表/TUI 注释、清理 stale pending 与失效前向引用。
+- 完整 Smart Test 仍受既有 `internal_installer` 与 safe-delete 环境问题阻断，未作为通过证据。
+
+## 2026-12-11 分支摘取复验（feat/llm-status-code-retry）
+
+摘取分支基于 `main_aixcoding_cli`（`24afbf7f`），12 个提交按拓扑序自 `llm-status-code`（`a627d513`）
+cherry-pick（`-x` 记录来源），剔除 CSAS 请求头与 skills 放宽两类无关内容；本复验在独立 worktree
+`D:\project\iCode-statuscode-retry` 完成，HEAD `a36378d2`（含摘取状态与管线文档提交）；R2 审批对账与
+完整架构套件两项于 `b46942d3` 补跑（其间仅有文档提交，代码未变）。
+
+### 1. 静态门禁（8/8 通过）
+
+- `ruff check src/ tests/ aixcoding/tests/`：通过。
+- `ruff format --check`（同范围）：3095 files already formatted。
+- `ty check --error-on-warning`：linux / darwin / win32 三平台均 0 error / 0 warning。
+- `gen_customizations.py --strict`：**check OK — 159 registration row(s) / 239 marker(s) across 28 design(s), 27 retired id(s), 0 warning(s)**（行数较 2026-12-10 减少：随迁剔除的 CSAS/skills v6 登记不在本分支）。
+- `check_docs.py --closure`：**OK**（36 ADR / 60 design / 59 self-review）。
+- `check_r2_diff.py --base main_aixcoding_cli`：**OK**（本分支触碰的上游文件全部在已批准范围内）。
+
+### 2. 行为测试
+
+- 定制错误码/重试套件：`uv run pytest aixcoding/tests/llm aixcoding/tests/tui -m "not integration and not gc_calibration"` → **308 passed**。
+- 上游受影响面：`tests/app/tui/screens/main/test_error_display.py`、`tests/app/tui/screens/test_model_config_test_button.py`、`tests/orchestration/engine/test_rollback_swap.py`、`tests/foundation/i18n` → **417 passed, 4 skipped**。
+- 分层守卫 `tests/architecture/test_layering.py`：**223 passed**（与 2026-12-10 基线一致）。
+- 等待清单守卫 `tests/architecture/test_trajectory_wait_inventory.py`：**57 passed**（manifest 随 `queue_code` 改名同步，无 reopened wait）。
+- 登记守卫 `aixcoding/tests/tools/test_gen_customizations.py`：**40 passed**。
+- Smart Test（`--smart --paths`，29 个改动路径）：**23499 passed / 26 failed**。26 个失败全部位于改动面之外（importer 关联选中）：1 例（rg 嵌套 glob 语法）系新 worktree 缺 vendored ripgrep，补装 `rg.exe` 后复绿；其余 25 例为同机既有环境限制——Windows 长路径（WinError 206）21 例、长文件名 owner-only 文件（Errno 3）2 例、长 cwd fallback 1 例、workflow worker 字节码私有缓存为空 1 例；**同一组用例在基线树（`feat/llm-csas-client-headers`，不含本分支改动）同机复现 25 failed / 7 passed，失败用例清单逐例一致**，与本分支零关联。完整 `tests/architecture` 套件因上述环境失败未由 Smart Test 续跑，改为单独直跑（见下一条）。
+- 完整架构套件 `uv run pytest tests/architecture -m "not integration and not gc_calibration"`：**1336 passed, 7 failed, 3 skipped**。7 个失败全部是 `test_hygiene_test_source_rules.py::test_screen_wait_guard_rejects_a_type_only_wait` 的 Windows 路径分隔符断言（期望 `tests/test_bad\.py`，实报 `tests\test_bad.py`）；**基线树同机同样 7 failed**，与本分支无关。
+
+### 3. i18n
+
+- `scripts/i18n.py extract → update → check`：全部通过（exit 0）；POT/PO 与随迁版本内容零漂移（第二次运行仅产生 autocrlf 行尾幻影，已还原，无内容变化）。
+
+### 4. 只读审计（独立 Verifier，8 项全部 PASS）
+
+- 42 文件白名单精确吻合（29 源码/测试/资源 + 12 批次文档 + 1 新增管线文档）。
+- 14 个无关关键词零残留（`internal_installer` ×4 为随迁存量环境描述，与源分支逐字一致）。
+- `csas` 词逐行裁决：仅剩响应头读码链路 `x-csas-status-code`（含容错拼写），零请求头注入内容。
+- 无新增测试豁免：quarantine / skip / xfail / closure-exemptions 零命中。
+- 签认字段完整性（R10）：四份 design/self-review 的签认内容与源分支逐字一致，本分支零额外改动。
+- 对源分支总差异面全部落在既定允许项：16 个 OUT 文件逆向差异（与 `main_aixcoding_cli` 逐字节一致）+ v2 三文档 CSAS 段删除 + 摘取状态块 + `error-pipeline.md` 新增。
+- marker↔登记一致性：4 处 gateway status v2 测试 marker 与 design 登记表逐一对账（skills 无新增 marker）。
+- `error-pipeline.md` 七节口径与实现一致（§4.5.1 逐码表 44 行与 `codes.py::_unified_retryable` 零偏差）。
+- 结论：**0 blocker / 0 minor，通过**。
+
+环境记账（新增，与本批无关，供后续批次知悉）：本机 Windows 长路径/长文件名限制导致
+`tests/service/tools/test_search_paths.py`（21 例）、`tests/service/tools/test_search_explicit_paths.py`
+（1 例）、`tests/service/workflows/test_store.py`（1 例）、`tests/service/state/test_fork_session.py`
+（1 例）确定性失败；`tests/orchestration/workflows/test_package_trust.py`（1 例）字节码私有缓存为空
+——均经基线树同机复现确认，失败用例清单与本分支逐例一致。另有
+`tests/architecture/test_hygiene_test_source_rules.py::test_screen_wait_guard_rejects_a_type_only_wait`
+（7 例）在 Windows 因路径分隔符恒红，同样经基线树复现。另：新 worktree 初始化需运行
+`scripts/fetch_rg.sh` 补 vendored ripgrep，否则 rg 语法类用例以 PATH 旧版兜底而红。
+
+## 2026-12-11 上游改动收敛复验（评审 major-5 部分整改）
+
+按责任人裁决，本轮只做两项且不改任何重试语义：删除 `event_handlers.py::on_error` 中
+`session_fork_failed` / `session_clear_failed` 两处恒为 no-op 的追码追加；把追码规则移入定制包
+`gateway_status/tui_copy.py::append_unified_code`（上游 `_render_display_with_hint` 只留一行调用）。
+`tests/orchestration/engine/test_rollback_swap.py` 夹具随之恢复原状，该文件与主干逐字一致、
+退出本批上游改动集。
+
+### 1. 差异面
+
+- `event_handlers.py` 对主干：**+37/−16（13 hunk）**，整改前为 +53/−18（15 hunk）。
+- `test_rollback_swap.py`：`git diff main_aixcoding_cli` 为空（退出 R2 表）。
+- 新增定制文件 `src/chrys/service/aixcoding/gateway_status/tui_copy.py`（无 marker，无需登记）。
+- 行为逐字不变：`append_unified_code` 是原静态方法的原样搬迁，删除的两处调用本就拿到 `facts=None`。
+
+### 2. 门禁与测试
+
+```text
+uv run ruff check / ruff format --check（变更文件与 gateway_status/）→ 全绿
+uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys → 三平台全绿
+uv run pytest aixcoding/tests/llm aixcoding/tests/tui → 308 passed
+uv run pytest tests/app/tui/screens/main/test_error_display.py \
+  aixcoding/tests/tui/test_queue_status_retry_card_chain.py \
+  tests/orchestration/engine/test_rollback_swap.py → 103 passed, 2 skipped
+uv run pytest tests/architecture/test_layering.py -n0 → 223 passed
+uv run python aixcoding/tools/gen_customizations.py --strict
+  → check OK — 158 registration row(s) / 238 marker(s) / 0 warning
+uv run python aixcoding/tools/check_docs.py --closure → OK
+```
+
+登记与 marker 各减 1（删除 `test-rollback-renderer-code` 及其 marker），对账通过。
+
+### 3. 未处理项（按责任人指令）
+
+评审的 blocker-1/2/3、major-1～4 本轮不修改（涉及重试语义、展示口径与带外挂点，需单独裁决）；
+major-5 的 marker 归属提示与 design §五 R1 对照表本轮未补。design 的 R2 行数与登记表已按实际更新，
+**需责任人重签**（R10）。
+
+## 2026-12-11 第二轮评审整改复验
+
+按责任人 2026-12-11 的裁决：blocker-2 与 major-1 修复、major-5 补齐 marker 与 R1 表；
+blocker-1 记为已知风险、blocker-3 记为非目标；major-2/3/4 待裁决（design §十一）。
+
+### 1. 改动
+
+- **blocker-2**：`foundation/errors/display.py::_provider_text` 在截断前把文案折叠为单行
+  （单行面上的换行会被 sanitizer 换成 U+FFFD，并让终态卡的"已展示"比较失效）；
+  `event_handlers.py::on_error` 的去重改为两侧空白归一化后比较。
+  新增锚点：`aixcoding/tests/llm/test_gateway_display_v2.py::test_multiline_provider_text_folds_to_one_line`、
+  `tests/app/tui/screens/main/test_error_display.py::test_a_wrapped_provider_text_is_not_repeated_as_the_raw_line`。
+- **major-1**：`gateway_status/codes.py` 增 `_TERMINAL_UNIFIED_CODES = {"S00QB007", "S00QQ004"}`
+  （用户主动停止/取消），`_unified_retryable` 先判例外；码表两行与 `test_retryable_prefix_policy`
+  的参数同步为 `False`。
+- **major-5**：`event_handlers.py` 的 7 处 `facts` 透传各补同一 marker，登记点
+  `tui-error-shows-unified-code` 计数 1→7；design §五 补 R1 逐行归属表。
+
+### 2. 门禁与测试
+
+```text
+uv run ruff check src/ tests/ aixcoding/tests/ → All checks passed
+uv run ruff format --check（同范围）→ 3096 files already formatted
+uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys → 三平台全绿
+uv run pytest aixcoding/tests/llm aixcoding/tests/tui → 311 passed
+uv run pytest tests/app/tui/screens/main/test_error_display.py \
+  tests/app/tui/screens/test_model_config_test_button.py tests/foundation/i18n \
+  tests/orchestration/engine/test_rollback_swap.py → 418 passed, 4 skipped
+uv run pytest tests/architecture/test_layering.py -n0 → 223 passed
+uv run python aixcoding/tools/gen_customizations.py --strict
+  → check OK — 158 registration row(s) / 244 marker(s) / 0 warning
+uv run python aixcoding/tools/check_docs.py --closure → OK
+```
+
+### 3. 差异面
+
+- `event_handlers.py` 对主干：**+44/−15（`-U0` 16 hunk）**；`display.py` +63；
+  `test_error_display.py` +80/−2；`test_rollback_swap.py` 与主干一致（不在改动集）。
+- hunk 口径统一为 `git diff -U0`；默认 `-U3` 会把相邻块合并，两种数字不可混用。
+
+### 4. 未处理项
+
+major-2/3/4 已在第三轮整改（见下节）。design 的 R2 行数、登记计数与正文（§A 终态例外、
+§B 码形状、§C 契约特征、§五 R1 表、§十一 裁决记录）已更新，**需责任人重签**（R10）。
+
+## 2026-12-11 第三轮整改复验（major-2/3/4）
+
+- **major-2**：`codes.py` 新增 `is_unified_code_shape`（固定族 `S00[A-Z]{2}\d{3}`；
+  `S00UM…` 非空字母数字后缀；`S00UN…` 三位数字后缀），并在 `is_gateway_code` /
+  `is_unknown_unified_code` / `unified_code_of` / `verdict_for` / `translate` / `attach` /
+  `outband.header_code` / `retryable_rejection` 统一使用；畸形串不挂载体、不改写判定。
+  新增参数化用例 `test_malformed_code_never_reads_as_a_gateway_failure`（7 种畸形串）。
+- **major-3**：`attach.py::_body_code` 对 body 旧名增加网关契约特征门槛（顶层数值 `code` 在
+  HTTP 区间，或 `error.traceId` 存在）；新增 `test_non_gateway_body_code_does_not_steer_the_verdict`。
+- **major-4**：`tests/app/tui/screens/test_model_config_test_button.py` 恢复 RATE_LIMITED +
+  服务端原话用例（断言原话展示、模板不出现、原文随后），保留 CONTEXT_OVERFLOW 的模板让位用例。
+
+门禁与测试：
+
+```text
+uv run ruff check src/ tests/ aixcoding/tests/ → All checks passed
+uv run ruff format --check（同范围）→ 全绿
+uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys → 三平台全绿
+uv run pytest aixcoding/tests/llm aixcoding/tests/tui → 319 passed
+uv run pytest tests/app/tui/screens/main/test_error_display.py \
+  tests/app/tui/screens/test_model_config_test_button.py tests/foundation/i18n \
+  tests/orchestration/engine/test_rollback_swap.py → 419 passed, 4 skipped
+uv run pytest tests/architecture/test_layering.py -n0 → 223 passed
+uv run python aixcoding/tools/gen_customizations.py --strict → 158 行 / 244 marker / 0 warning
+uv run python aixcoding/tools/check_docs.py --closure → OK
+```

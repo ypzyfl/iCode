@@ -11,25 +11,47 @@ a bare ``openai.APIError`` and translates it into a
 decision the classifier, the frontends and the ACP wire already understand.
 
 Out-of-band failures (a real 4xx/5xx HTTP answer carrying the gateway's JSON
-contract) are out of that translation's reach; :mod:`.outband` observes them
-for the detail log without touching the response.
+contract) are out of that translation's reach; :mod:`.outband` observes them for
+the detail log and :mod:`.attach` copies the code onto the exception so the ACP
+wire sees ``errorCode`` there too. Neither touches the response or the
+classification.
 
-Design and evidence: ``aixcoding/docs/batches/llm-status-code-adaptation/design.md``.
+Design and evidence: ``aixcoding/docs/batches/llm-status-code-v2/design.md``
+(v2: 8-digit codes) and ``aixcoding/docs/batches/llm-status-code-adaptation/design.md``
+(v1: the legacy errCode vocabulary).
 """
 
 from __future__ import annotations
 
+from .attach import attach_outband_failure
 from .carrier import CARRIER_ATTRIBUTE, GatewayFailure, read
+from .codes import KNOWN_ERR_CODES, is_unified_code_shape, verdict_for
 from .outband import OutbandGatewayObserver
-from .translate import translate_gateway_failure
+from .translate import translate_gateway_failure, unified_code_of_body
+from .tui_copy import append_unified_code
 
 __all__ = [
     "CARRIER_ATTRIBUTE",
+    "KNOWN_ERR_CODES",
     "GatewayFailure",
     "OutbandGatewayObserver",
+    "append_unified_code",
+    "attach_outband_failure",
     "read",
+    "retryable_rejection",
     "translate_gateway_failure",
+    "unified_code_of_body",
+    "verdict_for",
 ]
+
+
+def retryable_rejection(legacy_code: str | None, raw: object) -> bool:
+    """Whether a queue rejection keeps the retry card under the unified-code policy."""
+    code = unified_code_of_body(raw) or legacy_code
+    if code is not None and is_unified_code_shape(code):
+        # Any well-formed unified code follows the prefix policy, including one not yet in the table.
+        return verdict_for(code, None).retryable
+    return code in KNOWN_ERR_CODES and verdict_for(code, None).retryable
 
 
 def install_outband_observer() -> None:

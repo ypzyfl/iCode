@@ -244,3 +244,48 @@ uv run python aixcoding/tools/check_docs.py 与 --closure → OK
 
 **未随本轮处理**：F4（`verdict_for` 表内码 + 不一致数值码的优先级无测试锁定），留 plan.md；B2 追认
 （R10 须责任人本人落盘）。
+
+### 13. v1.10（2026-12-10）：排队拒绝与排队横幅互斥
+
+**实现**：`event_handlers.py::on_queue_status` 可重试拒绝分支增加
+`self._ui().show_queue_status(-1, 0)`，保留重试卡并清除旧排队横幅/取消按钮；产品代码新增 1 行可执行
+语句（含注释调整净 +2 行）。后续真实排队帧仍走既有先撤重试卡、再展示排队分支。
+
+**定向回归**：
+
+```
+uv run pytest aixcoding/tests/tui/test_queue_status_retry_card_chain.py \
+  aixcoding/tests/llm/test_model_queue_progress.py \
+  tests/app/tui/widgets/chat/test_queue_note_row.py \
+  tests/app/tui/screens/main/test_queue_cancel_button.py -q
+→ 46 passed
+uv run ruff check（3 个变更 py）→ All checks passed
+uv run ruff format --check（3 个变更 py）→ 3 files already formatted
+uv run python aixcoding/tools/gen_customizations.py --strict
+→ check OK — 215 registration row(s) / 295 marker(s) / 0 warning
+uv run python aixcoding/tools/check_docs.py → OK
+git diff --check → 通过
+```
+
+**默认验证入口**（Windows GBK 输出问题改用 Python UTF-8 模式）：
+
+```
+uv run python -X utf8 aixcoding/tools/verify.py --smart \
+  --paths src/chrys/app/tui/screens/main/event_handlers.py \
+  aixcoding/tests/tui/test_queue_status_retry_card_chain.py \
+  aixcoding/tests/llm/test_model_queue_progress.py
+→ Fork verify Summary: FAILED (exit 1)
+  upstream tests: 2877 passed, 52 skipped
+  custom: 53 failed, 1693 passed, 74 skipped
+```
+
+失败归属核查：
+
+- 定制 53 项：PowerShell/pwsh 缺失 27、macOS 打包工具链 12、GBK 解码 6、缺少 zip 6、
+  POSIX shell 1、telemetry `test_stream_stall_fallback_starts_a_new_model_request` 超时 1；
+  失败清单不含排队相关测试。该 telemetry 超时单跑仍复现，未定位为本次引入，留作独立问题。
+- architecture Smart Test 未产出结果行；直接运行 `tests/architecture` 为
+  `7 failed, 1338 passed, 3 skipped`，7 项均为既有 Windows 路径分隔符正则问题（plan.md 已记录）。
+- 本次排队相关定向回归全部通过；完整门禁未全绿，不将环境/存量失败报告为通过。
+- 上述 Summary 数字来自本次执行会话输出；未额外留存原始终端日志。定向测试、静态门禁与失败清单
+  均在本次会话中实际执行复验。

@@ -1,0 +1,121 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+"""Attach the gateway carrier to an out-of-band (non-streaming) failure.
+
+In-band failures travel as SSE error frames and are translated by
+:mod:`~chrys.service.aixcoding.gateway_status.translate`. Out-of-band ones are
+plain HTTP 4xx/5xx responses: the OpenAI SDK raises an ``APIStatusError`` whose
+``response.headers`` carry the 8-digit code and whose body carries the numeric
+status and the gateway's message. Nothing of that reaches the ACP wire today, so
+this module copies it onto the exception as a :class:`GatewayFailure` — the same
+carrier ``failure_facts`` already reads for in-band failures.
+
+The exception, response, HTTP status and kind stay as they are (the spec's
+"non-streaming HTTP 500" is a target contract, not current behaviour); the
+carrier's retry verdict is left for the classifier to consume. Every step is
+error-contained: an unreadable response reads as "not a gateway failure" and
+never breaks a model call.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from .carrier import GatewayFailure, attach, read
+from .codes import is_gateway_code, is_unified_code_shape, is_unknown_unified_code, unified_code_of, verdict_for
+from .outband import header_code
+
+_detail_logger = logging.getLogger("aixcoding.detail.gateway_status")
+"""File-only technical channel (ADR-0017): reaches a file on every surface."""
+
+# Same bound as the translator's message preview: identify a failure, never a whole body.
+_MAX_LOGGED_MESSAGE = 500
+
+
+def attach_outband_failure(exc: BaseException) -> None:
+    """Attach *exc*'s gateway carrier when the gateway answered it, else do nothing.
+
+    A carrier already attached (an in-band translation ran first) is never
+    overwritten: the first, more specific verdict wins.
+    """
+    try:
+        if read(exc) is not None:
+            return
+        response = getattr(exc, "response", None)
+        status = getattr(exc, "status_code", None)
+        numeric = status if isinstance(status, int) and not isinstance(status, bool) else None
+        code = header_code(getattr(response, "headers", None)) or _body_code(getattr(exc, "body", None))
+        if code is None:
+            return
+        verdict = verdict_for(code, numeric)
+        unified_code = verdict.unified_code or unified_code_of(code)
+        attach(
+            exc,
+            GatewayFailure(
+                status=verdict.status,
+                err_code=verdict.err_code,
+                trace_id=_trace_id(getattr(exc, "body", None)),
+                unified_code=unified_code,
+                retryable=verdict.retryable,
+            ),
+        )
+        _detail_logger.warning(
+            "网关带外失败挂载：status=%s code=%s errCode=%s traceId=%s",
+            verdict.status,
+            unified_code,
+            verdict.err_code or "-",
+            _trace_id(getattr(exc, "body", None)),
+        )
+        if is_unknown_unified_code(code):
+            _detail_logger.warning("网关未知状态码：code=%s status=%s", code, numeric)
+    except Exception:
+        _detail_logger.debug("网关带外挂载失败，异常保持原样", exc_info=True)
+
+
+def _body_code(body: Any) -> str | None:
+    """The 8-digit code the exception body names, when it names one.
+
+    A well-formed unified code qualifies on its own. A legacy name does too only
+    when the body carries the gateway's own contract markers (a numeric top-level
+    ``code`` in the HTTP range or a ``traceId``): another provider's envelope may
+    spell ``NETWORK_ERROR`` in ``error.code``, and reading that would let that
+    provider's failure steer the gateway verdict.
+    """
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    candidates = (error.get("code") if isinstance(error, dict) else None, body.get("code"))
+    gateway_contract = _is_gateway_contract_body(body, error)
+    for value in candidates:
+        if not isinstance(value, str):
+            continue
+        if is_unified_code_shape(value):
+            return value
+        if gateway_contract and is_gateway_code(value):
+            return value
+    return None
+
+
+def _is_gateway_contract_body(body: dict[str, Any], error: Any) -> bool:
+    """Whether *body* carries the gateway's contract markers, not another provider's envelope."""
+    code = body.get("code")
+    if type(code) is int and 100 <= code <= 599:
+        return True
+    if isinstance(error, dict):
+        trace_id = error.get("traceId")
+        return isinstance(trace_id, str) and bool(trace_id)
+    return False
+
+
+def _trace_id(body: Any) -> str | None:
+    """The gateway traceId of a contract-A body, when it names one."""
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    source = error if isinstance(error, dict) else body
+    value = source.get("traceId")
+    return value if isinstance(value, str) and value else None
+
+
+__all__ = ["attach_outband_failure"]
