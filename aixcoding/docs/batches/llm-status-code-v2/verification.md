@@ -220,15 +220,17 @@ uv run pytest -n 0 tests/architecture/test_layering.py -q
 
 摘取分支基于 `main_aixcoding_cli`（`24afbf7f`），12 个提交按拓扑序自 `llm-status-code`（`a627d513`）
 cherry-pick（`-x` 记录来源），剔除 CSAS 请求头与 skills 放宽两类无关内容；本复验在独立 worktree
-`D:\project\iCode-statuscode-retry` 完成，HEAD `a36378d2`（含摘取状态与管线文档提交）。
+`D:\project\iCode-statuscode-retry` 完成，HEAD `a36378d2`（含摘取状态与管线文档提交）；R2 审批对账与
+完整架构套件两项于 `b46942d3` 补跑（其间仅有文档提交，代码未变）。
 
-### 1. 静态门禁（7/7 通过）
+### 1. 静态门禁（8/8 通过）
 
 - `ruff check src/ tests/ aixcoding/tests/`：通过。
 - `ruff format --check`（同范围）：3095 files already formatted。
 - `ty check --error-on-warning`：linux / darwin / win32 三平台均 0 error / 0 warning。
 - `gen_customizations.py --strict`：**check OK — 159 registration row(s) / 239 marker(s) across 28 design(s), 27 retired id(s), 0 warning(s)**（行数较 2026-12-10 减少：随迁剔除的 CSAS/skills v6 登记不在本分支）。
 - `check_docs.py --closure`：**OK**（36 ADR / 60 design / 59 self-review）。
+- `check_r2_diff.py --base main_aixcoding_cli`：**OK**（本分支触碰的上游文件全部在已批准范围内）。
 
 ### 2. 行为测试
 
@@ -237,7 +239,8 @@ cherry-pick（`-x` 记录来源），剔除 CSAS 请求头与 skills 放宽两�
 - 分层守卫 `tests/architecture/test_layering.py`：**223 passed**（与 2026-12-10 基线一致）。
 - 等待清单守卫 `tests/architecture/test_trajectory_wait_inventory.py`：**57 passed**（manifest 随 `queue_code` 改名同步，无 reopened wait）。
 - 登记守卫 `aixcoding/tests/tools/test_gen_customizations.py`：**40 passed**。
-- Smart Test（`--smart --paths`，30 个改动路径）：**23499 passed / 26 failed**。26 个失败全部位于改动面之外（importer 关联选中）：1 例（rg 嵌套 glob 语法）系新 worktree 缺 vendored ripgrep，补装 `rg.exe` 后复绿；其余 25 例为同机既有环境限制——Windows 长路径（WinError 206）21 例、长文件名 owner-only 文件（Errno 3）2 例、长 cwd fallback 1 例、workflow worker 字节码私有缓存为空 1 例；**基线树（`feat/llm-csas-client-headers`，不含本分支改动）同机逐例复现 25 failed / 7 passed**，与本分支零关联。完整 `tests/architecture` 套件因上述环境失败未由 Smart Test 续跑，已由分层与等待清单两项定向补跑覆盖。
+- Smart Test（`--smart --paths`，29 个改动路径）：**23499 passed / 26 failed**。26 个失败全部位于改动面之外（importer 关联选中）：1 例（rg 嵌套 glob 语法）系新 worktree 缺 vendored ripgrep，补装 `rg.exe` 后复绿；其余 25 例为同机既有环境限制——Windows 长路径（WinError 206）21 例、长文件名 owner-only 文件（Errno 3）2 例、长 cwd fallback 1 例、workflow worker 字节码私有缓存为空 1 例；**同一组用例在基线树（`feat/llm-csas-client-headers`，不含本分支改动）同机复现 25 failed / 7 passed，失败用例清单逐例一致**，与本分支零关联。完整 `tests/architecture` 套件因上述环境失败未由 Smart Test 续跑，改为单独直跑（见下一条）。
+- 完整架构套件 `uv run pytest tests/architecture -m "not integration and not gc_calibration"`：**1336 passed, 7 failed, 3 skipped**。7 个失败全部是 `test_hygiene_test_source_rules.py::test_screen_wait_guard_rejects_a_type_only_wait` 的 Windows 路径分隔符断言（期望 `tests/test_bad\.py`，实报 `tests\test_bad.py`）；**基线树同机同样 7 failed**，与本分支无关。
 
 ### 3. i18n
 
@@ -259,5 +262,7 @@ cherry-pick（`-x` 记录来源），剔除 CSAS 请求头与 skills 放宽两�
 `tests/service/tools/test_search_paths.py`（21 例）、`tests/service/tools/test_search_explicit_paths.py`
 （1 例）、`tests/service/workflows/test_store.py`（1 例）、`tests/service/state/test_fork_session.py`
 （1 例）确定性失败；`tests/orchestration/workflows/test_package_trust.py`（1 例）字节码私有缓存为空
-——均经基线树同机复现确认。另：新 worktree 初始化需运行 `scripts/fetch_rg.sh` 补 vendored ripgrep，
-否则 rg 语法类用例以 PATH 旧版兜底而红。
+——均经基线树同机复现确认，失败用例清单与本分支逐例一致。另有
+`tests/architecture/test_hygiene_test_source_rules.py::test_screen_wait_guard_rejects_a_type_only_wait`
+（7 例）在 Windows 因路径分隔符恒红，同样经基线树复现。另：新 worktree 初始化需运行
+`scripts/fetch_rg.sh` 补 vendored ripgrep，否则 rg 语法类用例以 PATH 旧版兜底而红。
