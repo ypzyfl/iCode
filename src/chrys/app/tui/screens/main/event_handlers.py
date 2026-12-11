@@ -126,6 +126,7 @@ from chrys.foundation.i18n import DisplayBlock, MessageRef, msg
 from chrys.foundation.i18n.formatting import format_message
 from chrys.foundation.models.approval_reuse import ReuseChoice
 from chrys.foundation.models.ask_user import AskUserAnswer
+from chrys.foundation.models.failures import FailureFacts
 from chrys.foundation.models.hook_confirmations import HookConfirmationAnswer
 from chrys.foundation.text.draft_references import image_labels_to_paths
 from chrys.foundation.tool_result_metadata import canonical_tool_result_status
@@ -137,7 +138,7 @@ from chrys.orchestration.engine.workspaces import WORKSPACE_REFERENCE_MISSING
 from chrys.orchestration.workdir_migration import MIGRATION_NOTICE
 
 # AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card (verdict source of truth)
-from chrys.service.aixcoding.gateway_status.codes import KNOWN_ERR_CODES, verdict_for
+from chrys.service.aixcoding.gateway_status import append_unified_code, retryable_rejection
 from chrys.service.approval.policy import ApprovalMode
 from chrys.service.mutations.types import FileHashDiff
 from chrys.service.profiles.models.schema import DEFAULT_MAX_CONTEXT_TOKENS
@@ -395,9 +396,12 @@ class BackendEventHandler:
         controller = self._locale_controller
         return format_message(reference) if controller is None else render_str(controller.localizer, reference)
 
-    def _render_display_with_hint(self, message: MessageRef, hint: MessageRef | None) -> str:
+    # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
+    def _render_display_with_hint(
+        self, message: MessageRef, hint: MessageRef | None, facts: FailureFacts | None = None
+    ) -> str:
         """Render an error's display message and its hint in the current locale, joined as that locale joins them."""
-        rendered = self._render_display(message)
+        rendered = append_unified_code(self._render_display(message), facts)
         return with_display_hint(
             rendered, self._render_display(hint) if hint is not None else None, render=self._render_display
         )
@@ -1589,10 +1593,11 @@ class BackendEventHandler:
         """Render an auto-retry banner inside the owning sub-agent card."""
         if not _chat_sub_agent(event.origin):
             return
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
         message = (
             event.message
             if event.display_message is None
-            else self._render_display_with_hint(event.display_message, event.display_hint)
+            else self._render_display_with_hint(event.display_message, event.display_hint, event.facts)
         )
         self._ui().sub_agent_retry_attempt(
             event.origin.invocation_id,
@@ -1633,10 +1638,13 @@ class BackendEventHandler:
             event.last_error,
             event.retry_attempts,
             event.diagnostic_path,
+            # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
             last_error_display=(
                 None
                 if event.last_error_display is None
-                else self._render_display_with_hint(event.last_error_display, event.last_error_hint)
+                else self._render_display_with_hint(
+                    event.last_error_display, event.last_error_hint, event.last_error_facts
+                )
             ),
         )
 
@@ -2034,7 +2042,10 @@ class BackendEventHandler:
         arrives), and no turn ran, so the transcript and retry mode stay as they are.
         """
         message = event.message if event.display_message is None else self._render_display(event.display_message)
-        self.notify(message, title=_WARNING_TITLE.bind(), severity="warning", timeout=8)
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
+        self.notify(
+            append_unified_code(message, event.facts), title=_WARNING_TITLE.bind(), severity="warning", timeout=8
+        )
 
     async def on_warning(self, event: Warning) -> None:
         s = self
@@ -2158,10 +2169,11 @@ class BackendEventHandler:
         )
         # UI surfaces show the localized display when the producer attached
         # one; ``full_msg`` keeps the raw protocol text for debug lines.
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
         display_full = (
             full_msg
             if event.display_message is None
-            else self._render_display_with_hint(event.display_message, event.display_hint)
+            else self._render_display_with_hint(event.display_message, event.display_hint, event.facts)
         )
         if event.code == "session_new_failed":
             shown_session = self._state.session.failed_new_session_id
@@ -2234,11 +2246,25 @@ class BackendEventHandler:
         terminal_request = GcAbsorbRequested(GcAbsorbReason.TURN_TERMINAL, terminal_boundary=True) if was_live else None
         # Build a short version for the status bar (strip JSON payload); its
         # one line has no room for the hint.
-        short_msg = full_msg if event.display_message is None else self._render_display(event.display_message)
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
+        short_msg = (
+            full_msg
+            if event.display_message is None
+            else append_unified_code(self._render_display(event.display_message), event.facts)
+        )
         if "- {" in short_msg:
             short_msg = short_msg[: short_msg.index("- {")].strip()
         # Build a readable version for the chat panel: extract 'message'
         # from the JSON payload if present, otherwise use full text.
+        # AIxCoding gateway status v2: skip the raw line the display already shows (src/chrys/service/aixcoding/gateway_status)
+        # When the display is the service's own wording, the evidence line below
+        # would repeat it; one line says it better. Anything else keeps both.
+        if with_raw and event.display_message is not None:
+            shown = self._render_display(event.display_message).strip()
+            # Whitespace-normalised on both sides: the display folds the service's
+            # wording to one line while the raw text may wrap it.
+            if shown and " ".join(shown.split()) in " ".join(raw_msg.split()):
+                with_raw = False
         if with_raw:
             chat_msg = f"{display_full}\n{self._extract_error_detail(raw_msg)}"
         else:
@@ -2401,10 +2427,11 @@ class BackendEventHandler:
         # the open intermediate assistant message would otherwise act as
         # stale attach points for the re-run's tool calls, causing new
         # sub-agent cards to appear under the old assistant block.
+        # AIxCoding gateway status v2: append the unified code to UI error copy (src/chrys/service/aixcoding/gateway_status)
         retry_msg = (
             event.message
             if event.display_message is None
-            else self._render_display_with_hint(event.display_message, event.display_hint)
+            else self._render_display_with_hint(event.display_message, event.display_hint, event.facts)
         )
         await self._ui().show_retry_attempt(
             retry_msg, event.attempt, event.max_attempts, event.delay_seconds, wait_id=event.wait_id
@@ -2417,12 +2444,14 @@ class BackendEventHandler:
         if (event.session_id or "") != self._ui().chat_session_id():
             return
         # AIxCoding llm-status-code-adaptation: retryable refusals keep the retry card.
-        # A QUEUE_FULL refusal means the retried request did NOT queue again, and
-        # on_retry re-shows the card with the same gateway message moments later —
-        # dropping it here would flicker. Only a code the mapping table knows to be
-        # retryable qualifies: an unknown code has no numeric status on this event,
-        # and a refusal the classifier ends is final, so the banner must not hang.
-        if event.rejected in KNOWN_ERR_CODES and verdict_for(event.rejected, None).retryable:
+        # A retryable refusal means the retried request did NOT queue again. Clear the
+        # stale queue banner and cancel button, but keep the card: on_retry re-shows it
+        # with the same gateway message moments later, and dropping it here would flicker.
+        # A unified code follows the prefix policy even when the table does not know it
+        # yet; without one, only known legacy codes qualify and a terminal refusal still
+        # clears the banner.
+        if retryable_rejection(event.rejected, event.raw):
+            self._ui().show_queue_status(-1, 0)
             return
         # A release is still applied when the turn already ended: dropping a note is always safe.
         if event.position >= 0 and (not self.agent_running or self._predates_active_run(event)):

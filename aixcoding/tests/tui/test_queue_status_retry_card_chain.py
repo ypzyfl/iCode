@@ -8,8 +8,9 @@ package request (the full-chain ``ChrysApp`` layer is descoped this round,
 tracked in plan.md):
 
 * ``ChatPanel.drop_retry_note`` alone — the removal verdict and its scope;
-* the real ``BackendEventHandler.on_queue_status`` — drop before show, and the
-  release frame retires the card too.
+* the real ``BackendEventHandler.on_queue_status`` — a real queue frame drops
+  before show, while a retryable refusal only clears the stale queue banner;
+  terminal and unknown refusals retire the card too.
 
 Self-built doubles only (ADR-0001): no ``tests/support`` reuse.
 """
@@ -93,6 +94,19 @@ async def test_handler_drops_the_card_before_showing_the_queue() -> None:
     assert calls == ["drop", ("show", 2, 5)]
 
 
+async def test_retryable_refusal_clears_banner_then_real_queue_frame_retires_card() -> None:
+    """A refusal keeps the card while clearing stale queue UI; a later queue frame still drops before show."""
+    from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
+
+    handler, calls = await _order_recording_handler()
+    await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_FULL"))
+    assert calls == [("show", -1, 0)]
+
+    calls.clear()
+    await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=2, queue_size=5))
+    assert calls == ["drop", ("show", 2, 5)]
+
+
 async def test_release_frame_also_retires_the_retry_card() -> None:
     """The release reaches the same handover even though there is no queue to show."""
     from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
@@ -119,17 +133,17 @@ async def test_unknown_refusal_retires_the_card_instead_of_keeping_it() -> None:
     assert calls == ["drop", ("show", -1, 0)]
 
 
-async def test_queue_full_refusal_keeps_the_card_for_the_upcoming_retry() -> None:
-    """A table-retryable refusal (QUEUE_FULL) leaves the card to the upcoming on_retry."""
+async def test_queue_full_refusal_clears_the_banner_but_keeps_the_card() -> None:
+    """Legacy QUEUE_FULL clears the stale banner and cancel button, but keeps the card."""
     from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
 
     handler, calls = await _order_recording_handler()
     await handler.on_queue_status(GatewayQueueStatus(session_id="s1", position=-1, rejected="QUEUE_FULL"))
-    assert calls == []
+    assert calls == [("show", -1, 0)]
 
 
-async def test_terminal_refusal_keeps_the_existing_handover() -> None:
-    """A terminal table row (QUEUE_TIMEOUT) still retires the card and the banner."""
+async def test_legacy_queue_timeout_refusal_keeps_the_terminal_handover() -> None:
+    """Without a unified code, terminal QUEUE_TIMEOUT still drops the card and clears the banner."""
     from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
 
     handler, calls = await _order_recording_handler()

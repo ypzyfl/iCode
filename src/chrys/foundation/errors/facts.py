@@ -37,6 +37,7 @@ def failure_facts(exc: BaseException) -> FailureFacts | None:
     # AIxCoding gateway status: read gateway carrier from exception (src/chrys/service/aixcoding/gateway_status)
     err_code: str | None = None
     trace_id: str | None = None
+    unified_code: str | None = None
     if result.from_model_service:
         try:
             gateway = getattr(exc, "aixcoding_gateway_failure", None)
@@ -49,8 +50,16 @@ def failure_facts(exc: BaseException) -> FailureFacts | None:
             gateway_trace_id = getattr(gateway, "trace_id", None)
             if isinstance(gateway_trace_id, str) and gateway_trace_id:
                 trace_id = gateway_trace_id
+            gateway_unified = getattr(gateway, "unified_code", None)
+            if isinstance(gateway_unified, str) and gateway_unified:
+                unified_code = gateway_unified
         except Exception:
             logger.debug("Reading a gateway failure carrier failed", exc_info=True)
     return FailureFacts(
-        kind=result.kind, retryable=result.transient, status_code=status, err_code=err_code, trace_id=trace_id
+        kind=result.kind,
+        retryable=result.transient,
+        status_code=status,
+        err_code=err_code,
+        trace_id=trace_id,
+        unified_code=unified_code,
     )

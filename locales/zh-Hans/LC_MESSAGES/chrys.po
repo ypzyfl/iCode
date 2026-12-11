@@ -765,6 +765,12 @@ msgstr "模型服务繁忙（过载）。"
 msgid "error.kind.payload_too_large"
 msgstr "请求内容过大（例如图片或附件太大）。请减小后重试。"
 
+#. English: {message}
+#. chrys-meta={"fingerprint":"df84381c3ad80a995c61f3596e14d2acfec9011f643d1aa30499b3d37f081fdd","multiline":false,"placeholders":["message"]}
+#: src/chrys/foundation/errors/display.py
+msgid "error.kind.provider_text"
+msgstr "{message}"
+
 #. English: The proxy {proxy} requires authentication or rejected the
 #. credentials.
 #. chrys-meta={"fingerprint":"da7cd28b98357c63916fc75ecc6de810d3fb5e55adcc48aed3dd494eafe06432","multiline":false,"placeholders":["proxy"]}

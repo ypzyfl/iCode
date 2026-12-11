@@ -270,6 +270,17 @@ class ExchangeRecorder:
         self._trace.finished(outcome=ExchangeOutcome.SUCCESS, payload=payload, measurements=measurements)
 
     def failed(self, exc: BaseException) -> None:
+        # AIxCoding gateway status v2: attach the gateway carrier to an out-of-band failure (src/chrys/service/aixcoding/gateway_status)
+        # Runs before the ownership guard below: a trace the loop handed down
+
+        # still needs the carrier, because the ACP wire reads it off the
+        # exception. Wholly contained — observation must never change a call.
+        try:
+            from chrys.service.aixcoding.gateway_status import attach_outband_failure
+
+            attach_outband_failure(exc)
+        except Exception:
+            pass
         if not self._owned:
             # The loop closes its own exchanges with the outcome it knows
             # (stalled, interrupted, retryable) while unwinding, and the

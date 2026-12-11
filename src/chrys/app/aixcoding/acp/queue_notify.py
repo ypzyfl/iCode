@@ -39,6 +39,7 @@ import logging
 from typing import Any, Final
 from weakref import WeakKeyDictionary
 
+from chrys.service.aixcoding.gateway_status.translate import unified_code_of_body
 from chrys.service.aixcoding.llm_queue.queue_frames import queue_timestamp
 
 _detail_logger = logging.getLogger("aixcoding.detail.llm_queue")
@@ -89,6 +90,9 @@ def queue_status_payload(server: Any, session_key: str, event: Any) -> dict[str,
         # own body names no ``status`` (its rejections travel as ``code``),
         # the errCode fills it, so the client reads one field to route on.
         payload.setdefault("status", event.rejected)
+        unified_code = unified_code_of_body(raw)
+        if unified_code is not None:
+            payload["errorCode"] = unified_code
         if raw is None:
             # No gateway body to forward: keep the rejection fields readable.
             if event.reject_message:
