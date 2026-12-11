@@ -161,8 +161,10 @@
 - 评审范围：v6 增量——取消技能名称检查及其对应的加载告警。
 - 评审 AI：开发与评审出自同一 GLM 会话（ZCode），不是独立模型；评审用两个无共享上下文的
   只读子代理分别追查技能名的运行时消费方与 UI 渲染，结论逐条对源码复核。
-- 结论：实现方向正确，文件技能任意非空名称可加载且不再因名称产生 `skill_load_error`；
-  含标记语法的名称（`[/red]`、`[@click=app.quit]go` 等）在 TUI 与 headless 各渲染点均按字面渲染。
+- 结论：实现方向正确，文件技能任意非空可打印字符串名称可加载且不再因名称产生 `skill_load_error`；
+  含标记语法的名称（`[/red]`、`[@click=app.quit]go` 等）在 TUI 与 headless 各渲染点均按字面渲染
+  （该「按字面渲染」结论仅覆盖 markup 语法；控制字符/孤立代理项由 2026-12-11 独立 peer review
+  收紧，见下节）。
 
 ### 处置清单
 
@@ -179,3 +181,40 @@
 
 - 见 verification.md「合并前复验（2026-12-11）」。
 - 无本改动 blocker / minor 未修。
+
+## 2026-12-11 独立 peer review 处置：Request Changes（已按裁决落地）
+
+- 评审对象：v6 增量（评审基线 f45b4356），v6 增量的首道独立评审；上游接触面 3 文件逐行过目，
+  R2/R3/closure/登记对账实跑全 OK，验证证据抽查复现（228 passed / 10 skipped / 13 deselected）。
+- 裁决（责任人 2026-12-11）：B1 走 (a) 补边界声明；B2 并入并收紧校验。开发与评审同源盲区已由
+  本道独立评审补上（上节 2026-12-11 结论行的「按字面渲染」未覆盖控制字符）。
+
+### Blocker 处置
+
+- **B1 `/名` 调用路径未覆盖（选 a：补边界声明）**：`input_refs.py:13` 与
+  `app/tui/widgets/chrome/commands.py:19` 的正则 `^[/\uff0f]([A-Za-z][A-Za-z0-9_-]*)` 为上游既有
+  实现，v6 未改动。含空格/中文/`/`/前导连字符的名称可加载但无法以 `/名` 唤起且静默无提醒。
+  处置：design 假设 12 补边界声明、requirements 约束节同步；不改代码（v6 验收条件 11 只承诺
+  「可加载」，未承诺「可 `/名` 调用」；如需支持另立批次扩 R2）。
+- **B2 控制字符与 bool 放行（并入修复）**：`name: true`→`'True'`、`"a\x1b[31mred"`、
+  `"a\x00b"` 原样进 `Skill.name`；`provider.py` 的 `RuntimeSkillDetails.name` 未过
+  `surrogate_safe_text`。处置：`validate_skill_metadata` 拒绝非可打印名称（`isprintable()`），
+  `load_file_skill` 拒绝非字符串标量名称，`provider.py` 补 `surrogate_safe_text`；补回归用例。
+  已核无路径注入（全仓无 name 拼路径），安全边界不变。
+
+### 建议处置
+
+1. self-review 渲染结论措辞收窄至 markup 语法（见上节 2026-12-11 结论行）。
+2. 用户文档 `docs/{en,zh-Hans}/guides/extensions/skills.md:137` 名称规则未同步——不在本批，
+   记 PR 描述跟进批次（`aixcoding/manual/` 两页已由责任人 2026-12-11 决定移出本 PR）。
+3. `test_adapter.py` v6 改动补 1 行 AIxCoding marker——已补并登记
+   `skills-aixcoding-dirs:test-adapter-name-freedom`（不再借 C186 文件级判定）。
+4. 合并前同步主干（落后 main_aixcoding_cli 6 提交，无冲突）——留待合并前执行。
+
+### 验证
+
+- `gen_customizations.py --strict`：151 rows / 231 markers / 0 warning 通过。
+- `pytest aixcoding/tests/skills -n0`：19 passed（含新增 control/non-string 拒绝锚）。
+- `pytest tests/service/skills/test_loader.py -n0 -k "control_character_name or non_string_name"`：
+  7 passed。
+- 无本改动 blocker / minor 未修；design 因 R2 清单新增第 14 项、登记表计数变更，需责任人重签。

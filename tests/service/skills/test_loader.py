@@ -227,6 +227,36 @@ def test_load_file_skill_rejects_blank_name(tmp_path: Path, name: str) -> None:
     assert "missing a `name`" in failure.reason
 
 
+@pytest.mark.parametrize("name", ['"a\\x1b[31mred"', '"a\\x07b"', '"a\\tb"'])
+def test_load_file_skill_rejects_control_character_name(tmp_path: Path, name: str) -> None:
+    skill_dir = tmp_path / "control-name"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: d\n---\nBody.\n",
+        encoding="utf-8",
+    )
+
+    failure = _load(skill_dir)
+
+    assert isinstance(failure, SkillLoadFailure)
+    assert "control" in failure.reason
+
+
+@pytest.mark.parametrize("name", ["true", "123", "1.5", "2024-01-01"])
+def test_load_file_skill_rejects_non_string_name(tmp_path: Path, name: str) -> None:
+    skill_dir = tmp_path / "non-string-name"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: d\n---\nBody.\n",
+        encoding="utf-8",
+    )
+
+    failure = _load(skill_dir)
+
+    assert isinstance(failure, SkillLoadFailure)
+    assert "must be text" in failure.reason
+
+
 @pytest.mark.parametrize(
     ("description_length", "compatibility_length", "valid"),
     [(1024, 500, True), (1025, 500, False), (1024, 501, False)],

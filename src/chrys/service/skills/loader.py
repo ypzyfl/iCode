@@ -134,9 +134,11 @@ _QUOTES = "\"'"
 
 def validate_skill_metadata(name: str | None, description: str | None, compatibility: str | None = None) -> str | None:
     """Validate required metadata; return a diagnostic string or ``None`` when valid."""
-    # AIxCoding skills: accept any non-empty name (skills-aixcoding-dirs v6)
+    # AIxCoding skills: accept any non-empty printable name (skills-aixcoding-dirs v6)
     if not name or not name.strip():
         return "frontmatter is missing a `name`"
+    if not name.isprintable():
+        return f"skill '{name}' has an invalid name: must not contain control characters"
     if not description or not description.strip():
         return f"skill '{name}' is missing a `description`"
     if len(description) > MAX_DESCRIPTION_LENGTH:
@@ -422,7 +424,11 @@ def load_file_skill(
             return SkillLoadFailure(
                 skill_dir=skill_dir, reason=f"frontmatter `{key}` must be text, not a list or mapping"
             )
-    name = _coerce_scalar(fields.get("name"))
+    # AIxCoding skills: the name must be a string, not a YAML scalar like a bool or number (skills-aixcoding-dirs v6)
+    name_value = fields.get("name")
+    if name_value is not None and not isinstance(name_value, str):
+        return SkillLoadFailure(skill_dir=skill_dir, reason="frontmatter `name` must be text")
+    name = _coerce_scalar(name_value)
     description = _coerce_scalar(fields.get("description"))
     compatibility = _coerce_scalar(fields.get("compatibility"))
 

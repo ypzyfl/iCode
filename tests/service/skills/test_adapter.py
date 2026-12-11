@@ -883,6 +883,7 @@ Say hello to the user in a friendly way.
     assert details["greet"].description == "Greet the user"
 
 
+# AIxCoding skills: a skill's name may differ from its directory and produce no load warning
 @pytest.mark.integration
 async def test_create_provider_loads_file_skill_with_name_directory_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

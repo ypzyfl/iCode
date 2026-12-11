@@ -118,7 +118,8 @@ def _runtime_skill_details(skills: Sequence[Skill]) -> list[RuntimeSkillDetails]
     """Describe *skills* for display and slash-reference reminders, which may reach the model."""
     return [
         RuntimeSkillDetails(
-            name=skill.name,
+            # AIxCoding skills: neutralize lone surrogates in the runtime name (skills-aixcoding-dirs v6)
+            name=surrogate_safe_text(skill.name),
             description=surrogate_safe_text(skill.description or ""),
             source=surrogate_safe_text(_catalog_skill_dir(skill) or "Inline profile skills"),
         )

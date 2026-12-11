@@ -7,7 +7,7 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-10
+- 确认日期：2026-12-11
 - 确认意见：无特殊意见。2026-12-10 追认：R3 门禁对账补登——tests/service/skills/test_loader.py 的名称放宽用例登记定制点 test-loader-name-freedom（纯注释 marker）；方案与验收结论不变。
 
 > v2（2026-11-09 自审修订）：推翻 v1 的测试隔离方案——0.28 的「裸 `Path.home()` + 上游测试散点
@@ -32,7 +32,8 @@
 > R2 清单增第 12 项、登记表增 `skills-aixcoding-dirs:loader-name-charset`——R2 清单与
 > 登记计数变化，按 R10 已重签。
 >
-> v6（2026-12-09 用户需求变更）：取消 skill 名称合法性检查及名称与目录不一致产生的加载告警。
+> v6（2026-12-09 用户需求变更）：取消 skill 名称合法性检查及名称与目录不一致产生的加载告警，
+> 名称放宽为任意非空可打印字符串（2026-12-11 peer review 收紧：拒绝控制字符与非字符串标量）。
 > 仅保留 `name`、`description` 非空与描述/兼容性长度校验。
 
 ## 目标与验收条件
@@ -78,9 +79,10 @@
     Skills 规范门被正常加载；其余非法形态（上游测试反例 `Bad_Name` 的下划线、首尾/连续
     连字符、超 64 字符）仍被拒——上游 `tests/service/skills/test_loader.py` 语义不变，
     本批不改任何上游测试文件。
-11. （v6）任意非空 skill 名称均可加载（含大写、下划线、空格、中文、超长名称）；frontmatter
-    `name` 无需与目录名一致，且这两种情况不再产生 `skill_load_error` 告警。空名称、空描述
-    等基础元数据校验保持不变。
+11. （v6）任意非空可打印字符串 skill 名称均可加载（含大写、下划线、空格、中文、超长名称）；
+    含控制字符（ANSI 转义、NUL 等）的名称与非字符串标量（布尔/数字/日期）名称被拒；
+    frontmatter `name` 无需与目录名一致，且这些情况不再产生 `skill_load_error` 告警。
+    空名称、空描述等基础元数据校验保持不变。
 
 > **边界补记（2026-11-30，upstream-merge-v0.38.0 实施，非本批决策变更）**：第 6 条"上游测试
 > 套件不因定制变红"的机制性保证在 **0.35.x 基线**成立。上游 0.37+ 新增
@@ -240,7 +242,11 @@ E2（桌面端安装时规范化）留作长期方向，落地后本点按登记
 但 inline 技能经 profile YAML 加载时先过 profile loader 自己的名称规则
 （`service/profiles/agents/loader.py` 的 `_SKILL_NAME_RE`，不合规时整份 profile 加载失败）。
 该规则不在本批范围，v6 不改变它；v6 取消名称检查的对象是由 frontmatter 加载的文件技能。
-安全性边界不变：技能名不进入 LLM 工具名，catalog 仍做 `xml_escape`，脚本执行仍走 approval。
+2026-12-11 peer review 收紧：名称放宽收窄为「任意非空可打印字符串」——`validate_skill_metadata`
+拒绝含控制字符（`isprintable()` 为假）的名称，`load_file_skill` 拒绝非字符串标量（布尔/数字/
+日期）名称；`provider.py` 的 `RuntimeSkillDetails.name` 补 `surrogate_safe_text`（与同函数
+`description`/`source` 对齐）。安全性边界不变：技能名不进入 LLM 工具名，catalog 仍做
+`xml_escape`，脚本执行仍走 approval。
 
 ## 备选方案对比
 
@@ -275,8 +281,9 @@ E2（桌面端安装时规范化）留作长期方向，落地后本点按登记
 | 10 | `src/chrys/service/hooks/docs/configuration.md` | 信任模型段补 `.aixcoding/skills/` 提及 | 改 1 行 | 同上 |
 |    | **实施备案**：0.34 已重构该段（仅描述 hooks 自身信任门，不再列举技能目录清单），无可补位置——该项自然取消，上游接触面净减少 | | | |
 | 11 | `src/chrys/service/hooks/docs/project-hooks.md` | 两处目录清单补提及 | 约 +4 | 同 C167 口径（Goals 列表提及处注释行，登记 C171） |
-| 12 | `src/chrys/service/skills/loader.py`（v5/v6） | v5 字符集加大写；v6 删除 `VALID_NAME_RE`、`MAX_NAME_LENGTH`、名称格式/长度检查与 `name == 目录名` 检查，仅保留名称非空 | v6 约 -18/+2 | 名称校验与目录名一致性两处各 1 行 `# AIxCoding skills: …` |
-| 13 | `tests/service/skills/test_loader.py`、`tests/service/skills/test_adapter.py`（v6） | 将下划线/名称目录不一致从失败反例改为接受与无告警断言；真实无效元数据仍用于验证告警链路 | 约 +30/-15 | test_adapter.py 按上游风格无定制 marker；test_loader.py 登记 R3 标记 `skills-aixcoding-dirs:test-loader-name-freedom` |
+| 12 | `src/chrys/service/skills/loader.py`（v5/v6） | v5 字符集加大写；v6 删除 `VALID_NAME_RE`、`MAX_NAME_LENGTH`、名称格式/长度检查与 `name == 目录名` 检查，名称放宽为任意非空可打印字符串（拒绝控制字符与非字符串标量，2026-12-11 peer review 收紧） | v6 约 -18/+6 | 名称校验两处 + 目录名一致性一处共 3 行 `# AIxCoding skills: …` |
+| 13 | `tests/service/skills/test_loader.py`、`tests/service/skills/test_adapter.py`（v6） | 将下划线/名称目录不一致从失败反例改为接受与无告警断言；真实无效元数据仍用于验证告警链路；补控制字符与非字符串标量名称的拒绝回归 | 约 +38/-15 | test_adapter.py 登记 R3 标记 `skills-aixcoding-dirs:test-adapter-name-freedom`；test_loader.py 登记 R3 标记 `skills-aixcoding-dirs:test-loader-name-freedom` |
+| 14 | `src/chrys/service/skills/provider.py`（v6） | `_runtime_skill_details` 的 `name` 字段过 `surrogate_safe_text`（与同函数 `description`/`source` 对齐，防孤立代理项进 `/名` 提醒与运行时事件） | +1 | 该行上方 1 行 `# AIxCoding skills: …` 标记 |
 
 **R1 细则二（逐行归属，必答）**：
 
@@ -296,6 +303,9 @@ E2（桌面端安装时规范化）留作长期方向，落地后本点按登记
   与上游规范门同址取消限制，行为分叉面限定为名称校验区。
 - 清单 13 上游测试：行为变更的直接回归断言只能随上游测试同文件维护；定制行为另由
   `aixcoding/tests/skills/test_skill_name_charset.py` 锚定，不 import 上游测试设施。
+- 清单 14 provider 名称 sanitize：`_runtime_skill_details` 是运行时事件与 `/名` 提醒的汇聚点，
+  名称与同函数 `description`/`source` 一样需要 `surrogate_safe_text` 才能经受严格序列化；该
+  行为无法外置定制包（上游函数体内直构 `RuntimeSkillDetails`），故单行改上游。
 
 合计：v6 在 v5 基础上净删除约 16 行 loader 代码，并调整 2 个上游测试文件；其余构成不变
 （挂点 15 + platform 12 + conftest 2 + schema 7 + loader 名称校验区）/ 6 个上游产品文件
@@ -382,9 +392,17 @@ v4 增：桌面端安装存储的环境 × 账号枚举（排序、跳隐藏目�
     不是缺陷。若上游/桌面端改为「禁用即删目录」，行为自然收敛，无需改代码。
 11. **技能名不进 LLM 工具名（v5，已核实）**：技能面只暴露三个固定工具（`load_skill` /
     `read_skill_resource` / `run_skill_script`），技能名仅进 catalog 系统提醒文本
-    （`xml_escape` 后）与警告消息 → 字符集放宽无工具名协议约束风险 → 失效表现：若上游未来
-    把技能名物化为 per-skill 工具名，驼峰名可能撞上游工具名正则；缓解：本条 + 行为锚测试
-    在升级时暴露。
+    （`xml_escape` 后）、警告消息与 `/名` 斜杠引用提醒（`orchestration/engine/run/input_refs.py`）
+    → 字符集放宽无工具名协议约束风险 → 失效表现：若上游未来把技能名物化为 per-skill 工具名，
+    驼峰名可能撞上游工具名正则；缓解：本条 + 行为锚测试在升级时暴露。
+12. **`/名` 斜杠引用只匹配受限字符集（v6 边界，已核实）**：`input_refs.py:13` 与
+    `app/tui/widgets/chrome/commands.py:19` 的正则为 `^[/\uff0f]([A-Za-z][A-Za-z0-9_-]*)`，
+    属上游既有实现，v6 未改动。v6 放宽名称后，含空格/中文/`/`/前导连字符等名称的技能
+    **可加载、可经 `load_skill` 或自然语言提及使用，但无法以 `/名` 唤起**，且无报错、
+    `[Skill Reference]` 提醒静默不产生。这是 v6 的既有边界而非回归：v6 验收条件 11 只承诺
+    「可加载」，未承诺「可 `/名` 调用」；如需让 `/名` 支持任意名称，另立批次扩 R2
+    （改 `input_refs.py` + `chrome/commands.py` + `runner.py`）。失效表现：上游放宽该正则时
+    行为收敛；缓解：本条声明在升级时暴露。
 
 ## 定制点登记预告
 
@@ -396,8 +414,10 @@ v4 增：桌面端安装存储的环境 × 账号枚举（排序、跳隐藏目�
 | skills-aixcoding-dirs:conftest-app-data-dir | tests/conftest.py | AIxCoding skills: keep the desktop app-data root inside the pinned sandbox | 2 | 两处 `dataclasses.replace` 的 `app_data_dir` patch 行（v4） | 中：随 C159-C160 | 随 C159-C160 |
 | C161 | src/chrys/service/profiles/agents/schema.py | AIxCoding skills: | 1 | `SkillsConfig` 开关字段区 | 低：上游重排字段区时冲突面小 | 〔配置契约变更〕本 design ADR 判定决策一反转（开关撤离 profile schema） |
 | C162 | src/chrys/service/profiles/agents/loader.py | AIxCoding skills: | 1 | `_parse_skills` 解析块 | 低：随 C161 | 随 C161 |
-| skills-aixcoding-dirs:loader-name-charset | src/chrys/service/skills/loader.py | AIxCoding skills: | 2 | `validate_skill_metadata` 名称非空校验 + `load_file_skill` 目录名一致性移除（v6，R12 记录⑥） | 低：上游演进名称校验区时冲突面 ≤20 行；`--strict` 报计数不符 | 〔政策变更〕桌面端安装时规范化 `name`（E2）落地后提请退役；〔上游等价〕上游自身取消规范门时以上游为准 |
+| skills-aixcoding-dirs:loader-name-charset | src/chrys/service/skills/loader.py | AIxCoding skills: | 3 | `validate_skill_metadata` 名称非空可打印校验 + `load_file_skill` 名称字符串校验与目录名一致性移除（v6，R12 记录⑥ + 2026-12-11 peer review 收紧） | 低：上游演进名称校验区时冲突面 ≤20 行；`--strict` 报计数不符 | 〔政策变更〕桌面端安装时规范化 `name`（E2）落地后提请退役；〔上游等价〕上游自身取消规范门时以上游为准 |
+| skills-aixcoding-dirs:runtime-name-surrogate-safe | src/chrys/service/skills/provider.py | AIxCoding skills: neutralize lone surrogates in the runtime name | 1 | `_runtime_skill_details` 的 `name` 字段 `surrogate_safe_text`（v6，与 description/source 对齐） | 低：上游重构该函数时单行漂移；`--strict` 报计数不符 | 随 `loader-name-charset` |
 | skills-aixcoding-dirs:test-loader-name-freedom | tests/service/skills/test_loader.py | AIxCoding skills: a skill's name may differ from its directory | 1 | `test_load_file_skill_accepts_name_dirname_mismatch` 定义行上方（v6） | 低：纯注释，随 `loader-name-charset` | 随 `loader-name-charset` |
+| skills-aixcoding-dirs:test-adapter-name-freedom | tests/service/skills/test_adapter.py | AIxCoding skills: a skill's name may differ from its directory and produce no load warning | 1 | `test_create_provider_loads_file_skill_with_name_directory_mismatch` 定义行上方（v6） | 低：纯注释，随 `loader-name-charset` | 随 `loader-name-charset` |
 
 <!-- 2026-11-11 备案：原 C167-C171（docs/en、docs/zh-Hans 四页与 project-hooks.md 的
      marker 登记）随文档改动整体还原而撤销——该批改动与 main_aixcoding_cli 上并行

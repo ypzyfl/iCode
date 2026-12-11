@@ -105,3 +105,27 @@ async def test_provider_still_warns_for_invalid_skill_metadata(tmp_path: Path, m
     assert provider.skill_names() == []
     assert [warning.code for warning in warnings] == ["skill_load_error"]
     assert "missing a `description`" in warnings[0].message
+
+
+@pytest.mark.parametrize("name", ['"a\\x1b[31mred"', '"a\\x07b"', '"a\\tb"'])
+def test_control_character_name_is_rejected(tmp_path: Path, name: str) -> None:
+    skill_dir = tmp_path / "ctrl"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\n\nBody.\n", encoding="utf-8")
+
+    result = _load(skill_dir)
+
+    assert isinstance(result, SkillLoadFailure)
+    assert "control" in result.reason
+
+
+@pytest.mark.parametrize("name", ["true", "123", "1.5", "2024-01-01"])
+def test_non_string_name_is_rejected(tmp_path: Path, name: str) -> None:
+    skill_dir = tmp_path / "nonstr"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\n\nBody.\n", encoding="utf-8")
+
+    result = _load(skill_dir)
+
+    assert isinstance(result, SkillLoadFailure)
+    assert "must be text" in result.reason
