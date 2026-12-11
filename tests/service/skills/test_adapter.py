@@ -119,9 +119,10 @@ async def test_create_provider_returns_warnings_for_unsupported_inline_file_feat
     "skill",
     [
         SkillConfig(name="legacy", description="", instructions="Body."),
-        SkillConfig(name="legacy_name", description="Has underscore", instructions="Body."),
+        SkillConfig(name="", description="Has empty name", instructions="Body."),
+        SkillConfig(name="   ", description="Has blank name", instructions="Body."),
     ],
-    ids=["empty-description", "invalid-name"],
+    ids=["empty-description", "empty-name", "blank-name"],
 )
 async def test_create_provider_warns_and_skips_invalid_inline_skill(
     skill: SkillConfig,
@@ -882,8 +883,9 @@ Say hello to the user in a friendly way.
     assert details["greet"].description == "Greet the user"
 
 
+# AIxCoding skills: a skill's name may differ from its directory and produce no load warning
 @pytest.mark.integration
-async def test_create_provider_warns_for_nested_invalid_file_skill(
+async def test_create_provider_loads_file_skill_with_name_directory_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _isolate_auto_skill_dirs(tmp_path, monkeypatch)
@@ -893,7 +895,7 @@ async def test_create_provider_warns_for_nested_invalid_file_skill(
         """\
 ---
 name: wrong-name
-description: Invalid because name does not match directory
+description: Valid because the name need not match the directory
 ---
 
 Body.
@@ -910,12 +912,12 @@ Body.
     )
 
     assert provider is not None
-    assert provider.skill_names() == []
-    assert any("actual-name" in warning.message for warning in warnings)
+    assert provider.skill_names() == ["wrong-name"]
+    assert warnings == []
 
 
 @pytest.mark.integration
-async def test_create_provider_does_not_warn_for_invalid_skill_below_parent_boundary(
+async def test_create_provider_does_not_warn_for_skill_below_parent_boundary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _isolate_auto_skill_dirs(tmp_path, monkeypatch)
@@ -1296,8 +1298,7 @@ async def test_stage_context_refresh_does_not_drain_invalid_skill_warning(
     (skill_dir / "SKILL.md").write_text(
         """\
 ---
-name: different-name
-description: Invalid because the name mismatches its directory
+name: demo
 ---
 
 Invalid.
@@ -1316,6 +1317,7 @@ Invalid.
     assert len(committed_warnings) == 1
     assert committed_warnings[0].code == "skill_load_error"
     assert "Skill 'demo' failed to load" in committed_warnings[0].message
+    assert "missing a `description`" in committed_warnings[0].message
 
 
 @pytest.mark.integration
@@ -1446,8 +1448,7 @@ async def test_refresh_context_reports_invalid_skill_added_after_provider_creati
     (skill_dir / "SKILL.md").write_text(
         """\
 ---
-name: different-name
-description: Invalid because the name mismatches its directory
+name: demo
 ---
 
 Invalid.
@@ -1461,6 +1462,7 @@ Invalid.
     assert len(refresh_warnings) == 1
     assert refresh_warnings[0].code == "skill_load_error"
     assert "Skill 'demo' failed to load" in refresh_warnings[0].message
+    assert "missing a `description`" in refresh_warnings[0].message
 
 
 @pytest.mark.integration

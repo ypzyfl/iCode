@@ -53,6 +53,16 @@ PR #107，终态提交 `0697ab68`）。
 - [x] 双 AI 自审（换与主力开发不同的 AI）+ `self-review.md` 追加本轮记录 + 交付 PR
   ——Kimi-K3.1-pro 独立评审（2026-11-23，0 blocker + N1 备案）已追加 self-review.md
 
+### v6（2026-12-09 用户需求变更）
+
+- [x] 取消 loader 名称字符集/长度与目录名一致性检查，保留名称、描述非空校验
+- [x] 更新上游 loader/adapter 测试与定制名称行为锚
+- [x] 同步 design / requirements / test-plan / verification / self-review 与用户手册
+- [x] 完整验证与双 AI 自审（0 blocker；4 minor 已修复，见 self-review）
+- [x] 2026-12-11 评审处置：更正 inline 表述（profile YAML 的 inline 名称规则不在本批范围）、
+  补适配层行为锚（CI 默认范围可执行），见 self-review.md「2026-12-11 评审处置」
+- [x] 2026-12-11 用户手册改动移出本 PR（责任人决定）：手册中 `name` 的要求不在本批更新
+
 ## 责任人裁决记录（2026-11-11，李海潮）
 
 | # | 事项 | 裁决 | 落地 |
@@ -84,7 +94,7 @@ PR #107，终态提交 `0697ab68`）。
 - **v4 签认前的预期红**：design 为「草案」时 `gen_customizations.py --strict` 不读该登记表，
   既有 6 个上游文件的 marker 会成为「无登记」error，`check_docs.py --closure` 亦要求
   design 已确认——这是重签窗口的正常状态，签认落盘后恢复；不得为过关而跳过重签或改 marker。
-- **【2026-11-18 阻塞】桌面端安装技能「扫得到、用不了」**：路径级已交付（本机冒烟扫出
+- **【2026-11-18 历史阻塞，v5/v6 已解决】桌面端安装技能「扫得到、用不了」**：路径级已交付（本机冒烟扫出
   `…\AIxCoding\development\users\u-…\private\skills\system` 一个根），但上游
   `chrys/service/skills/loader.py` 的 Agent Skills 规范门（`VALID_NAME_RE =
   ^[a-z0-9]([a-z0-9]*-[a-z0-9])*[a-z0-9]*$`，`validate_skill_metadata`）拒收桌面端市场/团队
@@ -95,6 +105,6 @@ PR #107，终态提交 `0697ab68`）。
   能用）。放宽/规范化需改上游 `loader.py`（**不在已签 R2 清单内**）或桌面端安装时规范化
   frontmatter `name`（跨仓）——按 §4.2「扩范围停下重新申请」已停等责任人裁决。
   - **【2026-11-23 裁决】**：责任人裁定改上游 `loader.py`（正则字符集加 `A-Z`，其余约束与
-    上游测试文件不动；桌面端安装时规范化留作长期方向，落地后该点提请退役）——design 已更新
-    v5 草案（R2 第 12 项、登记 `skills-aixcoding-dirs:loader-name-charset`、R12 记录⑤），
-    待责任人重签 design 后实施。
+    上游测试文件不动；桌面端安装时规范化留作长期方向，落地后该点提请退役）——v5 已签认并实施。
+  - **【2026-12-09 需求变更】**：v6 进一步取消名称字符集、长度和目录名一致性检查；见本文件
+    v6 待办与 design R12 记录⑥。

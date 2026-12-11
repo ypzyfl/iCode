@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from .client_headers import stamp_client_headers
 from .context import Block, HttpCallContext, HttpChange
 from .interceptor import get_http_policy, log_failure, log_passthrough, raise_http_block
 
@@ -24,6 +25,7 @@ _DOCUMENT_LEADING_BYTES = b"{[<"
 def build_http_hooks(*, provider: str, model: str) -> dict[str, list[Any]]:
     async def request_hook(request: httpx.Request) -> None:
         await _handle_request(request, provider=provider, model=model)
+        stamp_client_headers(request)
 
     async def response_hook(response: httpx.Response) -> None:
         await _handle_response(response, provider=provider, model=model)
