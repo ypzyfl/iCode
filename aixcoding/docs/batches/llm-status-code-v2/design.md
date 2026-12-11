@@ -159,7 +159,7 @@ HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层�
 | `src/chrys/foundation/errors/classify.py` | `classify_error` 读取 carrier 的 `retryable` 并覆盖 `transient`；属性读取 + `bool` 守卫 + 全吞错 | +8 | 新点 `gateway-retryable-override` |
 | `locales/chrys.pot`、`locales/zh-Hans/LC_MESSAGES/chrys.po` | 新增 msgid `error.kind.provider_text`（zh 译文 `{message}`） | 再生成 | 生成物，无 marker |
 | `tests/foundation/i18n/_error_catalog_oracle_ids.py` | 登记新 msgid（oracle 夹具与目录必须同批更新） | +2 | 新点 `test-provider-text-msgid` |
-| `tests/app/tui/screens/test_model_config_test_button.py` | 新增「服务端原话优先」用例；保留模板的 kind 用例断言「描述行 + 原文」按序出现 | +34/−3 | 新点 `test-provider-text-kind` |
+| `tests/app/tui/screens/test_model_config_test_button.py` | 新增「服务端原话优先」用例；保留模板的 kind 用例断言「描述行 + 原文」按序出现 | +32/−3 | 新点 `test-provider-text-kind` |
 | `tests/app/tui/screens/main/test_error_display.py` | 覆盖主错误、重试、子 Agent 暂停的 UI 追码；多行文案折叠后终态卡不重复原文 | +80/−2 | 新点 `test-unified-code-fixture` |
 
 ## 定制点登记预告
@@ -283,3 +283,5 @@ HTTP 状态即真实值，`kind` 保持现行判定；`retryable` 由定制层�
 | major-4（上游测试换了被测对象） | **已修**：恢复 RATE_LIMITED + 服务端原话用例并断言新行为；模板让位场景另留一条用例。 |
 | major-5（event_handlers.py 分散、marker 不足） | **已整改**：规则归位定制包、删两处死代码、7 处 `facts` 透传补 marker（登记计数 7），§五 已补 R1 对照表。 |
 | minor（hunk 口径 / 重签表述 / R1 表缺失） | hunk 口径在 plan/verification 标明为 `git diff -U0`；R1 表已补；整改记录以本节为准。 |
+| minor（R2 行数） | `tests/app/tui/screens/test_model_config_test_button.py` 按主干 merge-base 的 `git diff --numstat` 实际值由 `+34/−3` 修正为 `+32/−3`。 |
+| minor（死代码清理） | `on_error` 的 `manual_settings_reload_*` 分支移除 `event.facts` 透传：该分支已与主干逐字一致，`_render_display_with_hint` 不再接收 facts，属死代码清理，不改变判定；有效透传点仍为 7 处（见 major-5）。 |

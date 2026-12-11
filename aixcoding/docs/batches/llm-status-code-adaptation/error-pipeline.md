@@ -483,7 +483,7 @@ registry 默认决定（`data.retryable` 桌面现版不消费）。
   "code": "executor_error",
   "message": "Error code: 403 - 您没有该模型的访问权限",
   "kind": "auth_failed",
-  "retryable": false,
+  "retryable": true,
   "statusCode": 403,
   "hint": "The API key is invalid or lacks access. Check the API key in the model profile.",
   "httpStatus": 403,
@@ -494,7 +494,9 @@ registry 默认决定（`data.retryable` 桌面现版不消费）。
 
 `statusCode`/`httpStatus` 都是真实数值 403（**不是**"归一 500"）；`message` 前缀里的数字同理。
 该场景此前无结构化网关字段，现在按 carrier 在场规则补齐（`requestId` 有 traceId 才出现）。
-`S00QP001` 属 `S00R` 前缀 → `retryable=false`。
+`S00QP001` 第 4 位是 `Q`，属 QP 兼容别名域而非 `S00R` 前缀 → 按统一规则 `retryable=true`；
+终态例外只有 `S00QB007`、`S00QQ004`（§2.2）。同一 `providerCode` 的 v1 旧名帧仍按
+`_V1_VERDICTS` 冻结判定为 `false`，两种帧的判定互不覆盖。
 
 **场景三：本地失败（未抵达网关）**——模型地址不可用、DNS/代理失败等，无任何网关码，
 字段集与此前完全相同（无 `errorCode`）：
