@@ -133,3 +133,46 @@
 ### 未修项
 
 - 无 blocker/minor 未修。N1 已于 2026-11-23 修复并留档（见上）。
+
+## 2026-12-09 评审结论：通过（v6 独立子代理只读复审，0 blocker + 4 minor 已修复）
+
+- 评审范围：loader 名称校验移除、上游 loader/adapter 测试、定制名称行为锚、手册与批次文档。
+- 评审 AI：CodeBuddy `code-explorer` 子代理（独立会话，只读，medium thoroughness）。
+- 结论：核心实现完整，未发现无关告警测试被削弱；4 条 minor 均已处置。
+
+### Minor 处置
+
+- **M1 用户手册仍宣称旧名称限制（已修）**：同步更新
+  `aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md`，明确名称非空白、不限字符集/长度、
+  无需与目录名一致。
+- **M2 保留校验覆盖不足（已修）**：补充空/纯空白名称、描述 1024 与兼容性 500 字符边界、
+  inline 空名称告警回归。
+- **M3 plan 仍把 v5 阻塞写成当前状态（已修）**：标记为 v5/v6 已解决的历史阻塞，并补 v6 状态。
+- **M4 需求/测试计划文档遗漏（已修）**：requirements 补全测试与手册文件，test-plan 头部更新到 v6。
+
+### 验证与未修项
+
+- 直接相关套件通过；ruff、format、ty 三平台、定制登记对账通过。
+- architecture wait-manifest 漂移仍未处理，与本改动无关，见 verification.md v6 矩阵。
+- 无本改动 blocker/minor 未修。
+
+## 2026-12-11 评审处置：通过（v6 增量评审，0 blocker，3 项已处置）
+
+- 评审范围：v6 增量——取消技能名称检查及其对应的加载告警。
+- 评审 AI：开发与评审出自同一 GLM 会话（ZCode），不是独立模型；评审用两个无共享上下文的
+  只读子代理分别追查技能名的运行时消费方与 UI 渲染，结论逐条对源码复核。
+- 结论：实现方向正确，文件技能任意非空名称可加载且不再因名称产生 `skill_load_error`；
+  含标记语法的名称（`[/red]`、`[@click=app.quit]go` 等）在 TUI 与 headless 各渲染点均按字面渲染。
+
+### 处置清单
+
+| # | 发现 | 处置 |
+|---|---|---|
+| 1 | 「inline 与文件技能行为一致、同时生效」与实现不符：inline 技能经 profile YAML 加载时先过 profile loader 的 `_SKILL_NAME_RE`，不合规时整份 profile 加载失败，v6 未改变它 | 更正 design 头部 v6 说明、R12 记录⑥、备选表 E4 与 test-plan，明确 v6 的对象是由 frontmatter 加载的文件技能；删除直构 `SkillsConfig` 路径的 inline 下划线用例（它与上游 `test_load_inline_skill_rejects_non_spec_name` 对同一名称给出相反期望，易误导） |
+| 2 | 适配层验收用例带 `integration` 标记，CI 与 Smart Test 的默认范围均不执行 | 定制行为锚补 `test_provider_loads_skill_without_a_load_warning`（参数化 3 例）与 `test_provider_still_warns_for_invalid_skill_metadata`，随 Custom tests 执行；design 验证命令与 test-plan 同步标注 |
+| 3 | verification v6 矩阵第 8 行与本文件「验证与未修项」的一句写成了对既有记录的改写，并带有与技能名称检测无关的批次描述 | 两处只保留与本批有关的内容；复验记录重写为 verification.md「合并前复验」；本节以追加方式记录 |
+
+### 验证与未修项
+
+- 见 verification.md「合并前复验（2026-12-11）」。
+- 无本改动 blocker / minor 未修。

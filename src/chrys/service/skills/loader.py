@@ -4,11 +4,11 @@
 
 """Chrys-owned file-based skill discovery and frontmatter parsing.
 
-Scans skill directories directly, following the
+Scans skill directories directly, based on the
 `Agent Skills specification <https://agentskills.io/specification>`_:
 
 * a skill is a directory containing a ``SKILL.md`` with YAML frontmatter
-  whose ``name`` matches the directory name;
+  whose ``name`` is non-empty;
 * discovery searches each configured root up to 2 directory levels deep;
 * the first ``SKILL.md`` found on a branch establishes the skill boundary,
   so nested directories and files belong to that parent skill;
@@ -21,8 +21,7 @@ Parsing and failure reporting contracts:
   line-based fallback for files whose frontmatter is not valid YAML but
   contain scalar fields accepted by the legacy line-based parser.
 * Load failures are returned as :class:`SkillLoadFailure` records carrying
-  the actual reason, instead of being silently skipped and reconstructed
-  by directory comparison in the adapter.
+  the actual reason, instead of being silently skipped.
 
 Path-traversal and symlink-escape guards are required: skill directories
 may come from third-party repositories, so discovered resource/script paths
@@ -53,7 +52,6 @@ SKILL_FILE_NAME = "SKILL.md"
 # How deep to search for SKILL.md files within configured skill roots.
 # This is separate from DEFAULT_SEARCH_DEPTH, which controls per-skill file scanning.
 MAX_SEARCH_DEPTH = 2
-MAX_NAME_LENGTH = 64
 MAX_DESCRIPTION_LENGTH = 1024
 MAX_COMPATIBILITY_LENGTH = 500
 MAX_FRONTMATTER_LENGTH = 16 * 1024
@@ -87,10 +85,6 @@ DEFAULT_RESOURCE_EXTENSIONS: tuple[str, ...] = (
 # How deep to scan resource/script files within an individual skill directory.
 # Depth 1 means the skill root only; depth 2 adds one subdirectory level, depth 3 two.
 DEFAULT_SEARCH_DEPTH = 3
-
-# AIxCoding skills: accept the desktop client's CamelCase skill names (skills-aixcoding-dirs v5)
-# Letters, numbers, hyphens; no leading/trailing/consecutive hyphens.
-VALID_NAME_RE = re.compile(r"^[a-zA-Z0-9]([a-zA-Z0-9]*-[a-zA-Z0-9])*[a-zA-Z0-9]*$")
 
 # YAML frontmatter delimited by "---" lines; the \uFEFF (regex-level escape)
 # allows an optional UTF-8 BOM before the opening delimiter. Each delimiter is one
@@ -139,16 +133,10 @@ _QUOTES = "\"'"
 
 
 def validate_skill_metadata(name: str | None, description: str | None, compatibility: str | None = None) -> str | None:
-    """Validate spec naming rules; return a diagnostic string or ``None`` when valid."""
+    """Validate required metadata; return a diagnostic string or ``None`` when valid."""
+    # AIxCoding skills: accept any non-empty name (skills-aixcoding-dirs v6)
     if not name or not name.strip():
         return "frontmatter is missing a `name`"
-    if len(name) > MAX_NAME_LENGTH or not VALID_NAME_RE.match(name):
-        # AIxCoding skills: message kept in sync with the relaxed charset (skills-aixcoding-dirs v5)
-        return (
-            f"invalid skill name '{name}': must be {MAX_NAME_LENGTH} characters or fewer, "
-            "using only letters, numbers, and hyphens, with no leading, trailing, "
-            "or consecutive hyphens"
-        )
     if not description or not description.strip():
         return f"skill '{name}' is missing a `description`"
     if len(description) > MAX_DESCRIPTION_LENGTH:
@@ -442,16 +430,7 @@ def load_file_skill(
     if error or name is None or description is None:
         return SkillLoadFailure(skill_dir=skill_dir, reason=error or "invalid frontmatter")
 
-    dir_name = Path(skill_dir).name
-    if name != dir_name:
-        return SkillLoadFailure(
-            skill_dir=skill_dir,
-            reason=(
-                f"frontmatter `name` '{name}' does not match the directory name '{dir_name}' "
-                "(required by the Agent Skills specification)"
-            ),
-        )
-
+    # AIxCoding skills: the frontmatter name need not match the directory (skills-aixcoding-dirs v6)
     resources = [
         SkillResource(name=rel, full_path=full_path)
         for rel, full_path in _scan_skill_files(
