@@ -133,3 +133,88 @@
 ### 未修项
 
 - 无 blocker/minor 未修。N1 已于 2026-11-23 修复并留档（见上）。
+
+## 2026-12-09 评审结论：通过（v6 独立子代理只读复审，0 blocker + 4 minor 已修复）
+
+- 评审范围：loader 名称校验移除、上游 loader/adapter 测试、定制名称行为锚、手册与批次文档。
+- 评审 AI：CodeBuddy `code-explorer` 子代理（独立会话，只读，medium thoroughness）。
+- 结论：核心实现完整，未发现无关告警测试被削弱；4 条 minor 均已处置。
+
+### Minor 处置
+
+- **M1 用户手册仍宣称旧名称限制（已修）**：同步更新
+  `aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md`，明确名称非空白、不限字符集/长度、
+  无需与目录名一致。
+- **M2 保留校验覆盖不足（已修）**：补充空/纯空白名称、描述 1024 与兼容性 500 字符边界、
+  inline 空名称告警回归。
+- **M3 plan 仍把 v5 阻塞写成当前状态（已修）**：标记为 v5/v6 已解决的历史阻塞，并补 v6 状态。
+- **M4 需求/测试计划文档遗漏（已修）**：requirements 补全测试与手册文件，test-plan 头部更新到 v6。
+
+### 验证与未修项
+
+- 直接相关套件通过；ruff、format、ty 三平台、定制登记对账通过。
+- architecture wait-manifest 漂移仍未处理，与本改动无关，见 verification.md v6 矩阵。
+- 无本改动 blocker/minor 未修。
+
+## 2026-12-11 评审处置：通过（v6 增量评审，0 blocker，3 项已处置）
+
+- 评审范围：v6 增量——取消技能名称检查及其对应的加载告警。
+- 评审 AI：开发与评审出自同一 GLM 会话（ZCode），不是独立模型；评审用两个无共享上下文的
+  只读子代理分别追查技能名的运行时消费方与 UI 渲染，结论逐条对源码复核。
+- 结论：实现方向正确，文件技能任意非空可打印字符串名称可加载且不再因名称产生 `skill_load_error`；
+  含标记语法的名称（`[/red]`、`[@click=app.quit]go` 等）在 TUI 与 headless 各渲染点均按字面渲染
+  （该「按字面渲染」结论仅覆盖 markup 语法；控制字符/孤立代理项由 2026-12-11 独立 peer review
+  收紧，见下节）。
+
+### 处置清单
+
+| # | 发现 | 处置 |
+|---|---|---|
+| 1 | 「inline 与文件技能行为一致、同时生效」与实现不符：inline 技能经 profile YAML 加载时先过 profile loader 的 `_SKILL_NAME_RE`，不合规时整份 profile 加载失败，v6 未改变它 | 更正 design 头部 v6 说明、R12 记录⑥、备选表 E4 与 test-plan，明确 v6 的对象是由 frontmatter 加载的文件技能；删除直构 `SkillsConfig` 路径的 inline 下划线用例（它与上游 `test_load_inline_skill_rejects_non_spec_name` 对同一名称给出相反期望，易误导） |
+| 2 | 适配层验收用例带 `integration` 标记，CI 与 Smart Test 的默认范围均不执行 | 定制行为锚补 `test_provider_loads_skill_without_a_load_warning`（参数化 3 例）与 `test_provider_still_warns_for_invalid_skill_metadata`，随 Custom tests 执行；design 验证命令与 test-plan 同步标注 |
+| 3 | verification v6 矩阵第 8 行与本文件「验证与未修项」的一句写成了对既有记录的改写，并带有与技能名称检测无关的批次描述 | 两处只保留与本批有关的内容；复验记录重写为 verification.md「合并前复验」；本节以追加方式记录 |
+
+责任人决定（2026-12-11）：用户手册两页（`aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md`）
+中 `name` 要求的更新移出本 PR，两页恢复为基线内容；2026-12-09 评审 M1 的手册更新不随本 PR 交付。
+
+### 验证与未修项
+
+- 见 verification.md「合并前复验（2026-12-11）」。
+- 无本改动 blocker / minor 未修。
+
+## 2026-12-11 独立 peer review 处置：Request Changes（已按裁决落地）
+
+- 评审对象：v6 增量（评审基线 f45b4356），v6 增量的首道独立评审；上游接触面 3 文件逐行过目，
+  R2/R3/closure/登记对账实跑全 OK，验证证据抽查复现（228 passed / 10 skipped / 13 deselected）。
+- 裁决（责任人 2026-12-11）：B1 走 (a) 补边界声明；B2 并入并收紧校验。开发与评审同源盲区已由
+  本道独立评审补上（上节 2026-12-11 结论行的「按字面渲染」未覆盖控制字符）。
+
+### Blocker 处置
+
+- **B1 `/名` 调用路径未覆盖（选 a：补边界声明）**：`input_refs.py:13` 与
+  `app/tui/widgets/chrome/commands.py:19` 的正则 `^[/\uff0f]([A-Za-z][A-Za-z0-9_-]*)` 为上游既有
+  实现，v6 未改动。含空格/中文/`/`/前导连字符的名称可加载但无法以 `/名` 唤起且静默无提醒。
+  处置：design 假设 12 补边界声明、requirements 约束节同步；不改代码（v6 验收条件 11 只承诺
+  「可加载」，未承诺「可 `/名` 调用」；如需支持另立批次扩 R2）。
+- **B2 控制字符与 bool 放行（并入修复）**：`name: true`→`'True'`、`"a\x1b[31mred"`、
+  `"a\x00b"` 原样进 `Skill.name`；`provider.py` 的 `RuntimeSkillDetails.name` 未过
+  `surrogate_safe_text`。处置：`validate_skill_metadata` 拒绝非可打印名称（`isprintable()`），
+  `load_file_skill` 拒绝非字符串标量名称，`provider.py` 补 `surrogate_safe_text`；补回归用例。
+  已核无路径注入（全仓无 name 拼路径），安全边界不变。
+
+### 建议处置
+
+1. self-review 渲染结论措辞收窄至 markup 语法（见上节 2026-12-11 结论行）。
+2. 用户文档 `docs/{en,zh-Hans}/guides/extensions/skills.md:137` 名称规则未同步——不在本批，
+   记 PR 描述跟进批次（`aixcoding/manual/` 两页已由责任人 2026-12-11 决定移出本 PR）。
+3. `test_adapter.py` v6 改动补 1 行 AIxCoding marker——已补并登记
+   `skills-aixcoding-dirs:test-adapter-name-freedom`（不再借 C186 文件级判定）。
+4. 合并前同步主干（落后 main_aixcoding_cli 6 提交，无冲突）——留待合并前执行。
+
+### 验证
+
+- `gen_customizations.py --strict`：151 rows / 231 markers / 0 warning 通过。
+- `pytest aixcoding/tests/skills -n0`：19 passed（含新增 control/non-string 拒绝锚）。
+- `pytest tests/service/skills/test_loader.py -n0 -k "control_character_name or non_string_name"`：
+  7 passed。
+- 无本改动 blocker / minor 未修；design 因 R2 清单新增第 14 项、登记表计数变更，需责任人重签。

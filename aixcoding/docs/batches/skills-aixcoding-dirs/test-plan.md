@@ -1,6 +1,6 @@
 # 测试计划：aixcoding 技能目录自动加载（skills-aixcoding-dirs）
 
-> 活文档（R10，不签认）；实施中随验证结果更新。方案见同目录 `design.md`（v4 待重签），
+> 活文档（R10，不签认）；实施中随验证结果更新。方案见同目录 `design.md`（v6），
 > 决策见同目录 `design.md`「ADR 判定」节（批次 ADR 已于 2026-11-11 撤销并档；
 > v4 决策见 R12 记录④）。
 
@@ -41,6 +41,12 @@
 | 8f. app data 重定向覆盖（v4） | `test_platform_redirect_covers_app_data_dir`（机制回归：字段跟随 pin、`replace` 保留未指定字段） | 2 | 精确断言 |
 | 挂点降级 | `test_hook_swallows_missing_customization`（monkeypatch import 失败 → 不抛、返回基础路径） | 1 | 异常路径 |
 | 去重规范 | `test_paths_resolved_and_deduped`（profile path 与 aix cwd 根重叠时单条） | 1 | count 断言 |
+| v6 任意非空可打印字符串名称接受 | `test_any_non_empty_skill_name_is_accepted` + 上游 `test_load_file_skill_accepts_any_non_empty_name` | 1/上游 | 参数化行为锚 |
+| v6 目录名不一致接受且无告警 | `test_skill_name_need_not_match_directory` + 上游 `test_create_provider_loads_file_skill_with_name_directory_mismatch`（带 `integration` 标记，CI 默认范围不执行） | 1/上游 | 成员与空告警断言 |
+| v6 适配层无加载告警（CI 默认范围） | `test_provider_loads_skill_without_a_load_warning`（目录名不一致、含空格、中文，参数化） | 3 | 成员与空告警断言 |
+| v6 控制字符名称拒绝（2026-12-11 peer review） | `test_control_character_name_is_rejected` + 上游 `test_load_file_skill_rejects_control_character_name` | 1/上游 | 参数化失败断言 |
+| v6 非字符串标量名称拒绝（2026-12-11 peer review） | `test_non_string_name_is_rejected` + 上游 `test_load_file_skill_rejects_non_string_name` | 1/上游 | 参数化失败断言 |
+| v6 基础元数据校验与告警链路保留 | `test_provider_still_warns_for_invalid_skill_metadata` + 上游 empty-description / missing-description 用例 | 1/上游 | 失败与告警断言 |
 
 ## 异常与降级路径
 
@@ -79,4 +85,6 @@ uv run aixcoding-cli run "列出当前可用技能" -a Code
 - 不测 TUI 面板（面板未改，新开关不渲染）；
 - （v4）不测桌面端 `skill.json` / `active-candidates.json` 的解析——本设计明确不依赖这些内部状态文件；
   「禁用技能仍被扫」由 8e 反向锚定，而不去模拟启用/禁用流程；
-- （v4）不测跨账号权限隔离（同一 OS 用户的可读数据，无权限边界可言）。
+- （v4）不测跨账号权限隔离（同一 OS 用户的可读数据，无权限边界可言）；
+- （v6）不测 `/名` 斜杠引用对任意名称的支持——该路径沿用上游 `[A-Za-z][A-Za-z0-9_-]*` 字符集，
+  属 v6 既有边界（design 假设 12），不在本批范围。

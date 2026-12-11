@@ -61,3 +61,61 @@
 | 9 | 本机冒烟（真实桌面端存储，plan v4 待办补验） | 实机调用 `desktop_installed_skill_paths()` + `load_file_skill` | 发现 1 安装根（`development` 环境 × 1 账号）；3 个真实驼峰技能 **Prompt-Engineering-Handbook / React-Code-Standard / Vue-Migration-Guide** 全部被发现且经 `load_file_skill` 返回 `Skill`——v5「扫得到、用不了」阻塞实证解除 |
 | 10 | 污染回归（本机实存技能，plan v4 待办补验） | `uv run pytest tests/service/skills/test_adapter.py tests/orchestration/workflows/test_agent_parity.py -n0 -q` | **67 passed, 1 skipped**——本机实存技能未污染上游测试 |
 | 11 | CI 失败修复（PR#143 Custom tests 两平台 1 failed） | `uv run pytest aixcoding/tests/logging_coverage -n0 -q`；全量 `aixcoding/tests` | 根因：minor 8 文案改动撞 PR#141 锚定 `test_skills_team_permission_error_logged_detail`（断言「团队技能目录枚举失败」）→ `_real_subdirectory_paths` 加 `log_label` 语境参数，team 保持原文案、desktop 环境/账号目录各自语境；**logging_coverage 28 passed**。全量本机 856 passed, 23 failed——23 个失败全部为 `internal_installer` 的 `*-pwsh` 用例（`shutil.which("pwsh")` 为 None，**本机未装 PowerShell Core**，CI runner 有 pwsh 故全过），与本批无关 |
+
+## v6 验证矩阵（2026-12-09）
+
+| # | 验证项 | 命令 | 结果 |
+|---|---|---|---|
+| 1 | 技能直接相关面 | `uv run pytest tests/service/skills aixcoding/tests/skills -n0 -q -p no:cacheprovider` | 完整套件 exit 0；直接相关子集 **140 passed, 9 skipped**；新增边界子集 **9 passed, 132 deselected** |
+| 2 | ruff check | `uv run ruff check <4 个修改的 Python 文件>` | 全绿 |
+| 3 | ruff format | `uv run ruff format --check <4 个修改的 Python 文件>` | 全绿 |
+| 4 | ty 三平台 | `uv run ty check --error-on-warning --python-platform {win32,linux,darwin} src/chrys` | 三平台全绿 |
+| 5 | 定制登记对账 | `uv run python aixcoding/tools/gen_customizations.py --strict` | OK — 214 行登记 / 294 marker / 0 warning |
+| 6 | 上游 Smart Test | `uv run python aixcoding/tools/verify.py --upstream-smart --paths <3 个上游文件>` | 测试层 **775 passed, 84 skipped**；architecture **8 failed, 387 passed**，失败为既有 wait-guard/manifest 漂移，与本改动无关 |
+| 7 | 完整 fork verify | `uv run python aixcoding/tools/verify.py --smart --paths <4 个 Python 文件>` | 未通过：本机缺 `pwsh`、Windows 无 symlink 权限，且 verify 输出遇 GBK 编码异常；非技能测试失败 |
+| 8 | 文档闭环 | `uv run python aixcoding/tools/check_docs.py --closure` | 本批文件无新增错误；当时的整体失败与本次改动无关，本 PR 分支上的复验见下方「合并前复验」 |
+| 9 | 用户文档 | 更新 `aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md` | 名称要求与 v6 实现一致 |
+
+## 合并前复验（2026-12-11，v6 评审处置后）
+
+> 评审处置（见 self-review.md「2026-12-11 评审处置」）后的终态工作区，于 2026-12-11 在
+> Windows / Python 3.14.10 上实际执行。
+> 本 PR 不含用户手册改动（责任人 2026-12-11 决定）；上方 v6 矩阵第 9 行记录的是 2026-12-09
+> 当时的动作。
+
+| # | 验证项 | 命令 | 结果 |
+|---|---|---|---|
+| 1 | 技能直接相关面（CI 同款 marker 范围） | `uv run pytest tests/service/skills aixcoding/tests/skills -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"` | **228 passed, 10 skipped, 13 deselected**。被反选的 13 条带 `integration` 标记，其中包括上游适配层用例 `test_create_provider_loads_file_skill_with_name_directory_mismatch`；适配层的无告警断言由定制行为锚在 CI 默认范围覆盖（#2） |
+| 2 | 定制名称行为锚 | `uv run pytest aixcoding/tests/skills/test_skill_name_charset.py -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"` | **12 passed**（loader 层 8；适配层 4：目录名不一致、含空格、中文名均无加载告警，无效元数据仍告警） |
+| 3 | 技能直接相关面（不带过滤） | `uv run pytest tests/service/skills aixcoding/tests/skills -n0 -q -p no:cacheprovider` | **241 passed, 10 skipped** |
+| 4 | 行为锚变红验证 | 临时副本把常开技能根指向含无效技能的目录，跑 #2 的适配层正向锚 | 3 条全部在 `warnings == []` 上失败并报出 `skill_load_error`，证明断言在观察告警通道 |
+| 5 | ruff check / format | 仓库标准两条命令；`uv run ruff check aixcoding/`、`uv run ruff format --check aixcoding/` | 全部通过（3001 files / 553 files already formatted） |
+| 6 | ty 三平台 | `uv run ty check --error-on-warning --python-platform {win32,linux,darwin} src/chrys`，定制源码目录同跑 | 六次全部通过 |
+| 7 | 定制登记对账 | `uv run python aixcoding/tools/gen_customizations.py --strict` | OK — 149 行登记 / 228 marker / 0 warning |
+| 8 | 文档校验 | `uv run python aixcoding/tools/check_docs.py`；`--closure` | 均通过 |
+| 9 | R2 / R3 / 导入边界 | `check_r2_diff.py`、`check_r3_markers.py`（`--base` 取 `git merge-base origin/main_iCode HEAD`，与 CI 同）、`check_import_boundaries.py` | 均通过。R3 以 `main_aixcoding_cli` 为 base 单独跑会报 `test_adapter.py` 的 v6 增量无标记：该门按文件判定，CI 不使用这个 base，design R2 清单第 13 项已记录该文件不带定制 marker |
+| 10 | 定制测试全集 | `uv run pytest aixcoding/tests -m "not integration and not gc_calibration"`（CI Custom tests 同款） | **1497 passed, 58 skipped, 39 failed**。39 个失败均为本机环境限制：21 条要求 PowerShell Core，12 条要求符号链接权限，6 条依赖本机不存在的 Git Bash 目录布局；全部位于 internal_installer / packaging / telemetry 三个与技能无关的目录，本 PR 未改动它们 |
+| 11 | 上游 Smart Test | `uv run python scripts/chrys_test.py --smart --paths <本 PR 改动文件>` | tests 层 **781 passed, 84 skipped**（exit 0）；architecture **7 failed, 387 passed**——7 个失败均为 `test_screen_wait_guard_rejects_a_type_only_wait` 的 Windows 路径分隔符断言（期望 `tests/test_bad\.py`，实报 `tests\test_bad.py`），该测试与被测守卫均不在本 PR 改动内，属本机既有失败 |
+
+## 合并前复验（2026-12-11，peer review 处置后，基线 eede3d6d）
+
+> 2026-12-11 独立 peer review（Request Changes）处置后的复验，于 2026-12-11 在
+> Windows / Python 3.14.10 上实际执行；基线为处置提交 eede3d6d。
+> 处置内容见 self-review.md「2026-12-11 独立 peer review 处置」。上节「合并前复验（v6 评审处置后）」
+> 保留为历史记录——其第 9 行关于 test_adapter.py v6 增量无 marker 的说明已被本轮建议 3 修复取代
+> （新增 `test-adapter-name-freedom` marker）。
+
+| # | 验证项 | 命令 | 结果 |
+|---|---|---|---|
+| 1 | 技能直接相关面（CI 同款 marker 范围） | `uv run pytest tests/service/skills aixcoding/tests/skills -n0 -q -p no:cacheprovider -m "not integration and not gc_calibration"` | **242 passed, 10 skipped, 13 deselected** |
+| 2 | 技能直接相关面（不带过滤） | `uv run pytest tests/service/skills aixcoding/tests/skills -n0 -q -p no:cacheprovider` | **255 passed, 10 skipped** |
+| 3 | 定制名称行为锚 | `uv run pytest aixcoding/tests/skills/test_skill_name_charset.py -n0 -q -p no:cacheprovider` | **19 passed**（新增控制字符 ×3 与非字符串标量 ×4 拒绝锚） |
+| 4 | ruff check / format | `uv run ruff check <5 个改动 Python 文件>`；`uv run ruff format --check <同上>` | 全绿 |
+| 5 | 定制登记对账 | `uv run python aixcoding/tools/gen_customizations.py --strict` | OK — 151 行登记 / 231 marker / 0 warning |
+| 6 | 文档校验 | `uv run python aixcoding/tools/check_docs.py --closure` | OK |
+| 7 | R2 / R3 / 导入边界 | `check_r2_diff.py --base main_aixcoding_cli`；`check_r3_markers.py --base main_aixcoding_cli`；`check_import_boundaries.py` | 均通过（R3：upstream_changed=4，marker_checked=4，exempt=3） |
+| 8 | ty 三平台 | `uv run ty check --error-on-warning --python-platform {win32,linux,darwin} src/chrys` | 评审方复跑确认全过（本轮未本地重跑） |
+
+> 备注（非阻塞，登记）：`isprintable()` 除控制字符外还拒绝 NBSP、零宽空格、ZWJ 等非可打印字符，
+> 比错误文案「must not contain control characters」更严；NBSP 被拒时消息中的名字看似正常。此为
+> 已知边界，design R12 记录⑥ 已以「`isprintable()` 为假」登记其实现口径；文案是否进一步收窄由责任人裁决。
