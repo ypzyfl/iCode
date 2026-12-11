@@ -31,7 +31,7 @@
 - [ ] A1 每个经工厂构建且启用 hooks 的客户端发出的模型请求携带四个 `X-CSAS-*` 头，值满足契约（渠道 allowlist、OS/Arch 映射、引擎版本）。
 - [ ] A2 请求中已有的同名头（任意大小写/重复）被盖章值替换，其他头保留；盖章在 policy 重写之后执行，policy 伪造的同名头被覆盖。
 - [ ] A3 盖章元数据构建抛错时请求原样发出：不新增头、不破坏调用、`aixcoding.detail` 卷留 debug 日志。
-- [ ] A4 无 telemetry 上下文时渠道回退 `cli`；desktop 提示上下文在场且未关闭时渠道取其渠道类型；上下文已关闭、渠道类型非法或缺省时回退 `cli`。
+- [ ] A4 无 telemetry 上下文时渠道回退 `cli`；desktop 提示上下文在场且未关闭时渠道取其渠道类型；上下文已关闭或缺省时取 `detect_channel()` 的结果；渠道类型不在 allowlist 时回退 `cli`。
 - [ ] A5 `enable_hooks=False` 的客户端（模型发现探测路径）不带自定义钩子、不被盖章。
 - [ ] A6 测试套件零 skip/xfail 豁免标记：telemetry 路径经 import 缝隙注入 stub 确定性覆盖，任何树上全绿。
 - [ ] A7 分支内容仅含请求头相关改动（源分支其余工作——状态码/重试/队列/skills 等——不出现在本分支）。

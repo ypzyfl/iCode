@@ -88,3 +88,38 @@ git diff --exit-code feat/llm-csas-client-headers llm-status-code -- src/chrys/s
 第 8–10 项会扫描工作区未跟踪文件，本地红全部来自并行任务的未跟踪遗留物；CI 为干净检出，不存在这些路径。第 9–10 项的 base 取本地 `origin/main_iCode` 与 HEAD 的 merge-base（本轮未 fetch；远端镜像若已前进，CI 上的 base 会不同）。第 8–10 项的路径分布由 awk 按顶层目录分组统计——本机 grep 为 ugrep，`[/\\]` 分组写法不可用，早先两次基于它的过滤计数无效、已弃用。
 
 未执行：真机 raw HTTP 日志验证（见 test-plan「手工验证步骤」）。
+
+## 2026-12-11 peer review（PR #177）建议 1–3 处置与变异复验
+
+peer review（评审 AI：GLM-5.4 / CodeBuddy，与开发、自审 AI 不同模型）结论 Approve、零 blocker，其变异测试报告 4 个存活变异体。处置全部是测试改动，产品代码与已签认文档未动。
+
+**处置**：
+
+- 建议 1：原 `test_unusable_prompt_channels_fall_back_to_cli` 的 detect 桩恒返回 `cli`，与末位兜底同值，"咨询了检测"与"探测失败"不可区分。拆为两条：`test_absent_or_closed_prompt_takes_the_detected_channel`（detect 桩返回 `plugin`，已关闭、缺省两组均预期 `plugin`）与 `test_off_allowlist_channel_types_fall_back_to_cli`（prompt 类型非法且 detect 会答 `plugin` 时仍回退 `cli`；detect 返回非法类型同样回退 `cli`）。
+- 建议 2：映射参数行补 `("linux", "aarch64", "Linux", "arm64")`；新增 `test_platform_names_are_lowercased_before_mapping`（3 组，经 `client_headers.stdlib_platform` 缝隙驱动真实 `_platform_info()`）。评审原文只提议补 aarch64 行，但 `.lower()` 位于被参数行整体替换的 `_platform_info()` 内，参数行够不到（M17），故另立一条。
+- 建议 3：新增 `test_stamp_failure_leaves_a_trace_in_the_detail_log`（处理器挂在模块自己的 logger 上，断言恰有一条 DEBUG 记录、名称 `aixcoding.detail.llm_call_interception`、带 `RuntimeError` 异常信息）。
+
+**变异复验**。方法：仓库外的临时 pytest 插件在进程内替换 `client_headers` 的属性，仓库文件不动；命令形如 `MUTANT=M4 uv run pytest aixcoding/tests/llm_call_interception/test_client_headers.py -p mutant_plugin -n 0 -p no:cacheprovider`。
+
+| 变异体 | 改动 | 处置前（20 用例） | 处置后（26 用例） | 被谁杀 |
+|---|---|---|---|---|
+| M4 | 删掉 `detect_channel()` 回退 | 20 passed（存活） | 2 failed | `test_absent_or_closed_prompt_takes_the_detected_channel`（两组） |
+| M8 | 删掉 `aarch64→arm64` | 20 passed（存活） | 1 failed | `test_client_header_values_map_platform[linux-aarch64-Linux-arm64]` |
+| M17 | 去掉 `.lower()` | 20 passed（存活） | 3 failed | `test_platform_names_are_lowercased_before_mapping`（三组） |
+| M10 | 删掉失败日志调用 | 20 passed（存活） | 1 failed | `test_stamp_failure_leaves_a_trace_in_the_detail_log` |
+
+处置前的"存活"是本机独立复现的结果，与 peer review 报告一致。
+
+**过程中发现并修复的问题**：日志断言的第一版直接给 `logger.level` 赋值，整文件运行失败、单独运行通过。原因是 `logging.Logger.isEnabledFor` 按级别缓存结果（3.14.10 的 `logging/__init__.py:1782`），只有 `setLevel` 会清缓存（同文件 `:1501`）；前一条测试在继承级别下调过 `logger.debug`，已经缓存了"DEBUG 不启用"。改为 `setLevel` 并在 `finally` 恢复后，串行、`-n 4` 三次、`-n 8`、单独运行均为 26 passed；紧邻前序用例的组合（`-k "leaves_a_trace or does_not_break"`）2 passed。
+
+**门禁**（处置后）：
+
+1. `uv run pytest aixcoding/tests/llm_call_interception/test_client_headers.py` → **26 passed**（零 skip）
+2. `uv run pytest aixcoding/tests/llm_call_interception` → **174 passed**
+3. `uv run pytest aixcoding/tests/tools/{test_check_docs,test_ci_impact,test_gen_customizations,test_parallel_batch_conflicts}.py aixcoding/tests/llm_call_interception` → **329 passed**
+4. `uv run ruff check aixcoding/ $CUSTOM_SRC` → All checks passed；`uv run ruff format --check aixcoding/ $CUSTOM_SRC` → 636 files already formatted
+5. `uv run python aixcoding/tools/check_docs.py --closure` → OK
+
+未重跑：ty、compileall、import 边界、定制清单对账。本轮没有改产品代码和已签认 design，沿用上一节的结果。
+
+**未处置，需责任人**：建议 4（`plugin` / `web` 当前无生产者，allowlist 是网关契约还是预留）；F5（在 PR 留一行结论）。**评审未覆盖、仍待处理**（作者侧复核提出）：排队取消侧路请求不经工厂、不带四头，待与网关确认；"启动注册 → 工厂 → 传输层"这段生产组合经探针实测成立，但没有自动化测试钉住。

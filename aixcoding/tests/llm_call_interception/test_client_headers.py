@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import logging
 from types import ModuleType, SimpleNamespace
 
 import httpx
@@ -37,6 +38,20 @@ class _ShapeDrift:
         raise RuntimeError(f"telemetry context shape drift at {name!r}")
 
 
+class _FakePlatform:
+    """Stand-in for client_headers.stdlib_platform returning the stdlib's mixed-case names."""
+
+    def __init__(self, system: str, machine: str) -> None:
+        self._system = system
+        self._machine = machine
+
+    def system(self) -> str:
+        return self._system
+
+    def machine(self) -> str:
+        return self._machine
+
+
 def _install_telemetry_stub(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -58,6 +73,7 @@ def _install_telemetry_stub(
     ("system", "machine", "expected_os", "expected_arch"),
     [
         ("linux", "x86_64", "Linux", "x64"),
+        ("linux", "aarch64", "Linux", "arm64"),
         ("darwin", "arm64", "MacOS", "arm64"),
         ("windows", "amd64", "Windows", "x64"),
         ("linux", "x86", "Linux", "x86"),
@@ -77,6 +93,27 @@ def test_client_header_values_map_platform(
         "X-CSAS-OS": expected_os,
         "X-CSAS-Arch": expected_arch,
     }
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "expected_os", "expected_arch"),
+    [
+        ("Darwin", "arm64", "MacOS", "arm64"),
+        ("Windows", "AMD64", "Windows", "x64"),
+        ("Windows", "ARM64", "Windows", "arm64"),
+    ],
+)
+def test_platform_names_are_lowercased_before_mapping(
+    monkeypatch: pytest.MonkeyPatch, system: str, machine: str, expected_os: str, expected_arch: str
+) -> None:
+    # Drives the real _platform_info(): the mapping rows above replace it, so they never reach the
+    # lowering the mapping keys depend on ("Darwin" is not "darwin", "AMD64" is not "amd64").
+    monkeypatch.setattr(client_headers, "stdlib_platform", _FakePlatform(system, machine))
+    monkeypatch.setattr(client_headers, "current_channel", lambda: "cli")
+
+    headers = client_headers.client_header_values()
+
+    assert (headers["X-CSAS-OS"], headers["X-CSAS-Arch"]) == (expected_os, expected_arch)
 
 
 def test_stamp_client_headers_overrides_case_insensitively_and_preserves_others(
@@ -130,6 +167,39 @@ def test_stamp_failure_does_not_break_the_request(monkeypatch: pytest.MonkeyPatc
     assert "X-CSAS-Channel" not in request.headers
 
 
+def test_stamp_failure_leaves_a_trace_in_the_detail_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail() -> dict[str, str]:
+        raise RuntimeError("platform unavailable")
+
+    monkeypatch.setattr(client_headers, "client_header_values", fail)
+    records: list[logging.LogRecord] = []
+
+    class _Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    # The handler sits on the module's own logger: whether the aixcoding.detail subtree reaches the
+    # file sink is routing owned by diagnostics, not by this module.
+    handler = _Collect()
+    logger = client_headers.logger
+    previous_level = logger.level
+    logger.addHandler(handler)
+    # setLevel, not a write to the level attribute: logging caches "is DEBUG enabled" per logger,
+    # and an earlier test's call at the inherited level has already cached "no".
+    logger.setLevel(logging.DEBUG)
+    try:
+        client_headers.stamp_client_headers(httpx.Request("POST", "https://llm.test/v1/chat/completions"))
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+
+    assert [(record.name, record.levelno, record.getMessage()) for record in records] == [
+        ("aixcoding.detail.llm_call_interception", logging.DEBUG, "Failed to stamp CSAS client headers")
+    ]
+    assert records[0].exc_info is not None
+    assert records[0].exc_info[0] is RuntimeError
+
+
 def test_desktop_scope_uses_desktop_channel_and_engine_version(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(client_headers, "__version__", "1.2.3")
     _install_telemetry_stub(monkeypatch, prompt_type="desktop")
@@ -148,17 +218,29 @@ def test_current_channel_accepts_all_supported_shapes(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.parametrize(
-    ("prompt_type", "closed", "detected_type"),
-    [
-        ("desktop", True, "cli"),
-        ("unknown", False, "cli"),
-        (None, False, "cli"),
-    ],
-    ids=["closed-prompt", "invalid-prompt-type", "absent-prompt"],
+    ("prompt_type", "closed"),
+    [("desktop", True), (None, False)],
+    ids=["closed-prompt", "absent-prompt"],
 )
-def test_unusable_prompt_channels_fall_back_to_cli(
-    monkeypatch: pytest.MonkeyPatch, prompt_type: str | None, closed: bool, detected_type: str
+def test_absent_or_closed_prompt_takes_the_detected_channel(
+    monkeypatch: pytest.MonkeyPatch, prompt_type: str | None, closed: bool
 ) -> None:
+    # Detection deliberately answers "plugin": the last-resort fallback is "cli" too, so a detected
+    # "cli" could not tell "detection was consulted" from "the probe gave up".
+    _install_telemetry_stub(monkeypatch, prompt_type=prompt_type, closed=closed, detected_type="plugin")
+
+    assert client_headers.current_channel() == "plugin"
+
+
+@pytest.mark.parametrize(
+    ("prompt_type", "closed", "detected_type"),
+    [("unknown", False, "plugin"), ("cli", True, "bogus")],
+    ids=["invalid-prompt-type", "invalid-detected-type"],
+)
+def test_off_allowlist_channel_types_fall_back_to_cli(
+    monkeypatch: pytest.MonkeyPatch, prompt_type: str, closed: bool, detected_type: str
+) -> None:
+    # A prompt that is present but off-allowlist never consults detection (it would say "plugin").
     _install_telemetry_stub(monkeypatch, prompt_type=prompt_type, closed=closed, detected_type=detected_type)
 
     assert client_headers.current_channel() == "cli"
