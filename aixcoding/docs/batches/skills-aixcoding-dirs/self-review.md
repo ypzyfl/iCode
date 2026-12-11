@@ -172,6 +172,9 @@
 | 2 | 适配层验收用例带 `integration` 标记，CI 与 Smart Test 的默认范围均不执行 | 定制行为锚补 `test_provider_loads_skill_without_a_load_warning`（参数化 3 例）与 `test_provider_still_warns_for_invalid_skill_metadata`，随 Custom tests 执行；design 验证命令与 test-plan 同步标注 |
 | 3 | verification v6 矩阵第 8 行与本文件「验证与未修项」的一句写成了对既有记录的改写，并带有与技能名称检测无关的批次描述 | 两处只保留与本批有关的内容；复验记录重写为 verification.md「合并前复验」；本节以追加方式记录 |
 
+责任人决定（2026-12-11）：用户手册两页（`aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md`）
+中 `name` 要求的更新移出本 PR，两页恢复为基线内容；2026-12-09 评审 M1 的手册更新不随本 PR 交付。
+
 ### 验证与未修项
 
 - 见 verification.md「合并前复验（2026-12-11）」。

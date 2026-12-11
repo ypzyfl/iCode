@@ -40,8 +40,7 @@ CLI 独立会话（用户直接运行 `aixcoding-cli`）看不到这些技能—
   `app_data_dir` 字段）、`src/chrys/service/profiles/agents/{schema,loader}.py`（开关契约）、
   `tests/conftest.py`（重定向 patch×2 处，2026-11-18 起各多覆盖 `app_data_dir`）、
   `src/chrys/service/skills/loader.py`（v6 名称校验）、`tests/service/skills/{test_loader,test_adapter}.py`
-  （v6 行为回归）、`aixcoding/tests/skills/test_skill_name_charset.py`（定制行为锚）、
-  `aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md`（用户文档）。
+  （v6 行为回归）、`aixcoding/tests/skills/test_skill_name_charset.py`（定制行为锚）。
 - **增**：`src/chrys/service/aixcoding/skill_paths.py`（定制包；2026-11-18 起扩
   `desktop_installed_skill_paths`）、`aixcoding/tests/skills/test_aixcoding_skill_paths.py`
   （行为锚）。
@@ -50,6 +49,8 @@ CLI 独立会话（用户直接运行 `aixcoding-cli`）看不到这些技能—
   hooks 文档——与 `fork/user-manual` 批次并行改写冲突，手册缺口由该批次补齐。
   2026-11-18 变更不扩大该清单：桌面端安装存储的说明只进本批次内部文档
   （`skill-directories.md`），不改上游 `docs/`。
+  2026-12-11 增：`aixcoding/manual/{en,zh-Hans}/guides/extensions/skills.md` 中 `name` 的要求
+  也不在本批更新（责任人决定），见 self-review.md「2026-12-11 评审处置」。
 
 ## 验收条件
 
