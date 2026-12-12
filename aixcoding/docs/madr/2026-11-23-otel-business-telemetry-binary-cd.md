@@ -16,3 +16,4 @@
 - 本地验证（Python 3.14.8，复用现有宿主测试依赖）：资源包回归 3 passed；Smart Test 选择的架构检查 200 passed（沙箱阻止进程优先级调整的两项在沙箱外重跑通过）；Ruff、22 个 shell 步骤语法、嵌入 Python、文档闭环与定制登记检查通过。尚未运行六平台真实编译及制品 ACP smoke。
 
 - 2026-11-24 Windows CI 修正：测试显式选择 Git Bash；摘要解析同时识别 sha256sum 的 text 空格标记与 binary 星号标记。三种资源包布局分别执行原生默认模式与显式 binary 模式，避免 Windows text 模式转换归档字节。在 Unix 本地先复现 binary 模式三项失败，修正后六项通过；保留每个文件的内容摘要校验。
+- 2026-12-10 触发参数简化：按责任人决策，将 `adapter_ref` 改为可选（默认留空，由 `actions/checkout` 自动拉取 `MEDADA/aixcoding-telemetry-adapter` 默认分支最新提交，也支持手动指定分支/Tag/SHA），取消 40 位 SHA 输入强校验，改为检出后执行 `git -C telemetry-source rev-parse HEAD` 自动解析精确 commit 写入 `provenance.json`（同时记录 `ref`），并将 `workflow_dispatch` 输入项描述中文化。
