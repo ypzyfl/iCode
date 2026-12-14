@@ -20,15 +20,19 @@ on:
           - macos
           - linux
       adapter_release:
-        description: 'Versioned telemetry adapter release'
+        description: '埋点伴随包 Release 标签（如 v0.1.0a8）'
         type: string
         required: true
-        default: 'v0.1.0a6'
+        default: 'v0.1.0a8'
       adapter_manifest_sha256:
-        description: 'Reviewed SHA256 of release-manifest.json'
+        description: '对应 release-manifest.json 的 64 位 SHA256'
         type: string
         required: true
-        default: '85f70b89837e88a42f8c0394368107c623f2b64ae9ddda993f44c95abed73f5a'
+        default: '9e9855752d991e6d5de29b4eb2b45c2007fd2624fdd0210c7ed752ace9bcfca7'
+      skip_ci:
+        description: '跳过前置宿主 CI（仅在目标宿主提交已验证过、只需快速编译与真机 smoke 时勾选）'
+        type: boolean
+        default: false
 
 concurrency:
   group: otel-business-telemetry-cd-${{ inputs.ref || github.ref }}-${{ github.workflow }}
@@ -118,15 +122,18 @@ jobs:
 
   # ── Run CI checks first ─────────────────────────────────────────────
   ci:
+    if: ${{ !inputs.skip_ci }}
     needs: [telemetry-wheel, resolve-source]
     uses: ./.github/workflows/ci.yml
     with:
       build_ref: ${{ needs.resolve-source.outputs.sha }}
+      platform: ${{ inputs.platform || 'all' }}
 
   # ── Build Python wheel ──────────────────────────────────────────────
   build-wheel:
     name: Build wheel
-    needs: [ci, resolve-source]
+    needs: [telemetry-wheel, ci, resolve-source]
+    if: ${{ !failure() && !cancelled() && needs.telemetry-wheel.result == 'success' && needs.resolve-source.result == 'success' && (needs.ci.result == 'success' || (inputs.skip_ci && needs.ci.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
