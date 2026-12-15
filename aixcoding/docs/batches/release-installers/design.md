@@ -9,6 +9,12 @@
 
 ## 做什么
 
+### macOS 原生启动修复（2026-12-11）
+
+`fix/macos-native-launcher` 基于 `main_aixcoding_cli` 的 `6451ab5b`。现有 Shell App 入口没有原生架构声明，macOS 可能为脚本入口请求 Rosetta（[Apple 说明](https://developer.apple.com/documentation/apple-silicon/building-a-universal-macos-binary)）。在现有 PKG 工具中依据 CLI 的 Mach-O 架构生成 `LSArchitecturePriority`（ARM 为 `arm64`，Intel 为 `x86_64`）及布尔值 `LSRequiresNativeExecution=true`；现有载荷校验同时拒绝声明缺失、错架构或允许转译的 App。
+
+这是现有启动入口的缺陷修复，只修改定制工具、测试、安装说明和本批文档，不改变 R2 清单。复用原 PKG 和原始 Release 二进制，不引入原生编译器、第三方依赖、签名变更或豁免；DMG 草案另行保留。配置与安装校验不能代替无 Rosetta 的 M1 真机双击验收。
+
 ### Windows Setup 迁移补充
 
 本补充单独签认，页首确认记录对应原四平台方案。

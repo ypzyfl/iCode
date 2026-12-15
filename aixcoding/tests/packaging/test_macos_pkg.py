@@ -110,6 +110,8 @@ def test_staged_payload_preserves_binary_and_launches_terminal(tmp_path, arch, v
     info = plistlib.loads((app / "Info.plist").read_bytes())
     assert info["CFBundleShortVersionString"] == "0.35.4"
     assert info["CFBundleExecutable"] == "launcher"
+    assert info["LSArchitecturePriority"] == [{"aarch64": "arm64", "x86_64": "x86_64"}[arch]]
+    assert info["LSRequiresNativeExecution"] is True
     launcher = (app / "MacOS/launcher").read_text(encoding="utf-8")
     command = (app / "Resources/AIxCoding-CLI.command").read_text(encoding="utf-8")
     assert "/usr/bin/open -a Terminal" in launcher
@@ -128,6 +130,35 @@ def test_staged_payload_preserves_binary_and_launches_terminal(tmp_path, arch, v
         with pytest.raises(tool.PackageError, match=r"permissions|not executable"):
             tool.verify_payload(root, digest, "0.35.4")
         executable.chmod(0o755)
+
+
+@pytest.mark.parametrize("arch", ["aarch64", "x86_64"])
+@pytest.mark.parametrize(
+    "changed", ["missing-priority", "wrong-architecture", "missing-native", "translated", "integer"]
+)
+def test_payload_rejects_changed_native_launch_policy(tmp_path, arch, changed):
+    tool = _tool()
+    binary = tmp_path / "binary"
+    binary.write_bytes(_macho(arch))
+    root = tmp_path / "payload"
+    tool.stage_payload(binary, root, "0.35.4")
+    plist = root / tool.APP / "Contents/Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    info.update(
+        LSArchitecturePriority=[{"aarch64": "arm64", "x86_64": "x86_64"}[arch]],
+        LSRequiresNativeExecution=True,
+    )
+    if changed == "missing-priority":
+        del info["LSArchitecturePriority"]
+    elif changed == "wrong-architecture":
+        info["LSArchitecturePriority"] = ["x86_64" if arch == "aarch64" else "arm64"]
+    elif changed == "missing-native":
+        del info["LSRequiresNativeExecution"]
+    else:
+        info["LSRequiresNativeExecution"] = 1 if changed == "integer" else False
+    plist.write_bytes(plistlib.dumps(info))
+    with pytest.raises(tool.PackageError, match="native architecture"):
+        tool.verify_payload(root, hashlib.sha256(binary.read_bytes()).hexdigest(), "0.35.4")
 
 
 @pytest.mark.parametrize(

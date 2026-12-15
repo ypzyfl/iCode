@@ -114,6 +114,9 @@ def stage_payload(binary: Path, root: Path, version: str) -> None:
         "CFBundleVersion": version,
         "CFBundleShortVersionString": version,
         "LSUIElement": True,
+        # Script-only apps need an explicit native architecture to avoid Rosetta.
+        "LSArchitecturePriority": ["arm64" if detect_architecture(binary) == "aarch64" else "x86_64"],
+        "LSRequiresNativeExecution": True,
     }
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     _write_executable(
@@ -267,6 +270,9 @@ def verify_payload(root: Path, binary_sha: str, version: str) -> None:
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     if info.get("CFBundleIdentifier") != PACKAGE_ID + ".launcher" or info.get("CFBundleShortVersionString") != version:
         raise PackageError("Packaged launcher identity/version is incorrect.")
+    native_architecture = "arm64" if detect_architecture(program) == "aarch64" else "x86_64"
+    if info.get("LSArchitecturePriority") != [native_architecture] or info.get("LSRequiresNativeExecution") is not True:
+        raise PackageError("Packaged launcher native architecture policy is incorrect.")
     for entry in ("MacOS/launcher", "Resources/AIxCoding-CLI.command"):
         path = contents / entry
         if not path.is_file() or path.is_symlink() or stat.S_IMODE(path.stat().st_mode) != 0o755:
