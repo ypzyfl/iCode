@@ -87,8 +87,8 @@ package_ready() {
   fi
 }
 
-migrate_commands() {
-  local bin="${HOME:?}/.local/bin" cmd link target backup resolved actual
+finish_install() {
+  local bin="${HOME:?}/.local/bin" cmd link target backup resolved actual commands=''
   actual=$("$system_bin/aixcoding-cli" --version </dev/null) || fail '系统版启动失败，未更改旧命令'
   [ "$actual" = "$version" ] || fail "系统版返回 ${actual}，与 $version 不符，未更改旧命令"
   for cmd in aixcoding aixcoding-cli; do
@@ -107,14 +107,16 @@ migrate_commands() {
     resolved=$(command -v "$cmd" || true)
     if [ -z "$resolved" ] || [ ! "$resolved" -ef "$program" ]; then
       echo "提示：$cmd 未指向系统版。保留现有配置，请使用 $system_bin/$cmd" >&2
+      continue
     fi
+    commands="${commands:+$commands 或 }$cmd"
   done
-  echo '请执行 aixcoding --version 确认版本。若仍显示旧版本，请执行 hash -r 后重试。'
+  printf '\n✓ AIxCoding CLI %s\n\n安装目录：%s\n启动命令：%s\n' \
+    "$1" "${program%/*}" "${commands:-$system_bin/aixcoding-cli}"
 }
 
 if [ "$force" = 0 ] && package_ready; then
-  echo "AIxCoding CLI $version 已安装。重装请执行 bash install.sh --force"
-  migrate_commands
+  finish_install '已是当前版本，无需重复安装。'
   exit 0
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/aixcoding.XXXXXXXX") || fail '无法创建临时目录'
@@ -162,7 +164,7 @@ else
     echo '正在请求系统授权，请在桌面的授权窗口中确认安装。'
     if /usr/bin/pkexec --disable-internal-agent /usr/bin/apt-get -y --no-remove \
         "${args[@]}" "$pkg" </dev/null; then
-      echo '系统安装完成，正在验证版本…'
+      echo '正在验证安装结果…'
     else
       status=$?
       case "$status" in
@@ -174,4 +176,4 @@ else
   fi
 fi
 package_ready || fail '未检测到目标版本的完整安装，保留原有启动命令'
-migrate_commands
+finish_install '安装成功！'
