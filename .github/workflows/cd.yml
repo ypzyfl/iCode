@@ -143,7 +143,8 @@ jobs:
 
   # ── Run CI checks first ─────────────────────────────────────────────
   # AIxCoding branch release: pass the resolved ref to CI
-  # AIxCoding skip-ci: a skipped reusable workflow releases its dependents.
+  # AIxCoding skip-ci: the ci job is skipped on request; build-wheel below
+  # must accept that result, or the whole release chain is skipped with it.
   ci:
     needs: resolve-build
     if: ${{ inputs.skip_ci != true }}
@@ -153,9 +154,12 @@ jobs:
 
   # ── Build Python wheel ──────────────────────────────────────────────
   # AIxCoding branch release: use the resolved ref for the wheel
+  # AIxCoding skip-ci: a job whose needs are all skipped is skipped itself, so
+  # build-wheel accepts a skipped ci; any other ci result still blocks it.
   build-wheel:
     name: Build wheel
     needs: [resolve-build, ci]
+    if: ${{ !cancelled() && needs.resolve-build.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
