@@ -1,6 +1,6 @@
 name: CD
 # AIxCoding release modes: show the selected build and mode in the run title.
-run-name: "CD — ${{ inputs.ref || github.ref_name }} (${{ inputs.platform || 'all' }}, ${{ inputs.release_mode || 'test' }})"
+run-name: "CD — ${{ inputs.ref || github.ref_name }} (${{ inputs.platform || 'all' }}, ${{ inputs.release_mode || 'test' }}${{ inputs.skip_ci == true && ', skip-ci' || '' }})"
 
 # Only dispatched: tag-release dispatches each release on the tag it creates.
 # The GitCode→GitHub mirror pushes that tag again once it is also created on
@@ -30,6 +30,13 @@ on:
           - windows
           - macos
           - linux
+      # AIxCoding skip-ci: macOS runners on the Free plan can queue for over a
+      # day. Rerun the same SHA with CI skipped once an earlier run passed the
+      # Linux and Windows shards; the release build itself is unchanged.
+      skip_ci:
+        description: 'Skip the CI stage (use only after an earlier run of the same commit passed CI)'
+        type: boolean
+        default: false
 
 # AIxCoding release modes: allow only test runs to cancel a running build.
 concurrency:
@@ -136,8 +143,10 @@ jobs:
 
   # ── Run CI checks first ─────────────────────────────────────────────
   # AIxCoding branch release: pass the resolved ref to CI
+  # AIxCoding skip-ci: a skipped reusable workflow releases its dependents.
   ci:
     needs: resolve-build
+    if: ${{ inputs.skip_ci != true }}
     uses: ./.github/workflows/ci.yml
     with:
       build_ref: ${{ needs.resolve-build.outputs.ref }}
