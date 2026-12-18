@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Branch or commit to build (default: main_aixcoding_cli)'
+        description: '构建的 iCode 分支、标签或提交（默认：main_aixcoding_cli）'
         type: string
         default: main_aixcoding_cli
       platform:
-        description: 'Platform to build'
+        description: '构建目标平台'
         type: choice
         default: all
         options:
@@ -20,10 +20,10 @@ on:
           - macos
           - linux
       adapter_ref:
-        description: 'Immutable telemetry adapter commit (40-character SHA)'
+        description: '埋点适配器分支、标签或提交（留空则自动拉取默认分支）'
         type: string
-        required: true
-        default: 'ebe9895ff8573d9ef74b8923ef511cbbf33e60e7'
+        required: false
+        default: ''
 
 concurrency:
   group: otel-business-telemetry-cd-${{ inputs.ref || github.ref }}-${{ github.workflow }}
@@ -56,21 +56,16 @@ jobs:
 
   # The companion is a private build input. Native builds remain in this repository.
   telemetry-wheel:
-    name: Build pinned telemetry companion
+    name: Build telemetry companion
     runs-on: ubuntu-latest
     steps:
-      - name: Validate private input and immutable revision
+      - name: Validate private input
         shell: bash
         env:
           ADAPTER_TOKEN: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
-          ADAPTER_REF: ${{ inputs.adapter_ref }}
         run: |
           if [ -z "$ADAPTER_TOKEN" ]; then
             echo "::error::Configure TELEMETRY_ADAPTER_READ_TOKEN with Contents:read on MEDADA/aixcoding-telemetry-adapter. This repository's GITHUB_TOKEN cannot read that private repository."
-            exit 1
-          fi
-          if [[ ! "$ADAPTER_REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::adapter_ref must be an immutable 40-character commit SHA"
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,6 +84,8 @@ jobs:
         env:
           ADAPTER_REF: ${{ inputs.adapter_ref }}
         run: |
+          ADAPTER_COMMIT=$(git -C telemetry-source rev-parse HEAD)
+          export ADAPTER_COMMIT
           uv run --no-project --python 3.14.10 python telemetry-source/build_wheel.py
           mkdir telemetry-dist
           cp telemetry-source/dist/*.whl telemetry-dist/
@@ -102,7 +99,7 @@ jobs:
               raise SystemExit('Expected exactly one companion wheel')
           files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()}
           (root / 'SHA256SUMS.txt').write_text(''.join(f'{digest}  {name}\n' for name, digest in sorted(files.items())), encoding='utf-8')
-          (root / 'provenance.json').write_text(json.dumps({'repository': 'MEDADA/aixcoding-telemetry-adapter', 'commit': os.environ['ADAPTER_REF'], 'files': files}, indent=2) + '\n', encoding='utf-8')
+          (root / 'provenance.json').write_text(json.dumps({'repository': 'MEDADA/aixcoding-telemetry-adapter', 'ref': os.environ['ADAPTER_REF'] or '<default>', 'commit': os.environ['ADAPTER_COMMIT'], 'files': files}, indent=2) + '\n', encoding='utf-8')
           PYCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
