@@ -11,7 +11,7 @@ The verification target is the **downloaded installer file**, not the installed 
 sha256sum AIxCoding-cli-<platform>-v<version>.deb
 
 # macOS (run in the download directory)
-sha256sum AIxCoding-cli-<platform>-v<version>.pkg
+shasum -a 256 AIxCoding-cli-<platform>-v<version>.pkg
 
 # Windows (run in the download directory, PowerShell)
 Get-FileHash .\AIxCoding-cli-<platform>-v<version>.exe -Algorithm SHA256

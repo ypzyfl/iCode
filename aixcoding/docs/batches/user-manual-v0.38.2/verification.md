@@ -47,7 +47,7 @@ fc46c386 docs(user-manual): 0.38.2 手册更新——安装章按实际发布修
 59fc35df docs(aixcoding): user-manual-v0.38.2 verification/plan 回填真实门禁与自检结果（阶段 B）
 c88c3565 docs(aixcoding): user-manual-v0.38.2 design 删第三方依赖申请节（无新依赖按模板删除本节）；含责任人签认（R10 本人编辑）
 d9cf0085 docs(user-manual): 启动章切换目录改 /chdir、验证安装段按平台列点（安装位置/删 PATH 提示）、chrys 命令提法清零（zh/en）——签认后增量（评审 R2-1 要求登记，本文件 S8 已更正归属）
-[评审修复提交] —— B1/B2/B3/S1-S3/R2-2/R2-4 处置，见 git log
+e9766633 docs(user-manual): 独立评审修复——Windows 步骤/卸载/启动说明按安装器实际重写（B1/B2/B3）、build-info 三处（S1-S3）、faq 命令绝对路径（R2-4）、升级遮蔽提示（R2-2）、批次文档回填（S5-S8/P1）
 ```
 
 落地方式：6 文件（`getting-started.md` zh/en、`build-info.md` zh/en、`faq.md` zh/en——faq 为签认后增量，评审 S4/B3 处置）；`settings.md` 两分支已同态（发布分支已改 `session.title.auto=false`），无需落地。
@@ -96,6 +96,21 @@ check_links.py（6 个改动文件 + 桌面定稿）结论: PASS
 tests/foundation/test_documentation.py  11 passed
 ```
 
-## 2026-12-21 评审修复轮（B1/B2/B3/S1-S3/R2-2/R2-4 处置后）
+## 2026-12-21 评审修复轮（B1/B2/B3/S1-S3/R2-2/R2-4 + 第四轮 R3-1/R3-2 处置后，真实输出）
 
-（本节由收敛提交时按真实输出回填：check_links、锚点、audit、残留断言的最终值。）
+```
+$ python scripts/check_links.py aixcoding/manual/zh-Hans/guides/daily-use/build-info.md aixcoding/manual/en/guides/daily-use/build-info.md
+结论: PASS
+
+$ uv run python aixcoding/tools/check_docs.py --closure
+check_docs: scanned 42 ADR(s), 69 design(s), 68 self-review(s) under aixcoding/docs
+check_docs: OK
+
+桌面定稿锚点（HTML id 集合校验）：锚失效 0
+en build-info macOS 行：shasum -a 256（R3-1）| zh build-info 说明句：<平台>/<版本号>（R3-2）
+
+$ audit_manual.py --pdf <0.38.2更新后\AIxCoding-CLI用户手册.md>
+=== 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===
+```
+
+（桌面 md/pdf 已按 R3-1/R3-2 重出：12:53 版之上的增量。残留断言与 2026-12-18 节同口径，复跑 0 处。）

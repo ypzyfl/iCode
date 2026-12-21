@@ -41,12 +41,12 @@
   - B1 → Windows 步骤按 setup.iss 实际重写（无目录选择页/无勾选/英文向导/Install→Finish；智能应用控制不可逆提醒补入）
   - B2 → 卸载节按平台分写（Windows 系统卸载、Linux `sudo apt remove aixcoding-cli`、macOS 删 app 与 `/usr/local/lib/aixcoding-cli`；注明不使用 `aixcoding-cli uninstall`）
   - B3 → 启动说明/验证段按 build_deb.py/build_macos_pkg.py 实际重写（快捷方式按平台、命令入口已配置）
-  - S1（en Linux/macOS 未随 zh）→ 改 **Linux** (Linux x64)；S2（macOS sha256sum）→ `shasum -a 256`；S3（示例输出旧名）→ `AIxCoding-cli-windows-x64-v0.38.2.exe`
+  - S1（en Linux/macOS 未随 zh）→ 改 **Linux** (Linux x64)；S2（macOS sha256sum）→ `shasum -a 256`（zh 已改；**en 版本轮内遗漏，第四轮 R3-1 补改**）；S3（示例输出旧名）→ `AIxCoding-cli-windows-x64-v0.38.2.exe`
   - S4（faq 未同步）→ 已改并升级为命令绝对路径（R2-4）
   - S5 → strict 逐字 7 行回填；S6 → pyproject 0.38.2 陈述更正（design/requirements）；S7 → plan 签认 [x]；S8 → verification 重写为可复现口径并登记 d9cf0085
   - K1 → SKILL 三处修正（76/77/194 旧下载页与矛盾条款、58 行限定平台）+ 四副本同步
   - QS1-QS8 → 快速手册修复（桌面快捷方式句删、主目录工作目录说明、关窗提醒、macOS 应用程序方式、单击、一级标题与格式、FAQ 页）
-  - N1-N5 → 空行收拢、占位符统一（<版本号>）、占位符解释位置、签认提交说明知悉、修订历史日期改交付日
+  - N1-N5 → 空行收拢、占位符统一（build-info 命令行已改 `<平台>`/`<版本号>`，**说明句在第四轮 R3-2 补改**）、占位符解释位置、签认提交说明知悉、修订历史日期改交付日
   - R2-1 → "启动说明"语序改动提交并重出桌面定稿
   - 范围外既有问题（python-extensions 非法模块名、pyapp 缓存 macOS 目录、Arm 制品口径）→ 登记不修（不在本批次 diff）
 - **self-review 落账**：本节即第一轮评审记录；处置明细见 verification.md
@@ -58,7 +58,21 @@
 - **新增 findings 处置**：R2-1（audit 红）→ 提交 + 桌面重出转绿；R2-2（升级遮蔽）→ 验证段加核实句；R2-3 → 随 B3 按平台写；R2-4 → faq 改命令绝对路径；R2-5 → 开头句措辞调整；K1 → SKILL 三处修正；P1 → 批次文档回填（本文件与 verification/plan/design）；P2 → 提交；QS1-QS8 → 快速手册修复
 - **复审结论**：全部 findings 处置完毕，待同一评审 AI 第三轮复审增量后收敛
 
-### 第三轮 复核 findings（2026-12-21，同一评审 AI：ZCode / GLM-5.4；均不挡交付，由领导拍板）
+### 第三轮 评审 findings（2026-12-21，同一评审 AI：ZCode / GLM-5.4）
+
+第三轮共 13 条（R3-1 至 R3-13），分两类：
+
+**推送前必修（3 条，R3-1/R3-2/R3-6）——第四轮交前核对指出登记时漏列，本节补登并处置**：
+
+| # | 内容 | 处置 |
+|---|---|---|
+| R3-1 | en `build-info.md:14` macOS 仍用 `sha256sum`（S2 的 en 侧遗漏） | 已改 `shasum -a 256` |
+| R3-2 | zh `build-info.md:7` 说明句仍写 `<platform>`/`<version>`，与命令行新占位符不符（N2 未改全） | 已改 `<平台>`/`<版本号>` |
+| R3-6 | `verification.md` 修复提交为占位符、末节"待回填" | 已填 `e9766633` 并回填真实门禁输出 |
+
+R3-5（未登记）：智能应用控制"关闭后需重装 Windows 才能重新开启"的说法——**核实为微软官方口径**（SAC 一旦关闭无法重新打开，除非重置或重装 Windows），手册原文保留，不改。
+
+**不挡交付（8 条，由领导拍板）**：
 
 | # | 内容 | 状态 |
 |---|---|---|

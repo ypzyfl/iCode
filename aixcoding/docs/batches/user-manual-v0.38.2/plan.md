@@ -19,7 +19,7 @@
 - [x] 快速上手手册产出：桌面《AIxCoding-CLI快速上手手册.md》（桌面交付物，不进仓库）
 - [x] 手册内容落地到 `main_aixcoding_cli_0.38.2` 并提交（fc46c386，4 文件对齐）
 - [x] 批次六件套提交（5cc1c31f，事后补录）
-- [x] `check_docs.py --closure` / `gen_customizations.py --strict` 门禁——closure 2 个草案错误（design/self-review 待签认，签认后转绿）；strict 3 个 error 为同事 skip_ci 批次 cd.yml marker 未登记（既有问题，非本批次）
+- [x] `check_docs.py --closure` / `gen_customizations.py --strict` 门禁——closure 2 个草案错误（design/self-review 待签认，签认后转绿）；strict **7 个** error 全部为同事 skip_ci 批次 cd.yml marker 未登记（既有问题，非本批次；逐字输出见 verification.md）
 - [x] `verify.py --smart --paths` 推送前自检——custom 段失败属本机环境差异（pytest 临时目录装入点 WinError 448），upstream 段通过且无适用测试；本批次纯文档，内容门禁全绿
 - [x] 责任人签认 design.md / self-review.md（2026-12-21，本人编辑；落 59fc35df/c88c3565）
 - [ ] 双 AI 评审（评审 AI 与开发 AI 不同工具或不同模型）
@@ -41,4 +41,4 @@
 
 - **发布分支与 main 的手册分叉**：本批次落在 `main_aixcoding_cli_0.38.2`；main 的手册（PR #171 版）与本批次的差异将在发布分支合回 main 时收敛（settings.md 已同态，其余即本批次净变更）。
 - **0.38.1 tag**：在发布分支 `main_aixcoding_cli_0.38.1`（219c20a8）——历史记录，批次文档（upstream-merge-v0.38.0）中对 `main_aixcoding_cli_0.38.1` 分支名的引用不改。
-- **pyproject.toml**：version="0.38.0" 不动，程序版本由发布流程管。
+- **pyproject.toml**：已随发布分支更新为 version="0.38.2"（8fd3b763），与手册版本一致（评审 S6/第四轮更正）。
