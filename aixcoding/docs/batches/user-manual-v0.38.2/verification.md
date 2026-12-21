@@ -50,6 +50,8 @@ fc46c386 docs(user-manual): 0.38.2 手册更新——安装章按实际发布修
 c88c3565 docs(aixcoding): user-manual-v0.38.2 design 删第三方依赖申请节（无新依赖按模板删除本节）；含责任人签认（R10 本人编辑）
 d9cf0085 docs(user-manual): 启动章切换目录改 /chdir、验证安装段按平台列点（安装位置/删 PATH 提示）、chrys 命令提法清零（zh/en）——签认后增量（评审 R2-1 要求登记，本文件 S8 已更正归属）
 e9766633 docs(user-manual): 独立评审修复——Windows 步骤/卸载/启动说明按安装器实际重写（B1/B2/B3）、build-info 三处（S1-S3）、faq 命令绝对路径（R2-4）、升级遮蔽提示（R2-2）、批次文档回填（S5-S8/P1）
+55cf5389 docs(user-manual): 遗留项处置——评审 AI 实施、开发 AI 复审：Windows 升级确认框/卸载节/验证句/build-info 示例（F1-F4，zh/en）；批次文档回填（R3-5 陈述更正、脚本路径更正、真实门禁输出、裁决记录）；登记桌面定稿 10 处跨章链接死链已修与门禁补强（user-manual-v0.38.2）
+9026e42f docs(aixcoding): user-manual-v0.38.2 第六轮复审通过——开发 AI 复审记录、design 签认意见更新（责任人本人编辑）、plan 待办勾选
 ```
 
 落地方式：6 文件（`getting-started.md` zh/en、`build-info.md` zh/en、`faq.md` zh/en——faq 为签认后增量，评审 S4/B3 处置）；`settings.md` 两分支已同态（发布分支已改 `session.title.auto=false`），无需落地。
@@ -179,3 +181,27 @@ add_bookmarks.py final.md <链接修复前 pdf 的临时副本>   # 写入前链
 | `AIxCoding-CLI用户手册内容增量（0.38.0→0.38.2，20261130→20261221）.md`（skill §十一固定五段） | 6451 B |
 
 另：桌面《AIxCoding-CLI快速上手手册.md》。
+
+## 2026-12-21 收尾核对轮（评审 AI ZCode / GLM-5.4 复跑，真实输出）
+
+```
+$ git fetch origin && git rev-parse --short HEAD origin/main_aixcoding_cli_0.38.2
+9026e42f / 9026e42f（未推送提交 0）
+
+$ uv run --no-project python -I <skill>\scripts\audit_manual.py --root C:/work/iCode --pdf <0.38.2更新后\AIxCoding-CLI用户手册.md>
+基准章数: 32  映射: 32
+skill 拷贝: 4 份已核对（内容差异见问题列表）
+=== 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===        exit 0
+
+$ uv run --no-project python -I <skill>\scripts\check_links.py <同前 8 个文件>
+结论: PASS                                                        exit 0
+
+$ uv run python aixcoding/tools/check_docs.py --closure
+check_docs: scanned 42 ADR(s), 69 design(s), 68 self-review(s) under aixcoding/docs
+check_docs: OK                                                    exit 0
+
+$ uv run python aixcoding/tools/gen_customizations.py --strict
+gen_customizations: check FAILED — 7 error(s), 0 warning(s)         exit 1（同前，同事批次）
+```
+
+交付物比对（sha256，对照第六轮实施 AI 的最终构建产物）：`AIxCoding-CLI用户手册.md` 529819 B（15:13 由开发 AI 用修复后的管线重写，内容相同）、`.pdf` 4365333 B、`.html` 669477 B——三者逐字节相同。PDF：`pages 150 | PageMode /UseOutlines | bookmarks 50 | links {'in-document': 280} | non-jump targets 0`。四份 skill 拷贝：SKILL.md / audit_manual.py / add_bookmarks.py 哈希一致。
