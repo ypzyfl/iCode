@@ -37,6 +37,8 @@
 
 ## 挂起与备忘
 
+- **第三轮复核 findings（2026-12-21，不挡交付，待领导拍板）**：①macOS 卸载漏删 `/usr/local/bin` 下两个命令；②Windows 升级安装的"替换旧命令"确认框未覆盖；③增量清单格式与三处内容待校准；④零碎处（应用显示名 "AIxCoding CLI"、Get-FileHash 示例截断列、快速手册与批次文档零碎处）。明细见 self-review.md 第三轮复核节。
+
 - **发布分支与 main 的手册分叉**：本批次落在 `main_aixcoding_cli_0.38.2`；main 的手册（PR #171 版）与本批次的差异将在发布分支合回 main 时收敛（settings.md 已同态，其余即本批次净变更）。
 - **0.38.1 tag**：在发布分支 `main_aixcoding_cli_0.38.1`（219c20a8）——历史记录，批次文档（upstream-merge-v0.38.0）中对 `main_aixcoding_cli_0.38.1` 分支名的引用不改。
 - **pyproject.toml**：version="0.38.0" 不动，程序版本由发布流程管。
