@@ -8,13 +8,13 @@
 
 ```bash
 # Linux（在下载目录执行）
-sha256sum AIxCoding-cli-<platform>-v<version>.deb
+sha256sum AIxCoding-cli-<平台>-v<版本号>.deb
 
 # macOS（在下载目录执行）
-sha256sum AIxCoding-cli-<platform>-v<version>.pkg
+shasum -a 256 AIxCoding-cli-<平台>-v<版本号>.pkg
 
 # Windows（在下载目录执行，PowerShell）
-Get-FileHash .\AIxCoding-cli-<platform>-v<version>.exe -Algorithm SHA256
+Get-FileHash .\AIxCoding-cli-<平台>-v<版本号>.exe -Algorithm SHA256
 ```
 
 以校验 v0.38.2 版本的安装包为例（哈希值均为示意）：
@@ -29,7 +29,7 @@ Get-FileHash .\AIxCoding-cli-windows-x64-v0.38.2.exe -Algorithm SHA256
 ```text
 Algorithm       Hash                                                                Path
 ---------       ----                                                                ----
-SHA256          A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F...  C:\Users\<用户名>\Downloads\aixcoding-cli-...
+SHA256          A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F...  C:\Users\<用户名>\Downloads\AIxCoding-cli-windows-x64-v0.38.2.exe
 ```
 
 **Linux**（校验 Linux x64 安装包）：

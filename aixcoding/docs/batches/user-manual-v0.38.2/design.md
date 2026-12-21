@@ -14,9 +14,11 @@
 
 纯内容批次，零代码改动。承接 user-manual-v0.38.0（PR #171 已合并，main@023d5b6b），本轮在发布分支 `main_aixcoding_cli_0.38.2` 上落地，内容已在 `docs/user-manual-v0.38.2` 分支实施（12 个提交）。
 
+**事后补录留痕**：12-18 实施、12-21 签认的"事后补录"路径由责任人指示执行（requirements.md 来源节有记；独立评审报告第 8 节裁决项 2 提示需留痕，本段即 design 侧留痕）。
+
 ```
 内容来源：docs/user-manual-v0.38.2 分支（净变更 6 文件，相对 main@023d5b6b）
-落地方式：4 文件内容对齐（getting-started zh/en、build-info zh/en）
+落地方式：6 文件（getting-started、build-info、faq 各 zh/en；settings.md 两分支已同态——发布分支已改 session.title.auto=false，无需落地）。faq 为签认后增量（独立评审 S4/B3 处置），已在 self-review 留痕
           ——settings.md 两分支已同态（发布分支已改 session.title.auto=false），无需落地
 批次文档：本目录六件套（本轮新建）
 ```
@@ -36,7 +38,7 @@
 
 ## 风险与最坏情况
 
-- **文档与代码版本错位**：手册构建信息章示例版本号 0.38.2，`pyproject.toml` version="0.38.0"——"手册先行"是既定口径（0.38.0 批次同一裁决），0.38.2 发布分支已将发布版本参数改为 0.38.2（`8fd3b763`），发布时对齐。
+- **文档与代码版本一致**：`pyproject.toml` 已随发布分支更新为 0.38.2（提交 8fd3b763，独立评审 A6 实测），评审 S6 指出的版本错位风险在本分支不存在。
 - **发布分支与 main 的手册分叉**：本批次直接落在发布分支，main 的手册（PR #171 版）与本批次的差异将在发布分支合回 main 时收敛。settings.md 两边已同态（session.title.auto=false），getting-started/build-info 的差异即本批次净变更，合并无冲突。
 - **最坏情况回滚**：`git restore aixcoding/manual/` 即还原；桌面定稿按上一版重出；无代码纠缠。
 

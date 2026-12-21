@@ -29,10 +29,10 @@ Get-FileHash .\AIxCoding-cli-windows-x64-v0.38.2.exe -Algorithm SHA256
 ```text
 Algorithm       Hash                                                                Path
 ---------       ----                                                                ----
-SHA256          A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F...  C:\Users\<username>\Downloads\aixcoding-cli-...
+SHA256          A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F...  C:\Users\<username>\Downloads\AIxCoding-cli-windows-x64-v0.38.2.exe
 ```
 
-**Linux / macOS** (verifying the Linux x86-64 installer):
+**Linux** (verifying the Linux x64 installer):
 
 ```bash
 cd ~/Downloads
