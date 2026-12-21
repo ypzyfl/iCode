@@ -21,8 +21,8 @@
 - [x] 批次六件套提交（5cc1c31f，事后补录）
 - [x] `check_docs.py --closure` / `gen_customizations.py --strict` 门禁——closure 2 个草案错误（design/self-review 待签认，签认后转绿）；strict **7 个** error 全部为同事 skip_ci 批次 cd.yml marker 未登记（既有问题，非本批次；逐字输出见 verification.md）
 - [x] `verify.py --smart --paths` 推送前自检——custom 段失败属本机环境差异（pytest 临时目录装入点 WinError 448），upstream 段通过且无适用测试；本批次纯文档，内容门禁全绿
-- [x] 责任人签认 design.md / self-review.md（2026-12-21，本人编辑；落 59fc35df/c88c3565）
-- [ ] 双 AI 评审（评审 AI 与开发 AI 不同工具或不同模型）
+- [x] 责任人签认 design.md / self-review.md（2026-12-21，本人编辑；两件签认均落 59fc35df，c88c3565 为签认后的 design 正文修订）
+- [ ] 双 AI 评审——第一至五轮已完成（评审 AI ZCode / GLM-5.4，记录见 self-review.md）；第六轮遗留项处置为角色互换（评审 AI 实施），待开发 AI（CodeBuddy / GLM）复审本增量并在 self-review.md 追加记录后勾选
 - [ ] push 与 PR（等责任人明确指令；发布分支的推送/合并口径由责任人定）
 
 ## 责任人裁决记录（2026-12-18）
@@ -35,9 +35,21 @@
 | 4 | 启动章话术 | 删 Git 建议段；打开终端（Windows 的 PowerShell，删 CMD 与"等"字）→ 进入目录 → 输入启动命令；删两段耗时显示说明 | 0d9c4cba、f9f88c9f、55c2fd15、0e239d85、7486b1cd |
 | 5 | 快速上手手册 | 按系统分节、去 AI 化文风，桌面交付不进仓库 | 桌面《AIxCoding-CLI快速上手手册.md》 |
 
+## 责任人裁决记录（2026-12-21）
+
+| # | 事项 | 裁决 | 落地 |
+|---|---|---|---|
+| 1 | 第三轮 F1–F4 遗留项 | 评审 AI（ZCode / GLM-5.4）实施、开发 AI 复审；范围四类全选 | 已实施，停在工作区未提交（见 self-review.md 遗留项处置节） |
+| 2 | PDF 10 处跨章链接死链（本轮新发现） | 实施 AI 按责任人"尽快处理完成"的指示一并修复（AI 理解为授权） | 桌面定稿已重出，280 条链接全部为文档内跳转 |
+| 3 | 补 PDF 链接门禁 | 同意 | 已补：`audit_manual.py` 检查 G（定稿链接必须是页内锚点）、`add_bookmarks.py` 写入前校验链接注释；两者均用修复前文件证明可报红 |
+| 4 | skill 多份拷贝合并为一份 | 同意 | 实为四份（`.zcode`、`.codebuddy`、`.claude`、`.chrys`），已全部同步。**未做物理合并**：四个工具是否识别联接目录无法在此验证，不识别则该工具丢失整份规则；改为 audit 检查 H（拷贝不一致即报红）。物理合并待责任人确认后另做 |
+| 5 | 修订历史行补全要点 | 同意 | 已改并重出桌面定稿（150 页、50 书签） |
+| 6 | design.md 两处正文小改 | 同意 | 正文已改；头部确认日期待责任人本人更新（R10），之前不提交该文件 |
+
 ## 挂起与备忘
 
-- **第三轮复核 findings（2026-12-21，不挡交付，待领导拍板）**：①macOS 卸载漏删 `/usr/local/bin` 下两个命令；②Windows 升级安装的"替换旧命令"确认框未覆盖；③增量清单格式与三处内容待校准；④零碎处（应用显示名 "AIxCoding CLI"、Get-FileHash 示例截断列、快速手册与批次文档零碎处）。明细见 self-review.md 第三轮复核节。
+- **第三轮复核 findings（F1–F4）**：已按裁决全部处置（工作区，未提交）；明细见 self-review.md 遗留项处置节。
+- **仍待责任人 / 待办**：①design.md 头部重新签认（正文两处已改），之后单独提交；②开发 AI 复审本增量并在 self-review.md 追加记录；③skill 物理合并（四份拷贝已同步并由 audit 检查 H 把关；做联接前需确认四个工具都能识别）。
 
 - **发布分支与 main 的手册分叉**：本批次落在 `main_aixcoding_cli_0.38.2`；main 的手册（PR #171 版）与本批次的差异将在发布分支合回 main 时收敛（settings.md 已同态，其余即本批次净变更）。
 - **0.38.1 tag**：在发布分支 `main_aixcoding_cli_0.38.1`（219c20a8）——历史记录，批次文档（upstream-merge-v0.38.0）中对 `main_aixcoding_cli_0.38.1` 分支名的引用不改。

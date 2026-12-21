@@ -27,10 +27,12 @@ Get-FileHash .\AIxCoding-cli-windows-x64-v0.38.2.exe -Algorithm SHA256
 ```
 
 ```text
-Algorithm       Hash                                                                Path
----------       ----                                                                ----
-SHA256          A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F...  C:\Users\<username>\Downloads\AIxCoding-cli-windows-x64-v0.38.2.exe
+Algorithm       Hash                                                                   Path
+---------       ----                                                                   ----
+SHA256          A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90       C:\Users\<username>\Downloads\A...
 ```
+
+In a narrow window the Path column is truncated, as shown above; this is normal. Compare the Hash column.
 
 **Linux** (verifying the Linux x64 installer):
 
@@ -40,7 +42,7 @@ sha256sum AIxCoding-cli-linux-x64-v0.38.2.deb
 ```
 
 ```text
-a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f  AIxCoding-cli-linux-x64-v0.38.2.deb
+a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90  AIxCoding-cli-linux-x64-v0.38.2.deb
 ```
 
 The command outputs a 64-character hexadecimal hash. Compare it with the entry for the **file of the same name** in the publisher's SHA256 manifest. A matching hash proves the file comes from exactly that build; a mismatch means the file is corrupted or was replaced — download it again.

@@ -20,7 +20,7 @@ CLI 端提供以下六个安装包。安装之前，请先到下载页 `http://a
 ### Windows
 
 1. 双击下载好的安装包。如果 Windows 提示“智能应用控制已阻止可能不安全的应用”，先关闭智能应用控制：打开“设置”→“隐私和安全性”→“Windows 安全中心”→“应用和浏览器控制”→“智能应用控制设置”，选择“关闭”，然后重新运行安装程序。注意：智能应用控制关闭后，需要重装 Windows 才能重新开启，请谨慎决定。
-2. 安装向导为英文界面，按提示点击 **Install** 开始安装；安装过程无需选择安装位置或勾选其他选项。
+2. 安装向导为英文界面，按提示点击 **Install** 开始安装；安装过程无需选择安装位置或勾选其他选项。点击 **Install** 后，如果电脑上装有旧版本，向导可能询问是否替换已有的命令，选择 **Yes** 即可，已有的设置和会话会保留。
 3. 安装完成后点击 **Finish** 关闭安装向导，然后打开一个新的终端。
 
 ### macOS
@@ -47,7 +47,7 @@ aixcoding-cli --version
 - Windows：安装完成后请打开一个新的终端；如果安装器提示更新用户 PATH 失败，请手动将 `%LOCALAPPDATA%\chrys\bin` 加入用户 `PATH`。
 - macOS：程序安装在 `/usr/local/lib/aixcoding-cli`；打开一个新的终端，即可使用 `aixcoding-cli` 命令。
 
-如果显示的版本号与刚安装的版本不一致，说明 `~/.local/bin` 下残留了旧安装的命令：银河麒麟 / 统信可用 `/usr/bin/aixcoding-cli --version`、macOS 可用 `/usr/local/bin/aixcoding-cli --version` 核实，并删除 `~/.local/bin` 下的旧命令。
+在银河麒麟 / 统信或 macOS 上，如果显示的版本号与刚安装的版本不一致，多半是 `~/.local/bin` 下残留了旧安装的命令：银河麒麟 / 统信可用 `/usr/bin/aixcoding-cli --version`、macOS 可用 `/usr/local/bin/aixcoding-cli --version` 核实，确认后删除 `~/.local/bin` 下的旧命令。
 
 > **启动说明**：安装完成后，在终端输入 `aixcoding-cli` 命令即可启动 AIxCoding-CLI；也可以从开始菜单（Windows）、“应用程序”文件夹（macOS）或应用菜单（银河麒麟 / 统信）打开。
 
@@ -55,11 +55,11 @@ aixcoding-cli --version
 
 按安装方式卸载：
 
-- Windows：打开“设置”→“应用”→“安装的应用”，找到 AIxCoding-CLI 后选择卸载，与卸载常规 Windows 程序相同。
+- Windows：打开“设置”→“应用”→“安装的应用”（Windows 10 为“应用和功能”），找到 AIxCoding CLI 后选择卸载，与卸载常规 Windows 程序相同。
 - 银河麒麟 / 统信（Linux）：执行 `sudo apt remove aixcoding-cli`。
-- macOS：删除“应用程序”中的 AIxCoding-CLI，并删除 `/usr/local/lib/aixcoding-cli` 文件夹。
+- macOS：删除“应用程序”中的 AIxCoding-CLI，再删除 `/usr/local/lib/aixcoding-cli` 文件夹，以及 `/usr/local/bin` 下的 `aixcoding-cli` 和 `aixcoding` 两个命令文件；删除后两项时系统会要求管理员权限。
 
-不要对安装包安装的 AIxCoding-CLI 使用 `aixcoding-cli uninstall` 命令——该命令不处理安装包写入的系统目录，安装器文档也有同样的约定。
+以上三种安装方式都不要用 `aixcoding-cli uninstall` 命令：在银河麒麟 / 统信和 macOS 上，它不会移除安装包写入系统目录的文件；在 Windows 上，它会留下“安装的应用”里的登记项和开始菜单快捷方式。
 
 AIxCoding-CLI 的数据保存在 `~/.chrys`（Windows 上是 `%APPDATA%\chrys`），包括设置、API 密钥、模型配置、智能体、技能和会话等。卸载时会保留这个文件夹；如需连同其中的全部内容一并删除，请手动删除该文件夹。
 

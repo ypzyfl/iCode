@@ -11,6 +11,8 @@ python scripts/check_links.py <改动文件>
 结论: PASS（内锚失效 0、第三方外链 0）
 ```
 
+> 路径更正（2026-12-21 遗留项处置轮）：本文两处 `scripts/check_links.py` 不是仓库脚本，仓库内无此路径；实际是 skill 脚本 `C:\Users\zhaokuo\.zcode\skills\manual-version-update\scripts\check_links.py`（`.codebuddy` 下有同一份拷贝）。
+
 桌面定稿锚点（md2html 渲染 HTML 的真实 id 集合校验，自写 slug 校验器弃用）：
 
 ```
@@ -114,3 +116,66 @@ $ audit_manual.py --pdf <0.38.2更新后\AIxCoding-CLI用户手册.md>
 ```
 
 （桌面 md/pdf 已按 R3-1/R3-2 重出：12:53 版之上的增量。残留断言与 2026-12-18 节同口径，复跑 0 处。）
+
+## 2026-12-21 遗留项处置轮（实施 AI：ZCode / GLM-5.4，真实输出）
+
+```
+$ uv run --no-project python -I <skill>\scripts\audit_manual.py --root C:/work/iCode --pdf <0.38.2更新后\AIxCoding-CLI用户手册.md>
+基准章数: 32  映射: 32
+skill 拷贝: 4 份已核对（内容差异见问题列表）
+=== 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===        exit 0
+
+$ uv run --no-project python -I <skill>\scripts\check_links.py <getting-started/build-info/faq 各 zh+en> <快速上手手册> <桌面定稿>
+   桌面定稿：内锚引用: 267 | 失效: 0 | 第三方外链: 0 | 裸 URL: 43；其余 7 个文件失效 0、第三方外链 0
+结论: PASS                                                        exit 0
+
+$ uv run python aixcoding/tools/check_docs.py --closure
+check_docs: scanned 42 ADR(s), 69 design(s), 68 self-review(s) under aixcoding/docs
+check_docs: OK                                                    exit 0
+
+$ uv run python aixcoding/tools/gen_customizations.py --strict
+gen_customizations: check FAILED — 7 error(s), 0 warning(s)         exit 1
+```
+
+strict 的 7 条与上文逐条相同（`.github/workflows/cd.yml` 同事 skip_ci 批次 marker），非本批次。
+
+zh/en 结构对等（自写脚本，按标题 / 围栏 / 列表 / 表格行 / 连续空行计数）：`getting-started.md` 与 `build-info.md` 两对 zh=en；14 条新增句子中英文各出现 1 次。`PARITY: PASS`
+
+桌面定稿 PDF（pypdf 复核，书签脚本自校验通过后）：
+
+```
+pages 150 | PageMode /UseOutlines | bookmarks 50 | links {'in-document': 280} | non-jump targets 0
+```
+
+链接修复前同口径：`links {'in-document (/Dest)': 270, '/URI': 10}`，10 条 URI 为 `file:///…/0.38.2更新后/{approval,compaction,web-tools,memory,models,workspaces,hooks,skills}.md`；0.38.0 版 PDF 为 279 条文档内跳转、0 条外跳。
+
+门禁盲区（责任人同意后已补）：原因——`check_links.py` 只校验 `#` 锚点与 http 外链，相对 `.md` 链接不计数不报错；`audit_manual.py` 的逐章比对做链接归一化，上述 10 处死链接由此漏过。已补两道机器门禁，红 / 绿证据（真实输出节选）：
+
+```
+audit_manual.py --pdf <链接修复前\AIxCoding-CLI用户手册.md>   # 新检查 G
+=== 审计不通过：10 项问题 ===
+ - 基准链接不是页内锚点（PDF 里是指向本机文件的死链接，改为 `#<标题 slug>`）：L566 ](../configuration/memory.m …   exit 1
+
+audit_manual.py --pdf <修复后的定稿>（USERPROFILE 指向含一份被改动拷贝的临时目录）   # 新检查 H
+=== 审计不通过：6 项问题 ===
+ - skill 拷贝不一致（改 skill 必须所有拷贝同改）：.fake/…/SKILL.md 内容不同 …   exit 1
+
+add_bookmarks.py final.md <链接修复前 pdf 的临时副本>   # 写入前链接注释校验
+ - PDF 有 10 条链接不是文档内跳转（定稿含相对 .md 链接或外链；…）
+     第 15 页 /URI file:///…/configuration/memory.md …   exit 1，未写入
+```
+
+修复后的定稿：audit exit 0（`skill 拷贝: 4 份已核对`），`add_bookmarks.py` 正常写入 50 条。
+
+备份：`20261210\0.38.2更新后\遗留项修复前备份-20261221\`（改动前的 md / html / pdf、增量清单、SKILL.md；子目录 `链接修复前\` 为链接修复前的三件；子目录 `skill-四份拷贝-第二轮修改前\` 为加门禁前的四份 skill）。修订历史行改为完整要点后，桌面定稿按同一管线再次重出，复核结果不变：`pages 150 | PageMode /UseOutlines | bookmarks 50 | links {'in-document': 280} | non-jump targets 0`。
+
+### 交付节
+
+| 文件（`20261210\0.38.2更新后\`） | 大小 |
+|---|---|
+| `AIxCoding-CLI用户手册.md` | 529819 B |
+| `AIxCoding-CLI用户手册.pdf`（150 页，50 书签） | 4365333 B |
+| `AIxCoding-CLI用户手册.html` | 669477 B |
+| `AIxCoding-CLI用户手册内容增量（0.38.0→0.38.2，20261130→20261221）.md`（skill §十一固定五段） | 6451 B |
+
+另：桌面《AIxCoding-CLI快速上手手册.md》。

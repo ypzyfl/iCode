@@ -27,10 +27,12 @@ Get-FileHash .\AIxCoding-cli-windows-x64-v0.38.2.exe -Algorithm SHA256
 ```
 
 ```text
-Algorithm       Hash                                                                Path
----------       ----                                                                ----
-SHA256          A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F...  C:\Users\<用户名>\Downloads\AIxCoding-cli-windows-x64-v0.38.2.exe
+Algorithm       Hash                                                                   Path
+---------       ----                                                                   ----
+SHA256          A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90       C:\Users\<用户名>\Downloads\A...
 ```
+
+窗口较窄时，Path 列会被截断显示（如上所示），属正常现象；比对时以 Hash 列为准。
 
 **Linux**（校验 Linux x64 安装包）：
 
@@ -40,7 +42,7 @@ sha256sum AIxCoding-cli-linux-x64-v0.38.2.deb
 ```
 
 ```text
-a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f  AIxCoding-cli-linux-x64-v0.38.2.deb
+a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90  AIxCoding-cli-linux-x64-v0.38.2.deb
 ```
 
 命令会输出一串 64 位十六进制哈希值，将其与发布方 SHA256 清单中**同名文件的条目**比对。哈希一致即证明文件与该次构建完全同源；不一致说明文件损坏或被替换，请重新下载。
