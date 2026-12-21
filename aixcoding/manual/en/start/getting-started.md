@@ -42,9 +42,13 @@ The CLI ships six installers. Before installing, download the matching one for y
 aixcoding-cli --version
 ```
 
-The command should print the AIxCoding-CLI version number. On macOS or Linux, if your system cannot find `aixcoding-cli`, add `~/.local/bin` to `PATH` as the installer instructs; if the installer reported that `~/.local/bin/aixcoding-cli` already exists, that command starts another program; use the `chrys` command instead. On Windows, open a new terminal; if the installer reported that updating the user PATH failed, add `%LOCALAPPDATA%\chrys\bin` to your user `PATH` manually.
+The command should print the AIxCoding-CLI version number. The installer configures the command entry, so no manual setup is needed.
 
-> **Start instructions**: after installation, open AIxCoding-CLI from the desktop or Start-menu shortcut, or start it from a terminal by entering a command. `aixcoding-cli` and `chrys` (the historical command name) are equivalent and start the same program.
+- Kylin OS / UnionTech OS (Linux): the program is installed to `/opt/aixcoding-cli`; open a new terminal and the `aixcoding-cli` command is ready to use.
+- Windows: open a new terminal after installation; if the installer reported that updating the user PATH failed, add `%LOCALAPPDATA%\chrys\bin` to your user `PATH` manually.
+- macOS: the program is installed to `/usr/local/lib/aixcoding-cli`; open a new terminal and the `aixcoding-cli` command is ready to use.
+
+> **Start instructions**: after installation, open AIxCoding-CLI from the desktop or Start-menu shortcut, or start it from a terminal with the `aixcoding-cli` command.
 
 ### Uninstall AIxCoding-CLI
 
@@ -54,7 +58,7 @@ Run:
 aixcoding-cli uninstall
 ```
 
-If you installed an offline package, the command lists what it will remove: the `aixcoding-cli` and `chrys` commands and the files the package unpacked. It removes them once you confirm. On Windows, it also removes AIxCoding-CLI from your user `PATH`, and the last files go a moment after the command exits. The package you downloaded stays where you saved it.
+If you installed an offline package, the command lists what it will remove: the `aixcoding-cli` command and the files the package unpacked. It removes them once you confirm. On Windows, it also removes AIxCoding-CLI from your user `PATH`, and the last files go a moment after the command exits. The package you downloaded stays where you saved it.
 
 AIxCoding-CLI keeps its data in `~/.chrys` (`%APPDATA%\chrys` on Windows): your settings, API keys, model profiles, agents, skills, sessions and more. Uninstalling keeps this folder. To delete it and everything in it as well, run `aixcoding-cli uninstall --purge`; if you save sessions in another folder, the `sessions` folder there is deleted too. Add `--yes` to skip the confirmation.
 
@@ -74,7 +78,7 @@ then enter the start command:
 aixcoding-cli
 ```
 
-Replace `<working-directory>` with the actual path to your project. To switch directories after startup, see [Working directory](../guides/daily-use/workspaces.md).
+Replace `<working-directory>` with the actual path of your working directory. To switch directories after startup, enter `/chdir`; see [Working directory](../guides/daily-use/workspaces.md) for details.
 
 AIxCoding-CLI first prints `Starting AIxCoding-CLI...` and shows a loading screen while it gets ready. When the main screen appears, it keeps showing that it is loading until the agent is ready.
 

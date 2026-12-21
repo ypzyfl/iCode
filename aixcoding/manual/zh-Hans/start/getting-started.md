@@ -42,9 +42,13 @@ CLI 端提供以下六个安装包。安装之前，请先到下载页 `http://a
 aixcoding-cli --version
 ```
 
-命令应输出 AIxCoding-CLI 的版本号。在 macOS 或 Linux 上，如果系统找不到 `aixcoding-cli`，请按安装器的提示将 `~/.local/bin` 加入 `PATH`；如果安装器提示 `~/.local/bin/aixcoding-cli` 已存在，该命令会启动其他程序，请改用 `chrys` 命令。在 Windows 上请打开新的终端；如果安装器提示更新用户 PATH 失败，请手动将 `%LOCALAPPDATA%\chrys\bin` 加入用户 `PATH`。
+命令应输出 AIxCoding-CLI 的版本号。安装器已配置好命令入口，无需手动配置。
 
-> **启动说明**：安装完成后，可以通过桌面或开始菜单的快捷方式打开 AIxCoding-CLI，也可以在终端输入命令启动。`aixcoding-cli` 和 `chrys`（历史命令名）等价，启动同一程序。
+- 银河麒麟 / 统信（Linux）：程序安装在 `/opt/aixcoding-cli`；打开一个新的终端，即可使用 `aixcoding-cli` 命令。
+- Windows：安装完成后请打开一个新的终端；如果安装器提示更新用户 PATH 失败，请手动将 `%LOCALAPPDATA%\chrys\bin` 加入用户 `PATH`。
+- macOS：程序安装在 `/usr/local/lib/aixcoding-cli`；打开一个新的终端，即可使用 `aixcoding-cli` 命令。
+
+> **启动说明**：安装完成后，可以通过桌面或开始菜单的快捷方式打开 AIxCoding-CLI，也可以在终端输入 `aixcoding-cli` 命令启动。
 
 ### 卸载 AIxCoding-CLI
 
@@ -54,7 +58,7 @@ aixcoding-cli --version
 aixcoding-cli uninstall
 ```
 
-如果安装的是离线安装包，该命令会列出要删除的内容：`aixcoding-cli` 和 `chrys` 命令，以及安装包解压出的文件。确认后即删除。在 Windows 上，它还会把 AIxCoding-CLI 从用户 `PATH` 中移除，最后一部分文件会在命令退出后稍等片刻删除。下载的安装包本身仍保留在原处。
+如果安装的是离线安装包，该命令会列出要删除的内容：`aixcoding-cli` 命令，以及安装包解压出的文件。确认后即删除。在 Windows 上，它还会把 AIxCoding-CLI 从用户 `PATH` 中移除，最后一部分文件会在命令退出后稍等片刻删除。下载的安装包本身仍保留在原处。
 
 AIxCoding-CLI 的数据保存在 `~/.chrys`（Windows 上是 `%APPDATA%\chrys`），包括设置、API 密钥、模型配置、智能体、技能和会话等。卸载时会保留这个文件夹。如需连同其中的全部内容一并删除，请运行 `aixcoding-cli uninstall --purge`；如果把会话保存在了其他文件夹，那里的 `sessions` 文件夹也会删除。加上 `--yes` 可跳过确认。
 
@@ -74,7 +78,7 @@ cd <working-directory>
 aixcoding-cli
 ```
 
-将 `<working-directory>` 替换为工作目录的实际路径。启动后如需切换目录，请参阅[工作目录](../guides/daily-use/workspaces.md)。
+将 `<working-directory>` 替换为工作目录的实际路径。启动后如需切换目录，请输入 `/chdir`，详情请参阅[工作目录](../guides/daily-use/workspaces.md)。
 
 AIxCoding-CLI 会先显示 `Starting AIxCoding-CLI...`，并在准备期间显示加载界面。进入主界面后，主界面会继续显示加载状态，直到智能体准备就绪。
 

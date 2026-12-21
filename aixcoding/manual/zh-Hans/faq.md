@@ -46,6 +46,5 @@ del "%LOCALAPPDATA%\Microsoft\WindowsApps\python3.exe"
 
 安装完成后需要打开一个新终端，让 PATH 生效。如仍找不到：
 
-- macOS / Linux：按安装器提示将 `~/.local/bin` 加入 `PATH`；
-- Windows：将 `%LOCALAPPDATA%\chrys\bin` 加入用户 `PATH`；
-- 也可以使用等价命令 `aixcoding` 或 `chrys` 启动。
+- macOS / Linux：安装包已将程序装入系统目录（Linux 为 `/opt/aixcoding-cli`，macOS 为 `/usr/local/lib/aixcoding-cli`），命令入口已配置好，请打开一个新终端再试；
+- Windows：将 `%LOCALAPPDATA%\chrys\bin` 加入用户 `PATH`。

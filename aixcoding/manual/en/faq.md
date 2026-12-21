@@ -46,6 +46,5 @@ del "%LOCALAPPDATA%\Microsoft\WindowsApps\python3.exe"
 
 After installation you must open a new terminal so that PATH changes take effect. If the command is still not found:
 
-- macOS / Linux: add `~/.local/bin` to `PATH` as the installer suggests;
+- macOS / Linux: the installer puts the program into a system directory (`/opt/aixcoding-cli` on Linux, `/usr/local/lib/aixcoding-cli` on macOS) and configures the command entry; open a new terminal and try again;
 - Windows: add `%LOCALAPPDATA%\chrys\bin` to your user `PATH`;
-- You can also start with the equivalent commands `aixcoding` or `chrys`.
