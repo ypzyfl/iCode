@@ -7,19 +7,18 @@
 
 - 责任人：赵阔
 - 状态：已确认
-- 确认日期：2026-12-21
-- 确认意见：无
+- 确认日期：2026-12-21 
+- 确认意见：再提处理，已确认
 
 ## 方案概述
 
 纯内容批次，零代码改动。承接 user-manual-v0.38.0（PR #171 已合并，main@023d5b6b），本轮在发布分支 `main_aixcoding_cli_0.38.2` 上落地，内容已在 `docs/user-manual-v0.38.2` 分支实施（12 个提交）。
 
-**事后补录留痕**：12-18 实施、12-21 签认的"事后补录"路径由责任人指示执行（requirements.md 来源节有记；独立评审报告第 8 节裁决项 2 提示需留痕，本段即 design 侧留痕）。
+**事后补录留痕**：12-18 实施、12-21 签认的"事后补录"路径由责任人指示执行（requirements.md 来源节有记；桌面《user-manual-v0.38.2-独立评审报告.md》（`C:\Users\zhaokuo\Desktop\用户手册\`）第 8 节裁决项 2 提示需留痕，本段即 design 侧留痕）。
 
 ```
 内容来源：docs/user-manual-v0.38.2 分支（净变更 6 文件，相对 main@023d5b6b）
 落地方式：6 文件（getting-started、build-info、faq 各 zh/en；settings.md 两分支已同态——发布分支已改 session.title.auto=false，无需落地）。faq 为签认后增量（独立评审 S4/B3 处置），已在 self-review 留痕
-          ——settings.md 两分支已同态（发布分支已改 session.title.auto=false），无需落地
 批次文档：本目录六件套（本轮新建）
 ```
 

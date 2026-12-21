@@ -22,7 +22,7 @@
 - [x] `check_docs.py --closure` / `gen_customizations.py --strict` 门禁——closure 2 个草案错误（design/self-review 待签认，签认后转绿）；strict **7 个** error 全部为同事 skip_ci 批次 cd.yml marker 未登记（既有问题，非本批次；逐字输出见 verification.md）
 - [x] `verify.py --smart --paths` 推送前自检——custom 段失败属本机环境差异（pytest 临时目录装入点 WinError 448），upstream 段通过且无适用测试；本批次纯文档，内容门禁全绿
 - [x] 责任人签认 design.md / self-review.md（2026-12-21，本人编辑；两件签认均落 59fc35df，c88c3565 为签认后的 design 正文修订）
-- [ ] 双 AI 评审——第一至五轮已完成（评审 AI ZCode / GLM-5.4，记录见 self-review.md）；第六轮遗留项处置为角色互换（评审 AI 实施），待开发 AI（CodeBuddy / GLM）复审本增量并在 self-review.md 追加记录后勾选
+- [x] 双 AI 评审——第一至五轮已完成（评审 AI ZCode / GLM-5.4，记录见 self-review.md）；第六轮遗留项处置为角色互换（评审 AI 实施），开发 AI（CodeBuddy / GLM）已复审本增量并追加记录（复审通过，管线归一化 bug 发现并修复，见 self-review.md 开发 AI 复审记录）
 - [ ] push 与 PR（等责任人明确指令；发布分支的推送/合并口径由责任人定）
 
 ## 责任人裁决记录（2026-12-18）
