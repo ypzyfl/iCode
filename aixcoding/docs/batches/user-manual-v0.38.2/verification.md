@@ -42,4 +42,37 @@ audit_manual.py --pdf <0.38.2更新后\AIxCoding-CLI用户手册.md>
 
 4 文件内容对齐（`getting-started.md` zh/en、`build-info.md` zh/en）——`settings.md` 两分支已同态（发布分支已改 `session.title.auto=false`），无需落地。
 
-（本节余下条目为阶段 B 收尾时按真实输出回填：门禁、自检、提交记录。）
+### 门禁（check_docs --closure / gen_customizations --strict）
+
+```
+uv run python aixcoding/tools/check_docs.py --closure
+  ERROR .../user-manual-v0.38.2/self-review.md: draft decision/review document is forbidden by closure
+check_docs: FAILED with 2 error(s)
+```
+2 个错误均为本批次 design.md / self-review.md 状态=草案（R10 签认留白，AI 不得代填）——与 user-manual-v0.38.0 批次先例一致，责任人签认后转绿。
+
+```
+uv run python aixcoding/tools/gen_customizations.py --strict
+  ERROR .github/workflows/cd.yml:248/598/719: marker `AIxCoding skip-ci: ...` has no registration row in any signed-off design.md — code before design (R2/R10)
+```
+3 个错误来自同事 skip_ci 批次（6f9df1e1/7443a84e/3b6c94d8）对 `.github/workflows/cd.yml` 的改动——**既有问题，非本批次引入**（本批次未触碰 cd.yml），已提请转告该批次负责人补 design 登记。
+
+### 提交记录（main_aixcoding_cli_0.38.2 分支）
+
+```
+fc46c386 docs(user-manual): 0.38.2 手册更新——安装章按实际发布修正（AIxCoding 包名/下载页新址）、启动章话术简化、构建信息示例同步（zh/en）
+5cc1c31f docs(aixcoding): 新建 user-manual-v0.38.2 批次六件套——事后补录（dev-batch 阶段 A）
+```
+
+落地方式：4 文件内容对齐（getting-started zh/en、build-info zh/en，checkout 自 docs/user-manual-v0.38.2）；settings.md 两分支已同态（session.title.auto=false），无需落地。
+
+### 推送前自检（verify.py --smart --paths aixcoding/manual）
+
+```
+Smart Test found 1 changed path(s): aixcoding/manual [changed]
+upstream  passed  exit 0; Smart Test found no applicable pytest tests for these non-runtime changes.
+custom    failed  exit 1; OSError: [WinError 448] 无法遍历该路径，因为它包含不受信任的装入点。:
+          'C://Users//zhaokuo//AppData//Local//Temp//pytest-of-zhaokuo//pytest-current'
+Fork verify Summary: FAILED (exit 1)
+```
+定性：**custom 失败属本机环境差异，非本批次引入**——pytest 临时目录（pytest-of-zhaokuo）的装入点被 Windows 拒绝遍历（WinError 448），与 0.38.0 批次"verify --smart 本机为红"先例同类；upstream 段通过且判定非运行时变更无适用测试；本批次为纯文档内容，实际内容门禁（check_links/锚点/audit_manual）全绿。

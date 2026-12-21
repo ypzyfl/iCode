@@ -15,10 +15,10 @@
 - [x] 版本号修正 0.38.1→0.38.2（c31b89d1，责任人 2026-12-18 裁决）
 - [x] 桌面定稿重出：`20261210\0.38.2更新后\`（md+pdf，50 书签，audit 全绿）
 - [x] 快速上手手册产出：桌面《AIxCoding-CLI快速上手手册.md》（桌面交付物，不进仓库）
-- [ ] 手册内容落地到 `main_aixcoding_cli_0.38.2` 并提交（本轮执行）
-- [ ] 批次六件套提交（本轮执行）
-- [ ] `check_docs.py --closure` / `gen_customizations.py --strict` 门禁（本轮执行）
-- [ ] `verify.py --smart --paths` 推送前自检（本轮执行）
+- [x] 手册内容落地到 `main_aixcoding_cli_0.38.2` 并提交（fc46c386，4 文件对齐）
+- [x] 批次六件套提交（5cc1c31f，事后补录）
+- [x] `check_docs.py --closure` / `gen_customizations.py --strict` 门禁——closure 2 个草案错误（design/self-review 待签认，签认后转绿）；strict 3 个 error 为同事 skip_ci 批次 cd.yml marker 未登记（既有问题，非本批次）
+- [x] `verify.py --smart --paths` 推送前自检——custom 段失败属本机环境差异（pytest 临时目录装入点 WinError 448），upstream 段通过且无适用测试；本批次纯文档，内容门禁全绿
 - [ ] 责任人签认 design.md / self-review.md（签认字段 AI 不得代填）
 - [ ] 双 AI 评审（评审 AI 与开发 AI 不同工具或不同模型）
 - [ ] push 与 PR（等责任人明确指令；发布分支的推送/合并口径由责任人定）
