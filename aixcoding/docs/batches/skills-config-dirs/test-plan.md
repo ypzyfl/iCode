@@ -8,7 +8,7 @@
 
 1. **定制单元/行为锚定**（新增 `aixcoding/tests/skills/test_skill_root_entries.py`）：`skill_root_entries` 的次序、来源、状态、门控、去重、枚举根；直接调用上游真实 `adapter._collect_skill_paths` 做"已搜索路径序列 = 自动根序列"一致性断言（禁 mock 锚点本身）；隔离用 monkeypatch `skill_paths.user_aixcoding_dir` / `desktop_app_data_dir` / `adapter.user_agents_dir` 与 `get_platform`。
 2. **上游面板回归**（改 `tests/app/tui/screens/test_skills_config.py`）：勾选框已移除、只读行渲染与状态文案、预览提示新文案、控制字符清理、枚举失败可见占位行、`get_config()` 保留四个开关。**接线断言落在新定制测试** `aixcoding/tests/tui/test_skills_config_wiring.py`（`workspace_roots` / `workdir_skills_enabled` 透传、仅已注册工作区传工作区文件夹根、`settings_handle` 读取）；上游 `test_agent_config.py` / `tests/app/tui/screens/main/test_config_actions.py` 零改动（既有断言不引用已删控件，经复核保持通过）。
-3. **i18n 与文档门禁**：`scripts/i18n.py check`、`tests/foundation/i18n/test_catalog_oracle.py`、`check_docs.py --closure`、`gen_customizations.py --strict`、ruff/ty。
+3. **i18n 与文档门禁**：`scripts/i18n.py check`、`tests/foundation/i18n/test_catalog_oracle.py`、`check_docs.py --closure`、`gen_customizations.py --strict`、`check_import_boundaries.py`（定制测试不得 import 上游 `tests/support/` 设施）、ruff/ty。
 
 ## 覆盖矩阵
 
@@ -19,7 +19,7 @@
 | 3. 门控状态正确 | `test_workdir_gate_off_marks_agents_cwd_and_workspace_roots_not_searched`、`test_profile_toggles_mark_sources_not_searched`、`test_workdir_gate_off_does_not_gate_aixcoding_cwd_root`；面板状态文案断言 | 行为锚定 + 上游面板回归 |
 | 4. 保存保留四个开关 | `tests/app/tui/screens/test_skills_config.py::test_get_config_preserves_all_auto_load_flags`（含 `false` 组合） | 上游面板回归 |
 | 5. 与真实扫描序列一致 | `test_entries_match_upstream_auto_root_order`（参数化门控组合，直接调 `_collect_skill_paths`）、`test_entries_match_upstream_without_workspace_folders`（未注册工作区无工作区文件夹根）、`test_gated_user_agents_alias_does_not_hide_scanned_workspace_root`（门控根不占 identity 去重）、`test_profile_path_duplicate_of_fixed_root_keeps_panel_row`（profile paths 重复固定根的已声明例外） | 行为锚定 |
-| 6. 门禁全绿 | `verify.py --smart --paths ...`、ruff、ty 三平台、`scripts/i18n.py check`、`check_docs.py --closure`、`gen_customizations.py --strict` | 门禁 |
+| 6. 门禁全绿 | `verify.py --smart --paths ...`、ruff、ty 三平台、`scripts/i18n.py check`、`check_docs.py --closure`、`gen_customizations.py --strict`、`check_import_boundaries.py` | 门禁 |
 
 ## 异常与降级路径
 

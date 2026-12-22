@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from tests.support.symlinks import junction_or_skip, symlink_or_skip
+from aixcoding.tests.skills._symlinks import junction_or_skip, symlink_or_skip
 
 import chrys.service.aixcoding.skill_paths as skill_paths
 import chrys.service.skills.adapter as skills_adapter

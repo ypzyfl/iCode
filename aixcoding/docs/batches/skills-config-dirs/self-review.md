@@ -49,3 +49,9 @@
   - P3-6（plan.md 记账滞后）→ **已修**：状态与待办勾选更新。
   - P3-7（手工 TUI 验证）→ 保留：`verification.md` 如实登记，留待合并验收时按 test-plan 手工步骤过一遍。
 - 本轮验证：ruff/format、ty 三平台、`scripts/i18n.py check`、`check_docs.py --closure`、`gen_customizations.py --strict`（过滤本地 scratch）、R3（`--base main_aixcoding_cli`，仅仓库根未跟踪 `$null` 噪声）均通过；定向测试 48 passed，含受影响上游测试 171 passed；详见 `verification.md` 末节。
+
+## 2026-12-22 PR 评审（第 3 轮）
+
+- 评审来源：第二轮 PR 评审（1 blocker B1 + 2 次要）；本记录为追加，不触发记录档重签。
+- B1（定制测试 `test_skill_root_entries.py` import 上游 `tests.support.symlinks`，违反 §9 / `check_import_boundaries.py` B1，CI 必红）→ **已修**：复制为本地 `aixcoding/tests/skills/_symlinks.py` 并改本地导入；`check_import_boundaries.py` 复跑 OK（1395 files，0 violation）；`test-plan.md` 门禁清单补入该守卫并记录实跑结果于 `verification.md`。
+- 本轮验证：`check_import_boundaries.py` OK、ruff/format 通过、`test_skill_root_entries.py` 18 passed。

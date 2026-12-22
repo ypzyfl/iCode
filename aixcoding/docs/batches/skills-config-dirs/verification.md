@@ -66,3 +66,18 @@ verify 套件说明（环境噪声，非本批回归）：
 | `uv run pytest <上述 3 文件> tests/app/tui/screens/test_agent_config.py tests/app/tui/screens/test_prompt_shortcuts.py tests/foundation/i18n/test_catalog_oracle.py tests/app/tui/screens/main/test_config_actions.py -q -n0` | **171 passed** |
 
 说明：本轮仅做定向测试与静态门禁（改动集中在 `config_actions.py` 传参、`skill_paths.py` 去重/文档、面板降级行与测试）；`verify.py --smart` 全量结果沿用上一节（本机环境噪声与本批无关），未重新跑全量套件。
+
+## 2026-12-22 第二轮评审修复验证（B1 导入边界）
+
+### 修复摘要
+
+- B1：定制测试不再 import 上游 `tests.support.symlinks`（违反 §9 / `check_import_boundaries.py` B1，CI `aixcoding-tests` 必红）；将 `symlink_or_skip` / `junction_or_skip` 复制为定制测试本地模块 `aixcoding/tests/skills/_symlinks.py`，`test_skill_root_entries.py` 改从 `aixcoding.tests.skills._symlinks` 导入；`test-plan.md` 门禁清单补入 `check_import_boundaries.py`。
+
+### 门禁与测试
+
+| 命令 | 结果 |
+| --- | --- |
+| `uv run python aixcoding/tools/check_import_boundaries.py` | `scanned 1395 files` → `check_import_boundaries: OK`（exit 0；修复前 1 violation：`[B1] aixcoding/tests/skills/test_skill_root_entries.py:19 ... tests.support.symlinks`） |
+| `uv run ruff check aixcoding/tests/skills/_symlinks.py aixcoding/tests/skills/test_skill_root_entries.py` | `All checks passed!`（exit 0） |
+| `uv run ruff format --check aixcoding/tests/skills/_symlinks.py aixcoding/tests/skills/test_skill_root_entries.py` | `2 files already formatted`（exit 0） |
+| `uv run pytest aixcoding/tests/skills/test_skill_root_entries.py -q -n0` | **18 passed**（别名 junction/symlink 用例正常执行） |
