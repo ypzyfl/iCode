@@ -48,4 +48,5 @@
 
 - 将 `workflow_dispatch` 的 `platform` 单选框替换为 6 个默认全选的 `boolean` 勾选框（`build_linux_x86_64`、`build_linux_aarch64`、`build_macos_aarch64`、`build_macos_x86_64`、`build_windows_x86_64`、`build_windows_aarch64`，总入参 10 个，符合 GitHub Actions 上限），支持按包粒度取消不需要的产物。
 - 联动检查保持不新增上游 `ci.yml` 改动：`resolve-source` 前置校验至少勾选 1 个目标，并按所选 OS 家族推导 `ci_platform`（单 OS 家族传对应单平台，跨多 OS 家族保守传 `all`）；`compute-matrix` 按 6 个勾选框过滤构建矩阵并输出 `expected_count`；`collect-telemetry-assets` 校验实际收集到的包数量与 `expected_count` 一致，避免静默漏收。
+- 移除 `workflow_dispatch` 的 `adapter_manifest_sha256` 输入项（总入参降至 9 个），仅需填 `adapter_release` 版本标签；`prepare_telemetry_release.py` 将 `--manifest-sha256` 改为可选，未传时以实际下载的 `release-manifest.json` 摘要校验 `SHA256SUMS.txt`、资产哈希、版本标签与工具归档布局。
 

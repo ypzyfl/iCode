@@ -144,6 +144,8 @@ def test_workflow_dispatch_inputs_use_six_default_true_checkboxes():
     inputs = data["on"]["workflow_dispatch"]["inputs"]
     assert len(inputs) <= 10, f"GitHub Actions allows at most 10 workflow_dispatch inputs, got {len(inputs)}"
     assert "platform" not in inputs
+    assert "adapter_manifest_sha256" not in inputs
+    assert "adapter_release" in inputs
     for input_name, _, _ in _TARGET_INPUTS:
         spec = inputs[input_name]
         assert spec["type"] == "boolean"

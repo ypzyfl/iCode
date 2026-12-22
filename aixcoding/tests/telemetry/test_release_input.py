@@ -51,6 +51,22 @@ def test_release_tools_are_extracted_after_validating_pinned_inputs(tmp_path):
     assert json.loads((tmp_path / "provenance.json").read_text())["tag"] == "v0.1.0a4"
 
 
+def test_release_tools_are_extracted_by_tag_without_external_manifest_sha256(tmp_path):
+    fixture_release(tmp_path)
+    result = release.prepare(tmp_path, "v0.1.0a4")
+    assert result["commit"] == "a" * 40
+    assert (tmp_path / "prepare_distribution.py").read_bytes() == b"fixture\n"
+    assert json.loads((tmp_path / "provenance.json").read_text())["tag"] == "v0.1.0a4"
+
+
+def test_tag_only_validation_still_rejects_tampered_wheel(tmp_path):
+    fixture_release(tmp_path)
+    (tmp_path / "aixcoding_icode_instrumentation-0.1.0a4-py3-none-any.whl").write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        release.prepare(tmp_path, "v0.1.0a4")
+    assert not (tmp_path / "prepare_distribution.py").exists()
+
+
 @pytest.mark.parametrize("corruption", ["manifest", "wheel", "tag", "checksums"])
 def test_invalid_release_is_rejected_before_tool_extraction(tmp_path, corruption):
     digest = fixture_release(tmp_path)

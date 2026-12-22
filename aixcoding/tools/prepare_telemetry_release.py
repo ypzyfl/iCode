@@ -15,12 +15,14 @@ TOOL_MEMBERS = frozenset(
 )
 
 
-def read_manifest(directory: Path, tag: str, expected_digest: str) -> dict:
+def read_manifest(directory: Path, tag: str, expected_digest: str | None = None) -> dict:
     path = directory / "release-manifest.json"
-    if re.fullmatch(r"[0-9a-f]{64}", expected_digest) is None:
-        raise ValueError("manifest digest must be a full SHA256 value")
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected_digest:
-        raise ValueError("release manifest digest mismatch")
+    actual_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if expected_digest is not None:
+        if re.fullmatch(r"[0-9a-f]{64}", expected_digest) is None:
+            raise ValueError("manifest digest must be a full SHA256 value")
+        if actual_digest != expected_digest:
+            raise ValueError("release manifest digest mismatch")
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if manifest["schema_version"] != 1 or manifest["tool_contract_version"] != 1:
         raise ValueError("unsupported release contract")
@@ -43,9 +45,10 @@ def read_manifest(directory: Path, tag: str, expected_digest: str) -> dict:
     return manifest
 
 
-def prepare(directory: Path, tag: str, expected_digest: str) -> dict:
+def prepare(directory: Path, tag: str, expected_digest: str | None = None) -> dict:
     manifest = read_manifest(directory, tag, expected_digest)
-    sums = {**manifest["files"], "release-manifest.json": expected_digest}
+    manifest_digest = expected_digest or hashlib.sha256((directory / "release-manifest.json").read_bytes()).hexdigest()
+    sums = {**manifest["files"], "release-manifest.json": manifest_digest}
     expected_sums = "".join(f"{checksum}  {name}\n" for name, checksum in sorted(sums.items()))
     if (directory / "SHA256SUMS.txt").read_text(encoding="utf-8") != expected_sums:
         raise ValueError("release checksums differ from pinned manifest")
@@ -71,7 +74,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--tag", required=True)
-    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--manifest-sha256", default=None)
     parser.add_argument("--manifest-only", action="store_true")
     args = parser.parse_args()
     operation = read_manifest if args.manifest_only else prepare
