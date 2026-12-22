@@ -31,8 +31,10 @@ import shutil
 import stat
 import threading
 import time
+import uuid
 import zipfile
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -53,7 +55,7 @@ from chrys.service.aixcoding.update import (
 )
 from chrys.service.aixcoding.update.state import mark_skipped
 
-from .dialog import CONFIRM, SKIP, UpdateConfirmDialog, UpdateReadyDialog
+from .dialog import CONFIRM, SKIP, UpdateConfirmDialog, UpdateDownloadDialog, UpdateReadyDialog
 from .runner import start_update_and_exit
 
 if TYPE_CHECKING:
@@ -82,6 +84,11 @@ _POLL_SECONDS = 0.25
 #: keeps working) on a daemon thread that is simply abandoned at exit.
 _DOWNLOAD_CONNECT_TIMEOUT = 15.0
 _DOWNLOAD_READ_TIMEOUT = 60.0
+_DOWNLOAD_MAX_ATTEMPTS = 3
+_DOWNLOAD_RETRY_DELAYS = (1.0, 2.0)
+_RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+_PROGRESS_MIN_BYTES = 256 * 1024
+_PROGRESS_MIN_INTERVAL = 0.1
 
 _LAUNCH_FAILED_NOTICE = "自动更新未能启动，请稍后重试或手动更新。"
 
@@ -106,10 +113,20 @@ _WINDOWS_DEVICE_NAMES = frozenset(
 )
 _DOWNLOAD_START_NOTICE = "正在下载新版本 v{version}…"
 _DOWNLOAD_FAILED_NOTICE = "新版本下载失败，本次不更新，将在下次启动时重试。"
+_DOWNLOAD_FAILED_WITH_REASON_NOTICE = "新版本下载失败（{reason}），本次不更新，将在下次启动时重试。"
 _NO_PACKAGE_NOTICE = "暂时无法获取更新包，本次不更新，将在下次启动时重试。"
 
 UPDATES_DIR_NAME = "updates"
 _PACKAGE_META_NAME = "package.json"
+
+
+@dataclass(frozen=True, slots=True)
+class _DownloadOutcome:
+    """Result of one download+validate+unpack attempt."""
+
+    installer: Path | None = None
+    reason: str = ""
+    cancelled: bool = False
 
 
 def start_internal_update_flow(app: ChrysApp, screen: MainScreen) -> asyncio.Task[None]:
@@ -256,6 +273,21 @@ async def _ask_ready(app: ChrysApp, update: AppUpdate) -> str | None:
     return await answered
 
 
+async def _open_download_dialog(
+    app: ChrysApp,
+    update: AppUpdate,
+    *,
+    on_cancel: Callable[[], None],
+    on_retry: Callable[[], None],
+    on_result: Callable[[str], None],
+) -> UpdateDownloadDialog | None:
+    """Push the live download-progress dialog onto the TUI."""
+    await _wait_for_startup_window(app)
+    dialog = UpdateDownloadDialog(update, on_result, on_cancel=on_cancel, on_retry=on_retry)
+    app.push_screen(dialog)
+    return dialog
+
+
 async def _run_flow(app: ChrysApp, screen: MainScreen) -> None:
     try:
         await _flow(app, screen)
@@ -339,14 +371,88 @@ async def _flow(app: ChrysApp, screen: MainScreen) -> None:
     _start_update(app, config_dir, package_path, update.version)
 
 
+async def _acquire_package(app: ChrysApp, config_dir, update: AppUpdate) -> Path | None:
+    """Download with live dialog progress, cancel support, and in-place retry."""
+    loop = asyncio.get_running_loop()
+    retry_requested = asyncio.Event()
+    dismissed: asyncio.Future[str] = loop.create_future()
+    cancel_event = threading.Event()
+
+    def on_cancel() -> None:
+        cancel_event.set()
+
+    def on_retry() -> None:
+        retry_requested.set()
+
+    def on_result(answer: str) -> None:
+        if not dismissed.done():
+            dismissed.set_result(answer)
+
+    dialog = await _open_download_dialog(
+        app,
+        update,
+        on_cancel=on_cancel,
+        on_retry=on_retry,
+        on_result=on_result,
+    )
+    if dialog is None:
+        _notify(app, _DOWNLOAD_START_NOTICE.format(version=update.version))
+
+    while True:
+        cancel_event = threading.Event()
+        retry_requested.clear()
+
+        def on_progress(downloaded: int, total: int | None) -> None:
+            if dialog is not None and not dismissed.done():
+                with contextlib.suppress(Exception):
+                    dialog.update_progress(downloaded, total)
+
+        def on_unpacking() -> None:
+            if dialog is not None and not dismissed.done():
+                with contextlib.suppress(Exception):
+                    dialog.set_unpacking()
+
+        outcome = await _download_in_background(
+            config_dir,
+            update,
+            on_progress=on_progress,
+            on_unpacking=on_unpacking,
+            cancel_event=cancel_event,
+        )
+        if outcome.cancelled or dismissed.done():
+            return None
+        if outcome.installer is not None:
+            if dialog is not None:
+                with contextlib.suppress(Exception):
+                    dialog.close_ready()
+            return outcome.installer
+        if dialog is None:
+            notice = (
+                _DOWNLOAD_FAILED_WITH_REASON_NOTICE.format(reason=outcome.reason)
+                if outcome.reason
+                else _DOWNLOAD_FAILED_NOTICE
+            )
+            _notify(app, notice)
+            return None
+        with contextlib.suppress(Exception):
+            dialog.show_error(outcome.reason)
+        retry_task = asyncio.create_task(retry_requested.wait())
+        done, _pending = await asyncio.wait({dismissed, retry_task}, return_when=asyncio.FIRST_COMPLETED)
+        if retry_task not in done:
+            retry_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await retry_task
+            return None
+        if dismissed.done():
+            return None
+
+
 async def _confirm_update(app: ChrysApp, config_dir, update: AppUpdate) -> Path | None:
     """Get the installer on disk, then show the ready dialog; None stops the flow.
 
     The single install path (design revision 21, package shape revision 34): a
     same-version zip already downloaded, verified and unpacked is reused;
     otherwise the manifest URL is downloaded, verified and unpacked now.
-    Download failures notify and stop — no dialog, and the next start simply
-    retries (revision 32 retired the failure tally that used to count them).
     There is no content-digest step: the frozen contract's ``artifact`` carries
     none (design revision 24).
     """
@@ -362,10 +468,8 @@ async def _confirm_update(app: ChrysApp, config_dir, update: AppUpdate) -> Path 
             _notify(app, _NO_PACKAGE_NOTICE)
             _detail_log.log(_DETAIL_LEVEL, "无下载地址且无可用本地包，跳过更新。")
             return None
-        _notify(app, _DOWNLOAD_START_NOTICE.format(version=update.version))
-        installer_path = await _download_in_background(config_dir, update)
+        installer_path = await _acquire_package(app, config_dir, update)
         if installer_path is None:
-            _notify(app, _DOWNLOAD_FAILED_NOTICE)
             return None
         _write_package_meta(config_dir, update, installer_path)
     answer = await _ask_ready(app, update)
@@ -398,6 +502,11 @@ def _safe_url_basename(url: str) -> str:
         or _is_windows_device_name(name)
     ):
         return f"aixcoding-update-package{_PACKAGE_SUFFIX}"
+    # Extensionless API/presigned download URLs (e.g. /download?id=123) still
+    # deliver a release zip; normalize the local filename so validation checks
+    # the actual archive instead of rejecting a missing URL suffix.
+    if not Path(name).suffix:
+        return f"{name}{_PACKAGE_SUFFIX}"
     return name
 
 
@@ -561,13 +670,14 @@ def _unpack_installer(package: Path, directory: Path) -> Path | None:
     """Extract the release zip under ``unpacked/`` and return the installer inside.
 
     Runs on the download thread (never on the event loop): the archive can be
-    tens of MB.  The unpacked tree is rebuilt from scratch each time, symlink
-    members are refused, and the first installer member (shallowest path, so a
-    deterministic pick) becomes the launch target.  None on any failure — the
-    caller reports the download as failed and retries on the next start.
+    tens of MB.  Extracts into a per-process staging directory before swapping
+    into ``unpacked/`` so concurrent TUI windows do not corrupt each other.
+    Symlink members are refused, and the first installer member (shallowest
+    path, so a deterministic pick) becomes the launch target.
     """
     root = directory / _UNPACKED_DIR_NAME
-    shutil.rmtree(root, ignore_errors=True)
+    staging = directory / f".{_UNPACKED_DIR_NAME}.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    shutil.rmtree(staging, ignore_errors=True)
     try:
         with zipfile.ZipFile(package) as archive:
             members = [info for info in archive.infolist() if not info.is_dir()]
@@ -576,87 +686,252 @@ def _unpack_installer(package: Path, directory: Path) -> Path | None:
                 relative = _safe_member_path(info.filename)
                 if relative is None or stat.S_ISLNK(info.external_attr >> 16):
                     raise ValueError(f"unsafe member: {info.filename!r}")
-                destination = root / relative
+                destination = staging / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(info) as source, destination.open("wb") as sink:
                     shutil.copyfileobj(source, sink)
                 if _is_installer_member(info.filename):
-                    installers.append(destination)
+                    installers.append(relative)
+        if not installers:
+            shutil.rmtree(staging, ignore_errors=True)
+            return None
+        chosen = min(installers, key=lambda path: (len(path.parts), str(path)))
+        shutil.rmtree(root, ignore_errors=True)
+        staging.replace(root)
+        return root / chosen
     except OSError, ValueError, zipfile.BadZipFile:
-        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(staging, ignore_errors=True)
         return None
-    if not installers:
-        shutil.rmtree(root, ignore_errors=True)
+
+
+def _log_download_failure(
+    reason: str,
+    detail_message: str,
+    *detail_args: object,
+    exc_info: bool = False,
+) -> None:
+    """Double-write the user-facing failure reason; keep technical details on detail only."""
+    _log.warning("新版本下载失败（%s），本次不更新。", reason)
+    _detail_log.log(_DETAIL_LEVEL, "新版本下载失败（%s），本次不更新。", reason)
+    _detail_log.log(_DETAIL_LEVEL, detail_message, *detail_args, exc_info=exc_info)
+
+
+def _parse_total_bytes(response: object, *, resuming: bool) -> int | None:
+    """Best-effort total size from Content-Range (206) or Content-Length (200)."""
+    headers = getattr(response, "headers", None)
+    if not isinstance(headers, Mapping):
         return None
-    return min(installers, key=lambda path: (len(path.relative_to(root).parts), str(path)))
+    if resuming:
+        content_range = headers.get("content-range")
+        if isinstance(content_range, str) and "/" in content_range:
+            tail = content_range.rsplit("/", 1)[-1].strip()
+            if tail.isdigit():
+                return int(tail)
+    content_length = headers.get("content-length")
+    if isinstance(content_length, str) and content_length.strip().isdigit():
+        return int(content_length.strip())
+    return None
+
+
+def _wait_retry_delay(delay: float, cancel_event: threading.Event | None) -> bool:
+    """Sleep ``delay`` seconds; returns True if cancelled while waiting."""
+    if cancel_event is not None:
+        return cancel_event.wait(delay)
+    time.sleep(delay)
+    return False
+
+
+def _download_package_with_outcome(
+    url: str,
+    directory: Path,
+    *,
+    on_progress: Callable[[int, int | None], None] | None = None,
+    on_unpacking: Callable[[], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> _DownloadOutcome:
+    """Download the release zip with retry/resume, validate, and unpack it."""
+    name = _safe_url_basename(url)
+    target = directory / name
+    partial = directory / f"{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part"
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        _log_download_failure("无法创建下载目录", "无法创建更新下载目录 %s：%s", directory, exc, exc_info=True)
+        return _DownloadOutcome(reason="无法创建下载目录")
+
+    timeout = httpx.Timeout(
+        _DOWNLOAD_CONNECT_TIMEOUT,
+        read=_DOWNLOAD_READ_TIMEOUT,
+        write=_DOWNLOAD_READ_TIMEOUT,
+        pool=_DOWNLOAD_CONNECT_TIMEOUT,
+    )
+
+    for attempt in range(1, _DOWNLOAD_MAX_ATTEMPTS + 1):
+        if cancel_event is not None and cancel_event.is_set():
+            with contextlib.suppress(OSError):
+                partial.unlink(missing_ok=True)
+            return _DownloadOutcome(cancelled=True)
+        try:
+            existing = partial.stat().st_size if partial.is_file() else 0
+            headers = {"Range": f"bytes={existing}-"} if existing > 0 else {}
+            with (
+                httpx.Client(timeout=timeout, trust_env=False, follow_redirects=True) as client,
+                client.stream("GET", url, headers=headers) as response,
+            ):
+                status = getattr(response, "status_code", 200)
+                if status == 416 and existing > 0 and attempt < _DOWNLOAD_MAX_ATTEMPTS:
+                    with contextlib.suppress(OSError):
+                        partial.unlink(missing_ok=True)
+                    _detail_log.log(_DETAIL_LEVEL, "断点续传范围无效（HTTP 416），将从头重试：%s", url)
+                    continue
+                if status in _RETRYABLE_STATUS_CODES and attempt < _DOWNLOAD_MAX_ATTEMPTS:
+                    delay = _DOWNLOAD_RETRY_DELAYS[min(attempt - 1, len(_DOWNLOAD_RETRY_DELAYS) - 1)]
+                    _detail_log.log(
+                        _DETAIL_LEVEL,
+                        "更新包下载收到 HTTP %s（第 %d/%d 次），%.1fs 后重试：%s",
+                        status,
+                        attempt,
+                        _DOWNLOAD_MAX_ATTEMPTS,
+                        delay,
+                        url,
+                    )
+                    if _wait_retry_delay(delay, cancel_event):
+                        with contextlib.suppress(OSError):
+                            partial.unlink(missing_ok=True)
+                        return _DownloadOutcome(cancelled=True)
+                    continue
+                response.raise_for_status()
+                resuming = existing > 0 and status == 206
+                downloaded = existing if resuming else 0
+                total = _parse_total_bytes(response, resuming=resuming)
+                last_reported = downloaded
+                last_report_at = time.monotonic()
+                if on_progress is not None:
+                    on_progress(downloaded, total)
+                mode = "ab" if resuming else "wb"
+                with partial.open(mode) as sink:
+                    for chunk in response.iter_bytes():
+                        if cancel_event is not None and cancel_event.is_set():
+                            with contextlib.suppress(OSError):
+                                partial.unlink(missing_ok=True)
+                            return _DownloadOutcome(cancelled=True)
+                        sink.write(chunk)
+                        downloaded += len(chunk)
+                        if on_progress is not None:
+                            now = time.monotonic()
+                            if (
+                                downloaded - last_reported >= _PROGRESS_MIN_BYTES
+                                or now - last_report_at >= _PROGRESS_MIN_INTERVAL
+                            ):
+                                on_progress(downloaded, total)
+                                last_reported = downloaded
+                                last_report_at = now
+                if on_progress is not None and downloaded != last_reported:
+                    on_progress(downloaded, total)
+            break
+        except httpx.HTTPStatusError as exc:
+            with contextlib.suppress(OSError):
+                partial.unlink(missing_ok=True)
+            reason = f"服务器返回 HTTP {exc.response.status_code}"
+            _log_download_failure(reason, "新版本下载失败（HTTP %s）：%s", exc.response.status_code, url, exc_info=True)
+            return _DownloadOutcome(reason=reason)
+        except (httpx.TimeoutException, httpx.TransportError, OSError) as exc:
+            if attempt < _DOWNLOAD_MAX_ATTEMPTS:
+                delay = _DOWNLOAD_RETRY_DELAYS[min(attempt - 1, len(_DOWNLOAD_RETRY_DELAYS) - 1)]
+                _detail_log.log(
+                    _DETAIL_LEVEL,
+                    "新版本下载中断（第 %d/%d 次，%s: %s），%.1fs 后重试：%s",
+                    attempt,
+                    _DOWNLOAD_MAX_ATTEMPTS,
+                    type(exc).__name__,
+                    exc,
+                    delay,
+                    url,
+                )
+                if _wait_retry_delay(delay, cancel_event):
+                    with contextlib.suppress(OSError):
+                        partial.unlink(missing_ok=True)
+                    return _DownloadOutcome(cancelled=True)
+                continue
+            with contextlib.suppress(OSError):
+                partial.unlink(missing_ok=True)
+            if isinstance(exc, httpx.TimeoutException):
+                reason = "下载超时"
+            elif isinstance(exc, httpx.TransportError):
+                reason = "网络连接中断"
+            else:
+                reason = "文件写入失败"
+            _log_download_failure(reason, "新版本下载失败（%s）：%s", type(exc).__name__, url, exc_info=True)
+            return _DownloadOutcome(reason=reason)
+        except Exception as exc:
+            with contextlib.suppress(OSError):
+                partial.unlink(missing_ok=True)
+            _log_download_failure("下载异常", "新版本下载失败（%s）：%s", type(exc).__name__, url, exc_info=True)
+            return _DownloadOutcome(reason="下载异常")
+
+    try:
+        partial.replace(target)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            partial.unlink(missing_ok=True)
+        _log_download_failure("文件写入失败", "新版本安装包落盘失败：%s（%s）", exc, target, exc_info=True)
+        return _DownloadOutcome(reason="文件写入失败")
+
+    problem = _package_problem(target)
+    if problem is not None:
+        _log_download_failure("安装包校验失败", "新版本安装包校验失败：%s（url=%s）", problem, url)
+        with contextlib.suppress(OSError):
+            target.unlink(missing_ok=True)
+        return _DownloadOutcome(reason="安装包校验失败")
+
+    if on_unpacking is not None:
+        on_unpacking()
+    installer = _unpack_installer(target, directory)
+    if installer is None:
+        _log_download_failure("安装包解压失败", "新版本安装包解压失败：%s（url=%s）", target, url)
+        return _DownloadOutcome(reason="安装包解压失败")
+    return _DownloadOutcome(installer=installer)
 
 
 def _download_package(url: str, directory: Path) -> Path | None:
-    """Download the release zip, unpack it, and return the installer inside.
-
-    Runs on a daemon thread (upstream's ``_fetch_in_background`` pattern —
-    a hanging connection cannot be cancelled, so the thread is simply left
-    behind at exit).  The body lands in a ``.part`` sibling and is renamed
-    only on completion, so a killed download never leaves a usable package.
-    A completed zip must pass ``_package_problem`` (suffix, size, magic, an
-    installer member) and unpack cleanly (revision 34: every platform now
-    ships a zip around the installer), otherwise nothing is handed on.
-    ``trust_env=False`` like every aixcoding client: the intranet endpoint
-    is reached directly, untouched by local proxy variables.
-    """
-    name = _safe_url_basename(url)
-    target = directory / name
-    partial = directory / f"{name}.part"
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-        timeout = httpx.Timeout(
-            _DOWNLOAD_CONNECT_TIMEOUT,
-            read=_DOWNLOAD_READ_TIMEOUT,
-            write=_DOWNLOAD_READ_TIMEOUT,
-            pool=_DOWNLOAD_CONNECT_TIMEOUT,
-        )
-        with (
-            httpx.Client(timeout=timeout, trust_env=False, follow_redirects=True) as client,
-            client.stream("GET", url) as response,
-        ):
-            response.raise_for_status()
-            with partial.open("wb") as sink:
-                for chunk in response.iter_bytes():
-                    sink.write(chunk)
-        partial.replace(target)
-        problem = _package_problem(target)
-        if problem is not None:
-            _detail_log.log(_DETAIL_LEVEL, "新版本安装包校验失败：%s（url=%s）", problem, url)
-            with contextlib.suppress(OSError):
-                target.unlink(missing_ok=True)
-            return None
-        installer = _unpack_installer(target, directory)
-        if installer is None:
-            _detail_log.log(_DETAIL_LEVEL, "新版本安装包解压失败：%s（url=%s）", target, url)
-            return None
-        return installer
-    except Exception:
-        _detail_log.log(_DETAIL_LEVEL, "新版本下载失败：%s", url, exc_info=True)
-        with contextlib.suppress(OSError):
-            partial.unlink(missing_ok=True)
-        return None
+    """Download the release zip, unpack it, and return the installer inside."""
+    return _download_package_with_outcome(url, directory).installer
 
 
-async def _download_in_background(config_dir, update: AppUpdate) -> Path | None:
-    """``_download_package`` on a daemon thread of its own — zip, check, unpack.
-
-    The result is the INSTALLER inside the zip (revision 34), not the archive:
-    the unpack step costs the same thread, never the event loop.
-    """
+async def _download_in_background(
+    config_dir,
+    update: AppUpdate,
+    *,
+    on_progress: Callable[[int, int | None], None] | None = None,
+    on_unpacking: Callable[[], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> _DownloadOutcome:
+    """``_download_package_with_outcome`` on a daemon thread of its own — zip, check, unpack."""
     loop = asyncio.get_running_loop()
-    answer: asyncio.Future[Path | None] = loop.create_future()
+    answer: asyncio.Future[_DownloadOutcome] = loop.create_future()
 
-    def deliver(result: Path | None) -> None:
+    def deliver(result: _DownloadOutcome) -> None:
         if not answer.done():
             answer.set_result(result)
 
+    def dispatch_progress(downloaded: int, total: int | None) -> None:
+        if on_progress is not None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(on_progress, downloaded, total)
+
+    def dispatch_unpacking() -> None:
+        if on_unpacking is not None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(on_unpacking)
+
     def work() -> None:
-        result = _download_package(update.download_url, _package_dir(config_dir, update.version))
+        result = _download_package_with_outcome(
+            update.download_url,
+            _package_dir(config_dir, update.version),
+            on_progress=dispatch_progress if on_progress is not None else None,
+            on_unpacking=dispatch_unpacking if on_unpacking is not None else None,
+            cancel_event=cancel_event,
+        )
         with contextlib.suppress(RuntimeError):  # the loop closed while the download ran
             loop.call_soon_threadsafe(deliver, result)
 

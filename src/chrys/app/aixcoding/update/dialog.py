@@ -40,12 +40,14 @@ _FORCE_BODY = "此版本为强制更新，更新将关闭当前窗口。"
 _UPDATE_NOW = "立即更新"
 _REMIND_LATER = "下次提醒"
 _SKIP_VERSION = "跳过此版本"
-_BUTTON_IDS = frozenset({"update-now", "update-later", "update-skip"})
+_BUTTON_IDS = frozenset({"update-now", "update-later", "update-skip", "update-cancel", "update-retry"})
 
 #: Dialog answers: CONFIRM (update now), LATER (remind on the next launch), SKIP (this version).
 CONFIRM = "confirm"
 LATER = "later"
 SKIP = "skip"
+CANCEL = "cancel"
+RETRY = "retry"
 
 
 class UpdateConfirmDialog(BaseDialog[str]):
@@ -104,10 +106,13 @@ class UpdateConfirmDialog(BaseDialog[str]):
                 buttons.append(DialogButtonSpec(_SKIP_VERSION, id="update-skip", variant="default"))
             yield DialogButtonRow(*buttons, id="update-dialog-buttons")
 
+    def _focus_initial_button(self) -> None:
+        self.query_one("#update-now", Button).focus()
+
     def on_mount(self) -> None:
         """Start the keyboard on the primary action (AUTO_FOCUS can lose the
         race when the dialog is pushed while the main screen still mounts)."""
-        self.query_one("#update-now", Button).focus()
+        self._focus_initial_button()
 
     def _on_descendant_focus(self, event: events.DescendantFocus) -> None:
         """Make the focused button visibly highlighted (design §3.3, revision 12).
@@ -142,7 +147,7 @@ class UpdateConfirmDialog(BaseDialog[str]):
 
     def action_switch_focus(self, direction: str = "right") -> None:
         """Move the focus one button left or right, wrapping (ConfirmDialog's house pattern)."""
-        buttons = list(self.query(Button))
+        buttons = [button for button in self.query(Button) if button.display]
         if not buttons:
             return
         try:
@@ -194,6 +199,108 @@ _READY_BODY = (
     "安装完成后重新打开 AIxCoding。"
 )
 _READY_CONFIRM = "退出并安装"
+
+_DOWNLOAD_TITLE = "正在下载新版本"
+_DOWNLOAD_FAILED_TITLE = "新版本下载失败"
+_DOWNLOAD_STARTING_BODY = "正在连接服务器并下载安装包…"
+_DOWNLOAD_UNPACKING_BODY = "下载完成，正在校验并解压安装包…"
+_DOWNLOAD_CANCEL = "取消"
+_DOWNLOAD_RETRY = "重试"
+_DOWNLOAD_LATER = "稍后再说"
+_MIB = 1024 * 1024
+
+
+def _format_progress(downloaded: int, total: int | None) -> str:
+    """Human-readable download progress line in MiB."""
+    done_mb = downloaded / _MIB
+    if total is not None and total > 0:
+        percent = min(100, int(downloaded * 100 / total))
+        total_mb = total / _MIB
+        return f"正在下载安装包… {percent}%（{done_mb:.1f} MB / {total_mb:.1f} MB）"
+    return f"正在下载安装包… 已下载 {done_mb:.1f} MB"
+
+
+class UpdateDownloadDialog(UpdateConfirmDialog):
+    """Live download progress dialog with cancel and in-place retry on failure."""
+
+    def __init__(
+        self,
+        update: AppUpdate,
+        on_result: Callable[[str], None],
+        *,
+        on_cancel: Callable[[], None],
+        on_retry: Callable[[], None],
+    ) -> None:
+        super().__init__(replace(update, force_upgrade=True), on_result)
+        self._on_cancel = on_cancel
+        self._on_retry = on_retry
+
+    def compose(self) -> ComposeResult:
+        with VerticalGroup(id="update-dialog-container") as container:
+            container.border_title = f"{_DOWNLOAD_TITLE}: v{self._update.version}"
+            yield Static(_DOWNLOAD_STARTING_BODY, id="update-dialog-body")
+            yield DialogButtonRow(
+                DialogButtonSpec(_DOWNLOAD_RETRY, id="update-retry", variant="default"),
+                DialogButtonSpec(_DOWNLOAD_CANCEL, id="update-cancel", variant="default"),
+                DialogButtonSpec(_DOWNLOAD_LATER, id="update-later", variant="default"),
+                id="update-dialog-buttons",
+            )
+
+    def _focus_initial_button(self) -> None:
+        self.set_downloading()
+
+    def set_downloading(self) -> None:
+        """Switch to the active-download state (progress text + cancel button)."""
+        self.query_one(
+            "#update-dialog-container", VerticalGroup
+        ).border_title = f"{_DOWNLOAD_TITLE}: v{self._update.version}"
+        self.query_one("#update-dialog-body", Static).update(_DOWNLOAD_STARTING_BODY)
+        retry_btn = self.query_one("#update-retry", Button)
+        cancel_btn = self.query_one("#update-cancel", Button)
+        later_btn = self.query_one("#update-later", Button)
+        retry_btn.display = False
+        later_btn.display = False
+        cancel_btn.display = True
+        cancel_btn.focus()
+
+    def update_progress(self, downloaded: int, total: int | None) -> None:
+        """Refresh the progress line while streaming bytes."""
+        self.query_one("#update-dialog-body", Static).update(_format_progress(downloaded, total))
+
+    def set_unpacking(self) -> None:
+        """Show the post-download validation and unpack stage."""
+        self.query_one("#update-dialog-body", Static).update(_DOWNLOAD_UNPACKING_BODY)
+
+    def show_error(self, reason: str) -> None:
+        """Show the failure reason with Retry and Later buttons."""
+        detail = f"（{reason}）" if reason else ""
+        self.query_one(
+            "#update-dialog-container", VerticalGroup
+        ).border_title = f"{_DOWNLOAD_FAILED_TITLE}: v{self._update.version}"
+        self.query_one("#update-dialog-body", Static).update(
+            f"新版本下载失败{detail}。\n请点击「{_DOWNLOAD_RETRY}」重新下载，或选择「{_DOWNLOAD_LATER}」。"
+        )
+        retry_btn = self.query_one("#update-retry", Button)
+        cancel_btn = self.query_one("#update-cancel", Button)
+        later_btn = self.query_one("#update-later", Button)
+        cancel_btn.display = False
+        retry_btn.display = True
+        later_btn.display = True
+        retry_btn.focus()
+
+    def close_ready(self) -> None:
+        """Close the dialog after the package is downloaded and unpacked."""
+        self.dismiss_when_topmost(CONFIRM)
+
+    @on(Button.Pressed, "#update-cancel")
+    def _cancel(self) -> None:
+        self._on_cancel()
+        self.dismiss_when_topmost(CANCEL)
+
+    @on(Button.Pressed, "#update-retry")
+    def _retry(self) -> None:
+        self.set_downloading()
+        self._on_retry()
 
 
 class UpdateReadyDialog(UpdateConfirmDialog):
