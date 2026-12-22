@@ -110,14 +110,18 @@ def test_resource_package_preserves_binary_and_build_facts(tmp_path, platform, c
         assert hashlib.sha256((delivered / filename).read_bytes()).hexdigest() == checksum
 
 
-_TARGET_INPUTS = (
-    ("build_linux_x86_64", "BUILD_LINUX_X86_64", "x86_64-unknown-linux-musl"),
-    ("build_linux_aarch64", "BUILD_LINUX_AARCH64", "aarch64-unknown-linux-musl"),
-    ("build_macos_aarch64", "BUILD_MACOS_AARCH64", "aarch64-apple-darwin"),
-    ("build_macos_x86_64", "BUILD_MACOS_X86_64", "x86_64-apple-darwin"),
-    ("build_windows_x86_64", "BUILD_WINDOWS_X86_64", "x86_64-pc-windows-msvc"),
-    ("build_windows_aarch64", "BUILD_WINDOWS_AARCH64", "aarch64-pc-windows-msvc"),
-)
+_PLATFORM_CHOICE_OPTIONS = [
+    "all",
+    "linux",
+    "macos",
+    "windows",
+    "linux-x86_64",
+    "linux-aarch64",
+    "macos-aarch64",
+    "macos-x86_64",
+    "windows-x86_64",
+    "windows-aarch64",
+]
 
 
 def _bash_executable() -> str:
@@ -139,59 +143,61 @@ def _parse_github_output(path: Path) -> dict[str, str]:
     return outputs
 
 
-def test_workflow_dispatch_inputs_use_six_default_true_checkboxes():
+def test_workflow_dispatch_inputs_use_single_platform_choice():
     data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     inputs = data["on"]["workflow_dispatch"]["inputs"]
     assert len(inputs) <= 10, f"GitHub Actions allows at most 10 workflow_dispatch inputs, got {len(inputs)}"
-    assert "platform" not in inputs
     assert "adapter_manifest_sha256" not in inputs
     assert "adapter_release" in inputs
-    for input_name, _, _ in _TARGET_INPUTS:
-        spec = inputs[input_name]
-        assert spec["type"] == "boolean"
-        assert spec["default"] == "true"
+    spec = inputs["platform"]
+    assert spec["type"] == "choice"
+    assert spec["default"] == "all"
+    assert spec["options"] == _PLATFORM_CHOICE_OPTIONS
 
 
 @pytest.mark.parametrize(
-    ("enabled_envs", "expected_ci_platform", "expected_targets"),
+    ("selection", "expected_ci_platform", "expected_targets"),
     [
         (
-            {env_name for _, env_name, _ in _TARGET_INPUTS},
             "all",
-            [target for _, _, target in _TARGET_INPUTS],
+            "all",
+            [
+                "x86_64-unknown-linux-musl",
+                "aarch64-unknown-linux-musl",
+                "aarch64-apple-darwin",
+                "x86_64-apple-darwin",
+                "x86_64-pc-windows-msvc",
+                "aarch64-pc-windows-msvc",
+            ],
         ),
         (
-            {"BUILD_LINUX_X86_64"},
             "linux",
-            ["x86_64-unknown-linux-musl"],
+            "linux",
+            ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"],
         ),
         (
-            {"BUILD_MACOS_AARCH64", "BUILD_MACOS_X86_64"},
+            "macos",
             "macos",
             ["aarch64-apple-darwin", "x86_64-apple-darwin"],
         ),
         (
-            {"BUILD_WINDOWS_AARCH64"},
             "windows",
-            ["aarch64-pc-windows-msvc"],
+            "windows",
+            ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"],
         ),
-        (
-            {"BUILD_LINUX_X86_64", "BUILD_WINDOWS_X86_64"},
-            "all",
-            ["x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"],
-        ),
+        ("linux-x86_64", "linux", ["x86_64-unknown-linux-musl"]),
+        ("linux-aarch64", "linux", ["aarch64-unknown-linux-musl"]),
+        ("macos-aarch64", "macos", ["aarch64-apple-darwin"]),
+        ("macos-x86_64", "macos", ["x86_64-apple-darwin"]),
+        ("windows-x86_64", "windows", ["x86_64-pc-windows-msvc"]),
+        ("windows-aarch64", "windows", ["aarch64-pc-windows-msvc"]),
     ],
 )
-def test_target_checkboxes_derive_ci_platform_and_matrix(
-    tmp_path, enabled_envs, expected_ci_platform, expected_targets
-):
+def test_platform_choice_derives_ci_platform_and_matrix(tmp_path, selection, expected_ci_platform, expected_targets):
     data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     select_step = next(step for step in data["jobs"]["resolve-source"]["steps"] if step.get("id") == "select-targets")
     filter_step = next(step for step in data["jobs"]["compute-matrix"]["steps"] if step.get("id") == "filter")
-    env = {
-        **os.environ,
-        **{env_name: ("true" if env_name in enabled_envs else "false") for _, env_name, _ in _TARGET_INPUTS},
-    }
+    env = {**os.environ, "TARGET_SELECTION": selection}
     bash = _bash_executable()
 
     select_out = tmp_path / "select.out"
@@ -220,18 +226,15 @@ def test_target_checkboxes_derive_ci_platform_and_matrix(
     matrix = json.loads(outputs["matrix"])
     assert matrix["target"] == expected_targets
     assert [item["target"] for item in matrix["include"]] == expected_targets
+    assert all("key" not in item for item in matrix["include"])
     assert int(outputs["expected_count"]) == len(expected_targets)
 
 
-def test_target_checkboxes_reject_empty_selection(tmp_path):
+def test_platform_choice_rejects_unknown_value(tmp_path):
     data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     select_step = next(step for step in data["jobs"]["resolve-source"]["steps"] if step.get("id") == "select-targets")
     filter_step = next(step for step in data["jobs"]["compute-matrix"]["steps"] if step.get("id") == "filter")
-    env = {
-        **os.environ,
-        **{env_name: "false" for _, env_name, _ in _TARGET_INPUTS},
-        "GITHUB_OUTPUT": str(tmp_path / "out"),
-    }
+    env = {**os.environ, "TARGET_SELECTION": "solaris-sparc", "GITHUB_OUTPUT": str(tmp_path / "out")}
     bash = _bash_executable()
     for step in (select_step, filter_step):
         result = subprocess.run(
@@ -242,7 +245,7 @@ def test_target_checkboxes_reject_empty_selection(tmp_path):
             check=False,
         )
         assert result.returncode != 0
-        assert "At least one build target checkbox must be selected." in result.stdout
+        assert "Unsupported platform target: solaris-sparc" in result.stdout
 
 
 def test_collector_enforces_expected_package_count(tmp_path):

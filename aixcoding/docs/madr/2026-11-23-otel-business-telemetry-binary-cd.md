@@ -44,9 +44,9 @@
 - 将已校验的 `telemetry-wheel` 保留期改为 14 天，与最终验收资源包一致，避免仅重跑失败作业时复用已过期的成功输入。固定 Release、manifest 校验、只读凭据和所有 CI/smoke 门禁保持不变。
 - 本次从头发起新的固定源码/固定 a6 输入构建，不将保留期修复视为二进制验收通过。仍需六个平台的实际制品 smoke 和最终收集全部成功。
 
-## 2026-12-22 六包勾选框与前置检查联动
+## 2026-12-22 单下拉框目标选择与去掉手动 SHA256 输入
 
-- 将 `workflow_dispatch` 的 `platform` 单选框替换为 6 个默认全选的 `boolean` 勾选框（`build_linux_x86_64`、`build_linux_aarch64`、`build_macos_aarch64`、`build_macos_x86_64`、`build_windows_x86_64`、`build_windows_aarch64`，总入参 10 个，符合 GitHub Actions 上限），支持按包粒度取消不需要的产物。
-- 联动检查保持不新增上游 `ci.yml` 改动：`resolve-source` 前置校验至少勾选 1 个目标，并按所选 OS 家族推导 `ci_platform`（单 OS 家族传对应单平台，跨多 OS 家族保守传 `all`）；`compute-matrix` 按 6 个勾选框过滤构建矩阵并输出 `expected_count`；`collect-telemetry-assets` 校验实际收集到的包数量与 `expected_count` 一致，避免静默漏收。
-- 移除 `workflow_dispatch` 的 `adapter_manifest_sha256` 输入项（总入参降至 9 个），仅需填 `adapter_release` 版本标签；`prepare_telemetry_release.py` 将 `--manifest-sha256` 改为可选，未传时以实际下载的 `release-manifest.json` 摘要校验 `SHA256SUMS.txt`、资产哈希、版本标签与工具归档布局。
+- 因 GitHub Actions `workflow_dispatch` 不支持多选下拉框且 6 个独立 checkbox 过占界面空间，将构建目标收拢为单个 `platform` `choice` 下拉框（10 项：`all`、`linux`、`macos`、`windows` 及 6 个单包预设，默认 `all`），总入参精简为 4 个。
+- 联动检查保持不新增上游 `ci.yml` 改动：`resolve-source` 校验所选目标并推导 `ci_platform`（单 OS 或单包均映射至对应单平台 CI，`all` 跑全平台）；`compute-matrix` 按所选项过滤矩阵并输出 `expected_count`（6/2/1）；`collect-telemetry-assets` 校验实际收集到的包数量与 `expected_count` 一致，避免静默漏收。
+- 移除 `workflow_dispatch` 的 `adapter_manifest_sha256` 输入项，仅需填 `adapter_release` 版本标签；`prepare_telemetry_release.py` 将 `--manifest-sha256` 改为可选，未传时以实际下载的 `release-manifest.json` 摘要校验 `SHA256SUMS.txt`、资产哈希、版本标签与工具归档布局。
 

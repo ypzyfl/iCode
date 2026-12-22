@@ -1,5 +1,5 @@
 name: AIxCoding OTel business telemetry CD
-run-name: "OTel business telemetry CD — ${{ inputs.ref || 'main_aixcoding_cli' }}"
+run-name: "OTel business telemetry CD — ${{ inputs.ref || 'main_aixcoding_cli' }} (${{ inputs.platform || 'all' }})"
 
 # Manually dispatched variant derived from cd.yml; original release dispatch stays unchanged.
 # This workflow collects validation resource packages without publishing PyPI or a release.
@@ -10,30 +10,21 @@ on:
         description: 'Branch or commit to build (default: main_aixcoding_cli)'
         type: string
         default: main_aixcoding_cli
-      build_linux_x86_64:
-        description: 'Build linux-x86_64 (aixcoding-cli-linux-x86_64)'
-        type: boolean
-        default: true
-      build_linux_aarch64:
-        description: 'Build linux-aarch64 (aixcoding-cli-linux-aarch64)'
-        type: boolean
-        default: true
-      build_macos_aarch64:
-        description: 'Build macos-aarch64 (aixcoding-cli-macos-aarch64)'
-        type: boolean
-        default: true
-      build_macos_x86_64:
-        description: 'Build macos-x86_64 (aixcoding-cli-macos-x86_64)'
-        type: boolean
-        default: true
-      build_windows_x86_64:
-        description: 'Build windows-x86_64 (aixcoding-cli-windows-x86_64.exe)'
-        type: boolean
-        default: true
-      build_windows_aarch64:
-        description: 'Build windows-aarch64 (aixcoding-cli-windows-aarch64.exe)'
-        type: boolean
-        default: true
+      platform:
+        description: '构建目标平台或单个安装包（默认：all）'
+        type: choice
+        default: all
+        options:
+          - all
+          - linux
+          - macos
+          - windows
+          - linux-x86_64
+          - linux-aarch64
+          - macos-aarch64
+          - macos-x86_64
+          - windows-x86_64
+          - windows-aarch64
       adapter_release:
         description: '埋点伴随包 Release 标签（如 v0.1.0a8）'
         type: string
@@ -67,54 +58,29 @@ jobs:
       ci_platform: ${{ steps.select-targets.outputs.ci_platform }}
     steps:
       - id: select-targets
-        name: Validate selected targets and derive CI platform
+        name: Validate selected target and derive CI platform
         shell: bash
         env:
-          BUILD_LINUX_X86_64: ${{ inputs.build_linux_x86_64 }}
-          BUILD_LINUX_AARCH64: ${{ inputs.build_linux_aarch64 }}
-          BUILD_MACOS_AARCH64: ${{ inputs.build_macos_aarch64 }}
-          BUILD_MACOS_X86_64: ${{ inputs.build_macos_x86_64 }}
-          BUILD_WINDOWS_X86_64: ${{ inputs.build_windows_x86_64 }}
-          BUILD_WINDOWS_AARCH64: ${{ inputs.build_windows_aarch64 }}
+          TARGET_SELECTION: ${{ inputs.platform || 'all' }}
         run: |
-          platforms=()
-          selected_count=0
-          if [ "${BUILD_LINUX_X86_64:-true}" = "true" ]; then
-            selected_count=$((selected_count + 1))
-          fi
-          if [ "${BUILD_LINUX_AARCH64:-true}" = "true" ]; then
-            selected_count=$((selected_count + 1))
-          fi
-          if [ "${BUILD_LINUX_X86_64:-true}" = "true" ] || [ "${BUILD_LINUX_AARCH64:-true}" = "true" ]; then
-            platforms+=("linux")
-          fi
-          if [ "${BUILD_MACOS_AARCH64:-true}" = "true" ]; then
-            selected_count=$((selected_count + 1))
-          fi
-          if [ "${BUILD_MACOS_X86_64:-true}" = "true" ]; then
-            selected_count=$((selected_count + 1))
-          fi
-          if [ "${BUILD_MACOS_AARCH64:-true}" = "true" ] || [ "${BUILD_MACOS_X86_64:-true}" = "true" ]; then
-            platforms+=("macos")
-          fi
-          if [ "${BUILD_WINDOWS_X86_64:-true}" = "true" ]; then
-            selected_count=$((selected_count + 1))
-          fi
-          if [ "${BUILD_WINDOWS_AARCH64:-true}" = "true" ]; then
-            selected_count=$((selected_count + 1))
-          fi
-          if [ "${BUILD_WINDOWS_X86_64:-true}" = "true" ] || [ "${BUILD_WINDOWS_AARCH64:-true}" = "true" ]; then
-            platforms+=("windows")
-          fi
-          if [ "$selected_count" -eq 0 ]; then
-            echo "::error::At least one build target checkbox must be selected."
-            exit 1
-          fi
-          if [ "${#platforms[@]}" -eq 1 ]; then
-            ci_platform="${platforms[0]}"
-          else
-            ci_platform="all"
-          fi
+          case "$TARGET_SELECTION" in
+            all)
+              ci_platform="all"
+              ;;
+            linux|linux-x86_64|linux-aarch64)
+              ci_platform="linux"
+              ;;
+            macos|macos-aarch64|macos-x86_64)
+              ci_platform="macos"
+              ;;
+            windows|windows-x86_64|windows-aarch64)
+              ci_platform="windows"
+              ;;
+            *)
+              echo "::error::Unsupported platform target: ${TARGET_SELECTION}"
+              exit 1
+              ;;
+          esac
           echo "ci_platform=${ci_platform}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -234,7 +200,7 @@ jobs:
           name: wheel
           path: dist/*.whl
 
-  # ── Compute build matrix (filter by target checkboxes) ──────────────
+  # ── Compute build matrix (filter by platform choice) ────────────────
   compute-matrix:
     name: Compute build matrix
     runs-on: ubuntu-latest
@@ -246,12 +212,7 @@ jobs:
       - id: filter
         shell: bash
         env:
-          BUILD_LINUX_X86_64: ${{ inputs.build_linux_x86_64 }}
-          BUILD_LINUX_AARCH64: ${{ inputs.build_linux_aarch64 }}
-          BUILD_MACOS_AARCH64: ${{ inputs.build_macos_aarch64 }}
-          BUILD_MACOS_X86_64: ${{ inputs.build_macos_x86_64 }}
-          BUILD_WINDOWS_X86_64: ${{ inputs.build_windows_x86_64 }}
-          BUILD_WINDOWS_AARCH64: ${{ inputs.build_windows_aarch64 }}
+          TARGET_SELECTION: ${{ inputs.platform || 'all' }}
         run: |
           # The macOS x86_64 leg runs on a native Intel runner rather than
           # cross-compiling from arm64: the offline flavor has to pip-install
@@ -259,41 +220,34 @@ jobs:
           # Windows on Arm builds natively on windows-11-arm for the same reason.
           # Inherited CD release command naming
           all_targets='[
-            {"target":"x86_64-unknown-linux-musl","os":"ubuntu-latest","artifact":"aixcoding-cli-linux-x86_64","platform":"linux"},
-            {"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm","artifact":"aixcoding-cli-linux-aarch64","platform":"linux","glibc_floor":"2.18"},
-            {"target":"aarch64-apple-darwin","os":"macos-latest","artifact":"aixcoding-cli-macos-aarch64","platform":"macos"},
-            {"target":"x86_64-apple-darwin","os":"macos-15-intel","artifact":"aixcoding-cli-macos-x86_64","platform":"macos"},
-            {"target":"x86_64-pc-windows-msvc","os":"windows-latest","artifact":"aixcoding-cli-windows-x86_64.exe","platform":"windows"},
-            {"target":"aarch64-pc-windows-msvc","os":"windows-11-arm","artifact":"aixcoding-cli-windows-aarch64.exe","platform":"windows"}
+            {"key":"linux-x86_64","target":"x86_64-unknown-linux-musl","os":"ubuntu-latest","artifact":"aixcoding-cli-linux-x86_64","platform":"linux"},
+            {"key":"linux-aarch64","target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm","artifact":"aixcoding-cli-linux-aarch64","platform":"linux","glibc_floor":"2.18"},
+            {"key":"macos-aarch64","target":"aarch64-apple-darwin","os":"macos-latest","artifact":"aixcoding-cli-macos-aarch64","platform":"macos"},
+            {"key":"macos-x86_64","target":"x86_64-apple-darwin","os":"macos-15-intel","artifact":"aixcoding-cli-macos-x86_64","platform":"macos"},
+            {"key":"windows-x86_64","target":"x86_64-pc-windows-msvc","os":"windows-latest","artifact":"aixcoding-cli-windows-x86_64.exe","platform":"windows"},
+            {"key":"windows-aarch64","target":"aarch64-pc-windows-msvc","os":"windows-11-arm","artifact":"aixcoding-cli-windows-aarch64.exe","platform":"windows"}
           ]'
-          enabled_targets=()
-          if [ "${BUILD_LINUX_X86_64:-true}" = "true" ]; then
-            enabled_targets+=("x86_64-unknown-linux-musl")
-          fi
-          if [ "${BUILD_LINUX_AARCH64:-true}" = "true" ]; then
-            enabled_targets+=("aarch64-unknown-linux-musl")
-          fi
-          if [ "${BUILD_MACOS_AARCH64:-true}" = "true" ]; then
-            enabled_targets+=("aarch64-apple-darwin")
-          fi
-          if [ "${BUILD_MACOS_X86_64:-true}" = "true" ]; then
-            enabled_targets+=("x86_64-apple-darwin")
-          fi
-          if [ "${BUILD_WINDOWS_X86_64:-true}" = "true" ]; then
-            enabled_targets+=("x86_64-pc-windows-msvc")
-          fi
-          if [ "${BUILD_WINDOWS_AARCH64:-true}" = "true" ]; then
-            enabled_targets+=("aarch64-pc-windows-msvc")
-          fi
-          if [ "${#enabled_targets[@]}" -eq 0 ]; then
-            echo "::error::At least one build target checkbox must be selected."
+          case "$TARGET_SELECTION" in
+            all)
+              filtered=$(echo "$all_targets" | jq -c '[.[] | del(.key)]')
+              ;;
+            linux|macos|windows)
+              filtered=$(echo "$all_targets" | jq -c --arg p "$TARGET_SELECTION" '[.[] | select(.platform == $p) | del(.key)]')
+              ;;
+            linux-x86_64|linux-aarch64|macos-aarch64|macos-x86_64|windows-x86_64|windows-aarch64)
+              filtered=$(echo "$all_targets" | jq -c --arg k "$TARGET_SELECTION" '[.[] | select(.key == $k) | del(.key)]')
+              ;;
+            *)
+              echo "::error::Unsupported platform target: ${TARGET_SELECTION}"
+              exit 1
+              ;;
+          esac
+          expected_count=$(echo "$filtered" | jq -r 'length')
+          if [ "$expected_count" -eq 0 ]; then
+            echo "::error::No build targets matched selection: ${TARGET_SELECTION}"
             exit 1
           fi
-          enabled_json=$(printf '%s\n' "${enabled_targets[@]}" | jq -R . | jq -sc .)
-          filtered=$(echo "$all_targets" | jq -c --argjson enabled "$enabled_json" \
-            '[.[] | select(.target as $t | $enabled | index($t) != null)]')
           targets=$(echo "$filtered" | jq -c '[.[].target]')
-          expected_count=$(echo "$filtered" | jq -r 'length')
           # "offline" bundles every dependency into the binary. The "pip" and
           # "uv" flavors install from PyPI on first run; add them here to build
           # them alongside, e.g. ["offline","pip"].
