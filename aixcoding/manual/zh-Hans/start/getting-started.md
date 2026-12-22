@@ -6,34 +6,51 @@
 
 ## 1. 安装 AIxCoding-CLI
 
-CLI 端提供以下六个安装包。安装之前，请先到下载页 `http://aicoding.s.bocsys.cn/#/homeDown/index`，根据电脑系统下载对应版本：
+AIxCoding-CLI 为 macOS、Linux 和 Windows 提供预构建的离线安装包。安装包已包含 Python 和运行依赖，无需另行安装 Python。
 
-| 平台 | 安装包 |
-|---|---|
-| Windows（x64） | `AIxCoding-cli-windows-x64-v<版本号>.exe` |
-| Windows（ARM64） | `AIxCoding-cli-windows-arm64-v<版本号>.exe` |
-| macOS（Intel） | `AIxCoding-cli-macos-x64-v<版本号>.pkg` |
-| macOS（Apple 芯片） | `AIxCoding-cli-macos-arm64-v<版本号>.pkg` |
-| 银河麒麟 / 统信（x64） | `AIxCoding-cli-linux-x64-v<版本号>.deb` |
-| 银河麒麟 / 统信（ARM64） | `AIxCoding-cli-linux-arm64-v<版本号>.deb` |
-
-### Windows
-
-1. 双击下载好的安装包。如果 Windows 提示“智能应用控制已阻止可能不安全的应用”，先关闭智能应用控制：打开“设置”→“隐私和安全性”→“Windows 安全中心”→“应用和浏览器控制”→“智能应用控制设置”，选择“关闭”，然后重新运行安装程序。注意：智能应用控制关闭后，需要重装 Windows 才能重新开启，请谨慎决定。
-2. 安装向导为英文界面，按提示点击 **Install** 开始安装；安装过程无需选择安装位置或勾选其他选项。点击 **Install** 后，如果电脑上装有旧版本，向导可能询问是否替换已有的命令，选择 **Yes** 即可，已有的设置和会话会保留。
-3. 安装完成后点击 **Finish** 关闭安装向导，然后打开一个新的终端。
+以下命令中的 `<version>` 和 `<architecture>` 是占位符，请替换为下载文件名中的实际值。
 
 ### macOS
 
-1. 双击下载好的 `.pkg` 安装包，打开“安装 AIxCoding-CLI”向导，依次经过“介绍”“目的卷宗”“安装类型”页。
-2. 如果系统提示“未打开”安装包（Apple 无法验证该软件），打开“系统设置”→“隐私与安全性”，在“安全性”中允许运行该安装包，然后重新打开安装包。
-3. 在“安装类型”页点击“安装”，显示“安装成功”后点击“关闭”。
+根据处理器选择 `aixcoding-cli-macos-aarch64-v<version>-offline.tar.gz`（Apple 芯片）或 `aixcoding-cli-macos-x86_64-v<version>-offline.tar.gz`（Intel），然后在下载目录运行：
 
-### 银河麒麟 / 统信
+```bash
+tar xzf aixcoding-cli-macos-<architecture>-v<version>-offline.tar.gz
+chmod +x ./aixcoding-cli
+./aixcoding-cli install
+```
 
-1. 双击下载好的 `.deb` 安装包，打开“安装器”。
-2. 安装器提示“麒麟安装器安装软件包需要认证”时，选择用户并输入密码，点击“授权”。
-3. 点击“安装”，等待显示“安装成功”；如果提示已安装相同的版本，可以点击“重新安装”。
+### Linux
+
+根据处理器选择 `aixcoding-cli-linux-x86_64-v<version>-offline.tar.gz` 或 `aixcoding-cli-linux-aarch64-v<version>-offline.tar.gz`，然后在下载目录运行：
+
+```bash
+tar xzf aixcoding-cli-linux-<architecture>-v<version>-offline.tar.gz
+chmod +x ./aixcoding-cli
+./aixcoding-cli install
+```
+
+Linux x86-64 安装包要求 glibc 2.17 或更高版本，ARM64 安装包要求 glibc 2.18 或更高版本。Alpine Linux 等只提供 musl 的发行版不在预构建包的支持范围内。
+
+也可以在线安装。Linux 与 macOS 用户可执行同一条命令：
+
+```bash
+curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash
+```
+
+默认安装生产包；安装测试包时运行 `curl -fsSL http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.sh | bash -s -- --channel test`。
+
+在无法联网的机器上也可以离线安装：将下载页取得的 `install.sh` 与离线安装包复制到同一目录，运行 `bash install.sh --from ./aixcoding-cli-<架构>-v<版本>-offline.tar.gz`（支持 `.tar.gz` 与 `.zip`，可用 `--sha256 <摘要>` 校验安装包）。
+
+### Windows
+
+在 PowerShell 中执行以下命令，安装生产频道当前版本的 Windows x86-64 包：
+
+```powershell
+irm http://aicoding.s.bocsys.cn/aixcoding/file/aixcoding/install.ps1 | iex
+```
+
+安装测试包时，先执行 `$env:AIXCODING_CHANNEL='test'`，再运行上述命令。安装器会尝试将 AIxCoding-CLI 加入当前用户的 `PATH`。安装完成后，请打开一个新终端。
 
 ### 验证安装
 
@@ -41,47 +58,40 @@ CLI 端提供以下六个安装包。安装之前，请先到下载页 `http://a
 aixcoding-cli --version
 ```
 
-命令应输出 AIxCoding-CLI 的版本号。安装器会自动配置命令入口。
+命令应输出 AIxCoding-CLI 的版本号。在 macOS 或 Linux 上，如果系统找不到 `aixcoding-cli`，请按安装器的提示将 `~/.local/bin` 加入 `PATH`；如果安装器提示 `~/.local/bin/aixcoding-cli` 已存在，该命令会启动其他程序，请改用 `chrys` 命令。在 Windows 上请打开新的终端；如果安装器提示更新用户 PATH 失败，请手动将 `%LOCALAPPDATA%\chrys\bin` 加入用户 `PATH`。
 
-- 银河麒麟 / 统信（Linux）：程序安装在 `/opt/aixcoding-cli`；打开一个新的终端，即可使用 `aixcoding-cli` 命令。
-- Windows：安装完成后请打开一个新的终端；如果安装器提示更新用户 PATH 失败，请手动将 `%LOCALAPPDATA%\chrys\bin` 加入用户 `PATH`。
-- macOS：程序安装在 `/usr/local/lib/aixcoding-cli`；打开一个新的终端，即可使用 `aixcoding-cli` 命令。
-
-在银河麒麟 / 统信或 macOS 上，如果显示的版本号与刚安装的版本不一致，多半是 `~/.local/bin` 下残留了旧安装的命令：银河麒麟 / 统信可用 `/usr/bin/aixcoding-cli --version`、macOS 可用 `/usr/local/bin/aixcoding-cli --version` 核实，确认后删除 `~/.local/bin` 下的旧命令。
-
-> **启动说明**：安装完成后，在终端输入 `aixcoding-cli` 命令即可启动 AIxCoding-CLI；也可以从开始菜单（Windows）、“应用程序”文件夹（macOS）或应用菜单（银河麒麟 / 统信）打开。
+> **启动命令说明**：`aixcoding-cli` 是本工具的标准启动命令；`aixcoding`（由安装脚本自动创建）和 `chrys`（历史命令名）与它完全等价，输入任意一个都会启动同一程序。本手册统一使用 `aixcoding-cli`。
 
 ### 卸载 AIxCoding-CLI
 
-按安装方式卸载：
+运行：
 
-- Windows：打开“设置”→“应用”→“安装的应用”（Windows 10 为“应用和功能”），找到 AIxCoding CLI 后选择卸载，与卸载常规 Windows 程序相同。
-- 银河麒麟 / 统信（Linux）：执行 `sudo apt remove aixcoding-cli`。
-- macOS：删除“应用程序”中的 AIxCoding-CLI，再删除 `/usr/local/lib/aixcoding-cli` 文件夹，以及 `/usr/local/bin` 下的 `aixcoding-cli` 和 `aixcoding` 两个命令文件；删除后两项时系统会要求管理员权限。
+```shell
+aixcoding-cli uninstall
+```
 
-以上三种安装方式都不要用 `aixcoding-cli uninstall` 命令：在银河麒麟 / 统信和 macOS 上，它不会移除安装包写入系统目录的文件；在 Windows 上，它会留下“安装的应用”里的登记项和开始菜单快捷方式。
+如果安装的是离线安装包，该命令会列出要删除的内容：`aixcoding-cli` 和 `chrys` 命令，以及安装包解压出的文件。确认后即删除。在 Windows 上，它还会把 AIxCoding-CLI 从用户 `PATH` 中移除，最后一部分文件会在命令退出后稍等片刻删除。下载的安装包本身仍保留在原处。
 
-AIxCoding-CLI 的数据保存在 `~/.chrys`（Windows 上是 `%APPDATA%\chrys`），包括设置、API 密钥、模型配置、智能体、技能和会话等。卸载时会保留这个文件夹；如需连同其中的全部内容一并删除，请手动删除该文件夹。
+AIxCoding-CLI 的数据保存在 `~/.chrys`（Windows 上是 `%APPDATA%\chrys`），包括设置、API 密钥、模型配置、智能体、技能和会话等。卸载时会保留这个文件夹。如需连同其中的全部内容一并删除，请运行 `aixcoding-cli uninstall --purge`；如果把会话保存在了其他文件夹，那里的 `sessions` 文件夹也会删除。加上 `--yes` 可跳过确认。
 
 ## 2. 在工作目录中启动 AIxCoding-CLI
 
-打开终端（Windows 的 PowerShell），输入 `aixcoding-cli` 命令即可启动 AIxCoding-CLI。
+建议在使用 Git 管理或能够安全恢复的项目中开始本教程。在让智能体修改文件前，请先保存尚未写入磁盘的内容，并使用 Git commit 记录已有变更，以便区分智能体所做的修改，并在需要时恢复到修改前的状态。
 
-如果要在指定的工作目录中启动，请先进入该目录（将 `<working-directory>` 替换为工作目录的实际路径）：
+在终端中进入要处理的工作目录并启动 AIxCoding-CLI：
 
 ```shell
 cd <working-directory>
-```
-
-再输入启动命令：
-
-```shell
 aixcoding-cli
 ```
 
-启动后如需切换目录，请输入 `/chdir`，详情请参阅[工作目录](../guides/daily-use/workspaces.md)。
+将 `<working-directory>` 替换为工作目录的实际路径。启动后如需切换目录，请参阅[工作目录](../guides/daily-use/workspaces.md)。
 
 AIxCoding-CLI 会先显示 `Starting AIxCoding-CLI...`，并在准备期间显示加载界面。进入主界面后，主界面会继续显示加载状态，直到智能体准备就绪。
+
+运行期间，输入栏上方的状态栏会显示已运行时长、工具调用次数，以及文字到达时的速度。长时间运行会显示小时和天，例如英文界面的 `1d 4h 20m 50s`，中文界面的 `1天 4小时 20分 50秒`。工具卡片、后台任务、CLI 进度和 F12 耗时面板也支持显示天数；紧凑显示区域只保留较大的时间单位。
+
+智能体答复后，答复标题会显示这一轮的总耗时，例如 `Code Agent - 02:04 (6m 5s)`：从你发送消息，或点击 **继续** 或 **重试** 起，到答复完成为止，智能体等待你审批或回答的时间也计算在内。智能体工作期间你发送的消息不会让计时重新开始。重新打开会话时显示的耗时与此相同。
 
 ## 3. 使用智能体
 
