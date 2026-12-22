@@ -1,0 +1,38 @@
+# 验证记录：F2 智能体 Skills 面板展示全部搜索目录（skills-config-dirs）
+
+> 活文档：每次验证追加一节（命令 + 输出摘要），不删旧。
+
+## 2026-12-22 实施验证
+
+### 静态门禁
+
+| 命令 | 结果 |
+| --- | --- |
+| `uv run ruff check src/chrys/service/aixcoding/skill_paths.py src/chrys/app/tui/screens/agents/panels/skills.py src/chrys/app/tui/screens/agents/config.py src/chrys/app/tui/screens/main/config_actions.py tests/app/tui/screens/test_skills_config.py tests/foundation/i18n/_profile_config_catalog_oracle_ids.py aixcoding/tests/skills/test_skill_root_entries.py aixcoding/tests/tui/test_skills_config_wiring.py` | `All checks passed!`（exit 0） |
+| `uv run ruff format --check <同上 8 文件>` | `8 files already formatted`（exit 0） |
+| `uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` | 三平台均 `All checks passed!`（exit 0） |
+| `uv run python scripts/i18n.py check` | exit 0（无输出） |
+| `uv run python aixcoding/tools/check_docs.py` | `check_docs: OK`（41 ADR / 65 design / 64 self-review） |
+| `uv run python aixcoding/tools/check_docs.py --closure` | 1 error：`skills-config-dirs/self-review.md: draft decision/review document is forbidden by closure`——`self-review.md` 仍为草案，属签认前预期；签认后消失 |
+| `uv run python aixcoding/tools/gen_customizations.py --strict` | 未过滤时 exit 1：72 条 error 全部来自仓库根既有未跟踪 scratch 目录 `.workbuddy/pt-merged/**`（历史 pytest 临时仓库副本，不属本批、不入 git）。过滤 `.workbuddy` / `.codebuddy` / `.workbuddy-ai` 后重跑（同一 `run_check(strict=True)` 逻辑）：`gen_customizations: check OK — 171 registration row(s) / 258 marker(s) across 30 design(s), 27 retired id(s), 0 warning(s)` |
+| `uv run python aixcoding/tools/check_r3_markers.py --base HEAD` | 本批改动文件零报错；报错仅来自仓库根既有未跟踪文件（`$null`、`.codebuddy/`、`.workbuddy/`、`.workbuddy-ai/`、`SKILL名称校验与来源优先级梳理.md`、`ci_tmp.json`、`mock_gateway.py`） |
+
+说明：登记表 `marker 锚` / `id` / `落点` 列原先带反引号，`gen_customizations.py` 只对 `落点` 去反引号、`id` 与锚点按原文匹配，导致 7 行全部对不上；已按既有 design.md 约定去掉三列反引号（非 R2 清单变更，按 R10 签认分档不触发重签），对账转绿。
+
+### 自动化测试
+
+| 命令 | 结果 |
+| --- | --- |
+| `uv run pytest aixcoding/tests/skills/test_skill_root_entries.py aixcoding/tests/tui/test_skills_config_wiring.py tests/app/tui/screens/test_skills_config.py -q -n0` | **42 passed**（含行为锚定 7 组门控对照 `_collect_skill_paths`、面板只读行次序/文案、四开关保留、预览提示新文案、控制字符清理、接线转发 True/False/None） |
+| `uv run pytest tests/app/tui/screens/test_agent_config.py tests/app/tui/screens/test_prompt_shortcuts.py tests/foundation/i18n/test_catalog_oracle.py tests/app/tui/screens/main/test_config_actions.py -q -n0` | **123 passed** |
+| `uv run python aixcoding/tools/verify.py --smart --paths <本批 10 个改动/新增路径>` | 见下「verify 套件说明」：上游 smart `4 failed, 3774 passed, 62 skipped`；定制全套 `49 failed, 1802 passed, 58 skipped`。失败均与本批无关，详见下 |
+
+verify 套件说明（环境噪声，非本批回归）：
+
+- 上游 smart 4 个失败：`tests/app/tui/widgets/chat/test_quote_popup.py::test_copy_and_quote_wait_for_history_between_two_mounted_pages[False-False-False]`、`tests/app/acp/test_settings_reload_full.py::test_the_budget_counts_the_completion_event_and_the_reply_says_what_was_installed`、`tests/app/tui/screens/themes/test_deletion.py::test_cancel_then_delete_refreshes_lists_without_changing_the_applied_builtin`、`tests/app/tui/screens/main/test_workspace_picker_actions.py::test_workspace_switch_acts_on_the_selected_chat_and_folder[cd-new]`。单独复跑 4 个用例：**4 passed**（高并发负载下的时序抖动）。
+- 定制全套 49 个失败全部集中在 `aixcoding/tests/packaging/test_macos_pkg.py`、`aixcoding/tests/internal_installer/test_install_internal_mirror_scripts.py`（pwsh）、`aixcoding/tests/telemetry/test_binary_cd.py`（本机 Windows 缺 macOS / pwsh / 二进制构建环境），与 skills/TUI/i18n 改动无关；本批直接相关定制用例均通过。
+- 本机沙箱的 `safe-delete` 批量守卫会在 pytest 清理旧临时目录时中断 summary 输出，因此定制全套用全新 `--basetemp` 复跑取得完整失败清单；该守卫同时是上游 4 例高负载抖动的可能诱因。
+
+### 手工验证（test-plan.md）
+
+- 交互式 TUI 手工步骤（打开 F2 核对目录次序/状态、切换 Settings 开关后重开弹窗、保存后核对 profile YAML 开关值）未在本轮执行；对应行为已由 `test_skills_config.py`（面板渲染/保存）与 `test_skills_config_wiring.py`（settings 门读取与透传）自动化覆盖，留待责任人验收时手工确认。

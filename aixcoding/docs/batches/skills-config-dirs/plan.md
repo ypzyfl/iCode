@@ -1,0 +1,29 @@
+# 任务清单：F2 智能体 Skills 面板展示全部搜索目录（skills-config-dirs）
+
+> 活文档（AI 维护，不签认）。续接入口：当前状态、下一步、挂起事项。AI 每次接手先读本文（DEVELOPMENT.md §4 第 1 步）。
+
+## 状态
+
+实施完成，本地门禁与双 AI 自审（1 轮）完成；待责任人签认 `self-review.md` 后提 PR。
+
+## 待办
+
+- [x] 分支核对：当前分支 `feat/skills-config-dirs`（`023d5b6b`，基于 `main_aixcoding_cli` 最新）；相关源码与 `main_aixcoding_cli_0.38.1` 无差异，方案适用
+- [x] 起草 requirements.md / design.md（含 R2 清单与定制点登记预告）/ test-plan.md / plan.md / ADR 草案
+- [x] **责任人签认 design.md 与 ADR**（2026-12-22 已确认）
+- [x] 实施定制服务层：`skill_paths.py` 新增 `SkillRootSource` / `SkillRootGate` / `SkillRootEntry` / `skill_root_entries`
+- [x] 实施上游面板改造：`panels/skills.py` 去勾选框 + 只读自动根区 + `get_config()` 保留四开关
+- [x] 上游接线：`agents/config.py` 传 `workspace_roots` / `workdir_skills_enabled`；`config_actions.py` 读 `settings_handle`
+- [x] i18n：`scripts/i18n.py extract → update → 翻译 → check`，同步 oracle ids
+- [x] 测试：定制 `aixcoding/tests/skills/test_skill_root_entries.py` + `aixcoding/tests/tui/test_skills_config_wiring.py` + 上游 `tests/app/tui/screens/test_skills_config.py`
+- [x] 验证与门禁：`verify.py --smart --paths ...`、ruff/format、ty 三平台、`gen_customizations.py --strict`、`check_docs.py --closure`，记入 verification.md
+- [ ] 双 AI 自审 + `self-review.md` + 交付 PR
+
+## 挂起与备忘
+
+- 责任人 2026-12-22 已拍板方案 A（统一去掉勾选框、只读展示全部搜索目录）；批次名 `skills-config-dirs`。
+- 用户手册（`aixcoding/manual/`）由另一位同事负责，不在本批范围；本批只改代码层面。
+- 方案 A/C 切换评估：A 与 C 共同部分占 85%–90%，差异集中在 `panels/skills.py` 约 100 行 + 4 个 i18n 旧 id + 约 30 行测试；当前未写代码，切换成本为零。责任人 2026-12-22 维持方案 A。
+- 仓库根未跟踪文件（`NUL`、`$null`、`.workbuddy/`、`SKILL名称校验与来源优先级梳理.md` 等）属既有/用户资产，不动；它们会造成 `gen_customizations --strict` / `check_r3_markers` 本地噪声（CI 无这些目录），已在 verification.md 记录过滤后的通过结果。
+- 登记表三列反引号已按既有 design.md 约定去除（`gen_customizations` 只对落点去反引号）；非 R2 清单变更，不触发 R10 重签。
+- 双 AI 自审 1 轮：blocker 1 项（verification.md 空白）已补；suggestion 已修 F2/F3/F5/F6/F7/F9；F4（抽取共享根枚举 helper）按 R5 不修，理由见 self-review.md。
