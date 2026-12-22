@@ -3006,6 +3006,12 @@ msgstr ""
 msgid "tui.agent_config.skills.auto_roots.title"
 msgstr ""
 
+#. English: Auto-loaded directories could not be listed
+#. chrys-meta={"fingerprint":"c4e108e6dce27d07bd8607b51b2ef3c73df4e67b62fd813d373fa1bfad937b08","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.unavailable"
+msgstr ""
+
 #. English: Current: {path}{note}
 #. chrys-meta={"fingerprint":"ee8d7834268ff7bbfeb4c2af55076f6d2688400865331e6ed66bb14dec4f39d5","multiline":false,"placeholders":["note","path"]}
 #: src/chrys/app/tui/widgets/directory_path.py

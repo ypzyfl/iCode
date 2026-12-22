@@ -396,10 +396,15 @@ class RuntimeConfigController:
         active_name = self.resolve_profile_name()
         kwargs = {"initial_tab": tab} if tab is not None else {}
         settings_handle = self._services.settings_handle
+        workspace = self._state.workspace
         # AIxCoding skills: workdir skills gate wiring (src/chrys/service/aixcoding/skill_paths)
         workdir_skills_enabled = (
             bool(settings_handle.settings.workdir_skills_enabled) if settings_handle is not None else False
         )
+        # Follow the loader's workspace_folders: registered workspaces only (roots[0]
+        # is the primary cwd, already covered by the AGENTS_CWD root; Unspecified
+        # workspaces have no reference folders).
+        workspace_roots = list(workspace.roots[1:]) if workspace.membership is not None else []
         self._view.push_screen(
             AgentsConfigScreen(
                 self._services.agent_registry,
@@ -412,7 +417,7 @@ class RuntimeConfigController:
                     self._services.active_model_profile_id,
                 ),
                 workspace_cwd=self._state.workspace_marker.current_cwd or None,
-                workspace_roots=list(self._state.workspace.roots),
+                workspace_roots=workspace_roots,
                 workdir_skills_enabled=workdir_skills_enabled,
                 on_saved=self.on_agent_config_saved,
                 read_only=self._config_read_only(),

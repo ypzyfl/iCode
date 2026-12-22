@@ -18,6 +18,7 @@ from chrys.app.tui.screens.agents.panels.skills import SkillsConfigPanel
 from chrys.app.tui.screens.main.config_actions import RuntimeConfigCallbacks, RuntimeConfigController
 from chrys.app.tui.screens.main.state import MainScreenServices, MainScreenState
 from chrys.foundation.events.bus import EventBus
+from chrys.foundation.models.workspace import WorkingDir, Workspace
 from chrys.service.profiles.agents.registry import AgentProfileRegistry
 from chrys.service.profiles.agents.schema import AgentProfile
 
@@ -95,6 +96,35 @@ def test_config_actions_forward_workdir_gate(gate: Any, expected: bool) -> None:
     screen = view.pushed[0]
     assert isinstance(screen, AgentsConfigScreen)
     assert screen._workdir_skills_enabled is expected
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_config_actions_forward_only_registered_workspace_folders(tmp_path: Path, registered: bool) -> None:
+    """Unspecified workspaces pass no reference roots; registered ones pass their working dirs."""
+    cwd = tmp_path / "cwd"
+    extra = tmp_path / "extra"
+    state = MainScreenState()
+    state.workspace_marker.current_cwd = str(cwd)
+    state.workspace.roots = [str(cwd), str(extra)]
+    if registered:
+        state.workspace.membership = Workspace(
+            primary_cwd=str(cwd),
+            working_dirs=[WorkingDir(path=str(extra))],
+            id="ws-1",
+        )
+    view = _ConfigView()
+    controller = RuntimeConfigController(
+        state=state,
+        services=MainScreenServices(bus=EventBus(), agent_registry=AgentProfileRegistry()),
+        view=view,  # type: ignore[arg-type]
+        callbacks=_callbacks(),
+    )
+
+    controller.open_agent_config()
+
+    screen = view.pushed[0]
+    assert isinstance(screen, AgentsConfigScreen)
+    assert screen._workspace_roots == ([str(extra)] if registered else [str(cwd)])
 
 
 class _Host(App):

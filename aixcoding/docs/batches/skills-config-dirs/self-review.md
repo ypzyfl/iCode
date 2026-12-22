@@ -32,3 +32,20 @@
 - 未修项（次要问题，待责任人拍板）：
   - F4 `src/chrys/service/aixcoding/skill_paths.py`：HOME aixcoding 根枚举在 `user_aixcoding_skill_paths` 与 `skill_root_entries` 两处重复，可抽共享 helper | 不修理由：R5 最小变更，`user_aixcoding_skill_paths` 是线上扫描路径，本批不动；两处均有测试兜底，留待后续重构批次。
   - F8 `src/chrys/app/tui/screens/agents/panels/skills.py`：新增 msg 常量块与 helper 距语义 marker 较远 | 不修理由：设计/登记表按 3 个语义点粒度已签认，补 marker 会改预期计数并需重签，脚本对账已通过。
+
+## 2026-12-22 PR 评审（第 2 轮）
+
+- 评审来源：PR 评审意见（Request Changes，P1 ×1 + P2 ×3 + P3 建议若干）；本记录为追加，不触发记录档重签（R10 签认分档）。
+- 处置：
+  - P1（面板 `workspace_roots` 口径 ≠ 上游 `runtime.workspace_folders`，未注册工作区显示假“已搜索”）→ **已修**：`config_actions._open_agent_config_at_tab` 仅对已注册工作区传 `roots[1:]`（`working_dirs`），Unspecified 传空；design 假设 8 更正；新增 `test_config_actions_forward_only_registered_workspace_folders` 与 `test_entries_match_upstream_without_workspace_folders`。
+  - P2-1（被门控根计入 identity 去重集）→ **已修**：`skill_root_entries` 的 identity 只对 `gate=None` 根生效；工作区文件夹循环同样区分门控；新增 junction/symlink 别名锚定用例 `test_gated_user_agents_alias_does_not_hide_scanned_workspace_root`（并处理了门控根占 `seen` 字符串集合同样会隐藏别名行的问题）。
+  - P2-2（降级“可见”承诺与实现不符）→ **已修**：枚举异常时在 `#sk-auto-roots` 渲染可见占位行（新 msg + pot/po/oracle ids 同步），注释与实现一致；新增 `test_auto_root_failure_renders_visible_fallback`。
+  - P2-3（docstring 例外声明不完整、profile paths 零覆盖）→ **已修**：docstring 例外扩为固定根（字符串）与工作区文件夹根（identity）两类；新增 `test_profile_path_duplicate_of_fixed_root_keeps_panel_row`。
+  - P3-1（枚举键字符串）→ 不改：当前字典键与枚举 `.value` 一一对应，`gen_customizations`/测试已覆盖；改用枚举键属风格优化，留待后续批次。
+  - P3-2（compose 多次 stat）→ 不改：目录缺失为快速路径，代价可接受。
+  - P3-3（工作区文件夹 `OSError` 注释）→ **已修**：注释改为如实说明面板比加载器更宽容（加载器可能向上传播）。
+  - P3-4（PR 描述缺 §7 三节）→ **已补**：PR 描述增加验收标准勾验、self-review 摘要与未验证事项、回滚方式与文档/定制清单更新。
+  - P3-5（变更导览行数差异）→ 已在 PR 描述如实列出实际行数与 R2 预估差异说明。
+  - P3-6（plan.md 记账滞后）→ **已修**：状态与待办勾选更新。
+  - P3-7（手工 TUI 验证）→ 保留：`verification.md` 如实登记，留待合并验收时按 test-plan 手工步骤过一遍。
+- 本轮验证：ruff/format、ty 三平台、`scripts/i18n.py check`、`check_docs.py --closure`、`gen_customizations.py --strict`（过滤本地 scratch）、R3（`--base main_aixcoding_cli`，仅仓库根未跟踪 `$null` 噪声）均通过；定向测试 48 passed，含受影响上游测试 171 passed；详见 `verification.md` 末节。

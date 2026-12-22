@@ -36,3 +36,33 @@ verify 套件说明（环境噪声，非本批回归）：
 ### 手工验证（test-plan.md）
 
 - 交互式 TUI 手工步骤（打开 F2 核对目录次序/状态、切换 Settings 开关后重开弹窗、保存后核对 profile YAML 开关值）未在本轮执行；对应行为已由 `test_skills_config.py`（面板渲染/保存）与 `test_skills_config_wiring.py`（settings 门读取与透传）自动化覆盖，留待责任人验收时手工确认。
+
+## 2026-12-22 PR 评审修复验证（P1 + P2 全修）
+
+### 修复摘要
+
+- P1：`config_actions._open_agent_config_at_tab` 按加载器 `workspace_folders` 口径传工作区文件夹根（仅已注册工作区传 `working_dirs` = `roots[1:]`；Unspecified 传空；`AgentsConfigScreen` 既有回退补出的主目录根被 AGENTS_CWD 去重吸收）；design 假设 8 同步更正。
+- P2-1：`skill_root_entries` 的 identity 去重只对 `gate=None` 的实际扫描根生效（`append_unique` 与工作区文件夹循环均改）；门控根仍按字符串去重展示。
+- P2-2：`panels/skills.py` 自动根枚举异常时在 `#sk-auto-roots` 渲染可见占位行（新 msg `tui.agent_config.skills.auto_roots.unavailable`，zh「无法列出自动加载目录」），并记录异常栈；pot/po/oracle ids 同步。
+- P2-3：`skill_root_entries` docstring 例外扩为“profile `paths` 重复自动根（固定根按字符串、工作区文件夹根按 identity 去重）”；`_is_directory` 注释同步；新增非空 `paths` 锚定用例。
+
+### 静态门禁
+
+| 命令 | 结果 |
+| --- | --- |
+| `uv run ruff check <本批 8 文件>` | `All checks passed!`（exit 0） |
+| `uv run ruff format --check <本批 8 文件>` | `8 files already formatted`（exit 0） |
+| `uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` | 三平台均 `All checks passed!`（exit 0） |
+| `uv run python scripts/i18n.py check` | exit 0 |
+| `uv run python aixcoding/tools/check_docs.py --closure` | `check_docs: OK`（exit 0） |
+| `gen_customizations.py --strict`（过滤本地 scratch `.workbuddy` / `.codebuddy` / `.workbuddy-ai`） | `check OK — 171 registration row(s) / 258 marker(s) across 30 design(s), 27 retired id(s), 0 warning(s)` |
+| `uv run python aixcoding/tools/check_r3_markers.py --base main_aixcoding_cli` | 本批改动文件零报错；唯一 violation 为仓库根既有未跟踪 `$null`（本地 scratch，不属本批、不入 git） |
+
+### 自动化测试
+
+| 命令 | 结果 |
+| --- | --- |
+| `uv run pytest aixcoding/tests/skills/test_skill_root_entries.py aixcoding/tests/tui/test_skills_config_wiring.py tests/app/tui/screens/test_skills_config.py -q -n0` | **48 passed**（新增：Unspecified 无工作区文件夹根、门控根别名不占 identity、profile paths 重复固定根例外、仅注册工作区传 working_dirs、枚举失败可见占位行） |
+| `uv run pytest <上述 3 文件> tests/app/tui/screens/test_agent_config.py tests/app/tui/screens/test_prompt_shortcuts.py tests/foundation/i18n/test_catalog_oracle.py tests/app/tui/screens/main/test_config_actions.py -q -n0` | **171 passed** |
+
+说明：本轮仅做定向测试与静态门禁（改动集中在 `config_actions.py` 传参、`skill_paths.py` 去重/文档、面板降级行与测试）；`verify.py --smart` 全量结果沿用上一节（本机环境噪声与本批无关），未重新跑全量套件。

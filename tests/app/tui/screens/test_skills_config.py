@@ -373,3 +373,23 @@ async def test_auto_root_rows_sanitize_control_characters() -> None:
     assert "\x1b" not in line
     assert "\ud800" not in line
     assert line.startswith("User agents: ")
+
+
+@pytest.mark.asyncio
+async def test_auto_root_failure_renders_visible_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failure while listing auto roots shows a visible fallback row instead of an empty section."""
+    import chrys.service.aixcoding.skill_paths as skill_paths_module
+
+    def _fail(*args: object, **kwargs: object) -> list[object]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(skill_paths_module, "skill_root_entries", _fail)
+    app = _SkillsPanelApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        panel = SkillsConfigPanel(SkillsConfig())
+        await app.mount(panel)
+        await pilot.pause()
+
+        rows = [label.render().plain for label in panel.query("#sk-auto-roots .sk-auto-root-row")]
+
+    assert rows == ["Auto-loaded directories could not be listed"]

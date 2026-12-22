@@ -136,6 +136,7 @@ PROFILE_CONFIG_MESSAGE_IDS: frozenset[str | tuple[str, str]] = frozenset(
         "tui.agent_config.skills.auto_roots.status.missing",
         "tui.agent_config.skills.auto_roots.status.searched",
         "tui.agent_config.skills.auto_roots.title",
+        "tui.agent_config.skills.auto_roots.unavailable",
         "tui.agent_config.skills.current_path",
         "tui.agent_config.skills.description",
         "tui.agent_config.skills.directory",

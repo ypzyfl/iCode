@@ -12,9 +12,11 @@ searched; the other cases cover status, enumeration and degradation.
 from __future__ import annotations
 
 import dataclasses
+import sys
 from pathlib import Path
 
 import pytest
+from tests.support.symlinks import junction_or_skip, symlink_or_skip
 
 import chrys.service.aixcoding.skill_paths as skill_paths
 import chrys.service.skills.adapter as skills_adapter
@@ -135,6 +137,88 @@ def test_entries_match_upstream_auto_root_order(
     )
 
     assert [entry.path for entry in entries if entry.searched] == upstream
+
+
+def test_entries_match_upstream_without_workspace_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An Unspecified workspace has no reference folders: the loader scans none and the panel lists none."""
+    _home, cwd, _extra = _populate_roots(tmp_path, monkeypatch)
+    config = SkillsConfig()
+
+    upstream = _collect_skill_paths(
+        config,
+        _make_runtime(cwd, workspace_folders=()),
+        workdir_skills_enabled=True,
+    )
+    entries = skill_root_entries(
+        config,
+        workspace_cwd=str(cwd),
+        workspace_roots=(),
+        workdir_skills_enabled=True,
+    )
+
+    assert [entry.path for entry in entries if entry.searched] == upstream
+    assert all(entry.source is not SkillRootSource.AGENTS_WORKSPACE for entry in entries)
+
+
+def test_gated_user_agents_alias_does_not_hide_scanned_workspace_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gated-off root must not claim identity against a scanned workspace folder alias of the same directory."""
+    home = tmp_path / "home"
+    cwd = tmp_path / "project"
+    extra = tmp_path / "extra"
+    shared = _place_skill(home / ".agents" / "skills")
+    cwd.mkdir()
+    (extra / ".agents").mkdir(parents=True)
+    alias_link = extra / ".agents" / "skills"
+    if sys.platform == "win32":
+        junction_or_skip(alias_link, shared)
+    else:
+        symlink_or_skip(alias_link, shared, target_is_directory=True)
+    _fake_home(monkeypatch, home)
+    config = SkillsConfig(auto_load_user_agents_skills=False)
+
+    upstream = _collect_skill_paths(
+        config,
+        _make_runtime(cwd, workspace_folders=(str(extra),)),
+        workdir_skills_enabled=True,
+    )
+    entries = skill_root_entries(
+        config,
+        workspace_cwd=str(cwd),
+        workspace_roots=[str(cwd), str(extra)],
+        workdir_skills_enabled=True,
+    )
+
+    alias = str(shared.resolve())
+    assert alias in upstream
+    assert [entry.path for entry in entries if entry.searched] == upstream
+    assert _entry(entries, SkillRootSource.AGENTS_USER, alias).gate is SkillRootGate.AGENTS_USER_OFF
+    assert _entry(entries, SkillRootSource.AGENTS_WORKSPACE, alias).searched
+
+
+def test_profile_path_duplicate_of_fixed_root_keeps_panel_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A profile path duplicating a fixed root makes the loader drop the automatic copy; the panel still lists it."""
+    home, cwd, _extra = _populate_roots(tmp_path, monkeypatch)
+    agents_user = str((home / ".agents" / "skills").resolve())
+    config = SkillsConfig(paths=[agents_user])
+
+    upstream = _collect_skill_paths(
+        config,
+        _make_runtime(cwd, workspace_folders=()),
+        workdir_skills_enabled=True,
+    )
+    entries = skill_root_entries(
+        config,
+        workspace_cwd=str(cwd),
+        workspace_roots=(),
+        workdir_skills_enabled=True,
+    )
+
+    assert upstream.count(agents_user) == 1
+    assert upstream[0] == agents_user
+    assert _entry(entries, SkillRootSource.AGENTS_USER, agents_user).searched
+    assert [entry.path for entry in entries if entry.searched] != upstream
 
 
 # --- Fixed and enumerated roots -----------------------------------------------

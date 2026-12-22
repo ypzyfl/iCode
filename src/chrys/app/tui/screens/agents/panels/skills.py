@@ -67,6 +67,10 @@ _AUTO_ROOTS_DESCRIPTION = msg(
     "tui.agent_config.skills.auto_roots.description",
     fallback="Directories searched automatically, in scan order (read-only)",
 )
+_AUTO_ROOTS_UNAVAILABLE = msg(
+    "tui.agent_config.skills.auto_roots.unavailable",
+    fallback="Auto-loaded directories could not be listed",
+)
 _AUTO_ROOT_SOURCE_CHRYS_USER = msg("tui.agent_config.skills.auto_roots.source.chrys_user", fallback="Chrys user")
 _AUTO_ROOT_SOURCE_AIXCODING_WORKSPACE = msg(
     "tui.agent_config.skills.auto_roots.source.aixcoding_workspace",
@@ -388,7 +392,14 @@ class SkillsConfigPanel(VerticalScroll):
         yield Label(render_str(localizer, _AUTO_ROOTS_TITLE.bind()), classes="sk-subsection-title")
         yield Label(render_str(localizer, _AUTO_ROOTS_DESCRIPTION.bind()), classes="sk-section-desc")
         with Vertical(id="sk-auto-roots"):
-            for index, entry in enumerate(self._auto_root_entries()):
+            entries = self._auto_root_entries()
+            if not entries:
+                yield Label(
+                    Text(render_str(localizer, _AUTO_ROOTS_UNAVAILABLE.bind())),
+                    classes="sk-auto-root-row",
+                    id="sk-auto-root-unavailable",
+                )
+            for index, entry in enumerate(entries):
                 yield Label(
                     Text(self._format_auto_root_entry(entry, localizer)),
                     classes="sk-auto-root-row",
@@ -430,8 +441,9 @@ class SkillsConfigPanel(VerticalScroll):
                 workdir_skills_enabled=self._workdir_skills_enabled,
             )
         except Exception:
-            # Degrade visible, not silent (§9): the panel still renders without the list.
-            _LOG.exception("skills auto-root entries unavailable; rendering without the auto-root list")
+            # Degrade visible, not silent (§9): compose renders a fallback row and
+            # the failure is logged with its stack.
+            _LOG.exception("skills auto-root entries unavailable; rendering the auto-root fallback row")
             return []
 
     def _format_auto_root_entry(self, entry: SkillRootEntry, localizer) -> str:

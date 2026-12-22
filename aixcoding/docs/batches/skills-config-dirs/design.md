@@ -31,10 +31,10 @@ chrys.service.aixcoding.skill_paths（定制服务层，新增 SkillRootEntry �
 
 1. **定制服务层**（`src/chrys/service/aixcoding/skill_paths.py`，既有定制文件，非上游）新增：
    - `SkillRootSource`（来源枚举）、`SkillRootGate`（未搜索原因枚举：`AIXCODING_USER_OFF` / `AIXCODING_CWD_OFF` / `AGENTS_USER_OFF` / `AGENTS_CWD_PROFILE_OFF` / `WORKDIR_SKILLS_OFF`）、`SkillRootEntry(source, path, exists, gate)`；
-   - `skill_root_entries(config, *, workspace_cwd, workspace_roots=(), workdir_skills_enabled=False)`：按 `_collect_skill_paths` 的自动根次序（不含 profile `paths`，它们仍由可编辑卡片展示）生成条目；固定根（chrys 用户目录、aixcoding 各根、agents 用户/工作目录）缺失也列出（`exists=False`），枚举根（team 子目录、桌面端安装存储、工作区文件夹）只在存在时列出；同路径按解析后字符串去重（先到先得）；门控与上游一致（aixcoding 工作区根不受 `workdir.skills_enabled` 管控）。
+   - `skill_root_entries(config, *, workspace_cwd, workspace_roots=(), workdir_skills_enabled=False)`：按 `_collect_skill_paths` 的自动根次序（不含 profile `paths`，它们仍由可编辑卡片展示）生成条目；固定根（chrys 用户目录、aixcoding 各根、agents 用户/工作目录）缺失也列出（`exists=False`），枚举根（team 子目录、桌面端安装存储、工作区文件夹）只在存在时列出；同路径按解析后字符串去重（先到先得）；identity 去重仅对实际扫描（`gate=None`）的根生效（与上游一致）；门控与上游一致（aixcoding 工作区根不受 `workdir.skills_enabled` 管控）。
    - 复用既有 `user_aixcoding_dir()` / `_team_skill_dirs()` / `desktop_installed_skill_paths()` 与 `adapter.user_agents_dir()`（局部导入，测试 monkeypatch 生效），`~/.chrys/skills` 走 `get_platform().config_dir`。
 2. **上游 TUI 接线**（方案 A）：
-   - `panels/skills.py`：删除两个 `Checkbox`、对应 tooltip/路径 Label 及 CSS、四个旧 msg 常量；新增只读区 `Auto-loaded directories`（标题 + 说明 + 行列表，状态文案走 `msg()` 以便中英本地化）；构造参数新增 `workspace_roots` / `workdir_skills_enabled`；`get_config()` 原样带回 `self._skills` 的四个自动加载开关（不再从控件读）；`_AUTO_LOAD_COVERED` 文案更新为不再引用已删除的勾选框名称（保留 "Also auto-loaded" 开头）。
+   - `panels/skills.py`：删除两个 `Checkbox`、对应 tooltip/路径 Label 及 CSS、四个旧 msg 常量；新增只读区 `Auto-loaded directories`（标题 + 说明 + 行列表，状态文案走 `msg()` 以便中英本地化）；枚举异常时渲染一行可见占位说明（§9，文案走 `msg()`）并记录异常栈；构造参数新增 `workspace_roots` / `workdir_skills_enabled`；`get_config()` 原样带回 `self._skills` 的四个自动加载开关（不再从控件读）；`_AUTO_LOAD_COVERED` 文案更新为不再引用已删除的勾选框名称（保留 "Also auto-loaded" 开头）。
    - `agents/config.py`：`AgentsConfigScreen.__init__` 新增 `workdir_skills_enabled: bool = False`，`_mount_skills_tab` 向面板传 `workspace_roots` 与 `workdir_skills_enabled`。
    - `main/config_actions.py`：`_open_agent_config_at_tab` 从 `self._services.settings_handle` 读取 `workdir_skills_enabled`（handle 为 None 时默认 `False`，与 Settings 默认一致），传给 `AgentsConfigScreen`。
 3. **i18n 同步**：上游面板新增/删除/修改 `msg()` 后按 AGENTS.md i18n 流程跑 `scripts/i18n.py extract → update → 翻译 zh po → check`，同步 `tests/foundation/i18n/_profile_config_catalog_oracle_ids.py` 的固定 id 集合。
@@ -77,7 +77,7 @@ R1 自查（必答）：业务逻辑（根枚举、次序、门控、状态判�
 5. `MainScreenServices.settings_handle` 可为 `None`（单测/未注入场景）；为 `None` 时按 `workdir.skills_enabled` 默认值 `False` 处理。
 6. `workdir.skills_enabled` 为用户级设置（`Apply.RELOAD`，默认 `False`）；在打开配置弹窗时读取一次即可，弹窗期间改设置不在本批范围。
 7. 删除/新增 `msg()` 必须同步 pot/po/oracle；`scripts/i18n.py check` 之后工作区不再变化。
-8. 工作区根（`workspace_roots`）来自 `AgentsConfigScreen` 既有字段（空时由 `workspace_cwd` 补齐），与上游 `SessionEnvironment.workspace_folders` 的口径一致。
+8. 工作区文件夹根（`workspace_roots`）由 `config_actions._open_agent_config_at_tab` 按加载器口径传入：仅已注册工作区传其 `working_dirs`（`roots[1:]`，`roots[0]` 是主目录，已由 AGENTS_CWD 根覆盖），未注册（Unspecified）工作区传空——加载器的 `runtime.workspace_folders` 对未注册工作区恒为空；`AgentsConfigScreen` 既有"空时以 `workspace_cwd` 补齐"的回退保留，补出的主目录根会被 AGENTS_CWD 根按 identity 去重吸收。
 
 
 ## 定制点登记预告

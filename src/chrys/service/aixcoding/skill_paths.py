@@ -273,22 +273,31 @@ def skill_root_entries(
     only when their container yields them.  ``gate`` is ``None`` when the root
     is searched; otherwise it names the profile toggle or global setting that
     disables it.  Entries whose ``gate`` is ``None`` carry the same paths, in
-    the same order, as the automatic roots ``_collect_skill_paths`` returns
-    (unless a profile ``paths`` entry aliases a workspace folder root, which
-    the loader deduplicates by filesystem identity).
+    the same order, as the automatic roots ``_collect_skill_paths`` returns,
+    with one exception: a profile ``paths`` entry that duplicates an automatic
+    root makes the loader keep the profile copy and drop the automatic one
+    (fixed roots dedupe by string, workspace folder roots by filesystem
+    identity), while the panel still lists the automatic root row.
     """
     from chrys.foundation.models.workspace import path_identity
     from chrys.foundation.platform import get_platform
 
     entries: list[SkillRootEntry] = []
-    seen: set[str] = set()
+    shown: set[str] = set()
+    scanned: set[str] = set()
     identities: set[str | tuple[int, int]] = set()
 
     def append_unique(source: SkillRootSource, path: str, gate: SkillRootGate | None) -> None:
-        if path in seen:
+        if gate is None:
+            if path in scanned:
+                return
+            scanned.add(path)
+            # Only roots the loader actually scans take part in identity dedupe;
+            # a gated-off root is absent from the loader's scanned path list.
+            identities.add(path_identity(path))
+        elif path in shown:
             return
-        seen.add(path)
-        identities.add(path_identity(path))
+        shown.add(path)
         entries.append(SkillRootEntry(source=source, path=path, exists=_is_directory(path), gate=gate))
 
     chrys_user_dir = get_platform().config_dir / "skills"
@@ -341,16 +350,21 @@ def skill_root_entries(
                 if not Path(folder).is_dir():
                     continue
             except OSError:
-                # Unreadable workspace folders are skipped, matching the loader's best-effort scan.
+                # Panel-only tolerance: the loader may propagate an unreadable
+                # workspace folder instead of skipping it.
                 continue
             skill_dir = str((Path(folder) / ".agents" / "skills").expanduser().resolve())
-            identity = path_identity(skill_dir)
-            if identity in identities:
+            if cwd_agents_gate is None:
+                identity = path_identity(skill_dir)
+                if identity in identities or skill_dir in scanned:
+                    continue
+                identities.add(identity)
+                scanned.add(skill_dir)
+                shown.add(skill_dir)
+            elif skill_dir in shown:
                 continue
-            identities.add(identity)
-            if skill_dir in seen:
-                continue
-            seen.add(skill_dir)
+            else:
+                shown.add(skill_dir)
             entries.append(
                 SkillRootEntry(
                     source=SkillRootSource.AGENTS_WORKSPACE,

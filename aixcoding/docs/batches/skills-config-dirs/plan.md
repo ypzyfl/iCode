@@ -4,7 +4,7 @@
 
 ## 状态
 
-实施完成，本地门禁与双 AI 自审（1 轮）完成；待责任人签认 `self-review.md` 后提 PR。
+实施完成，本地门禁与双 AI 自审（1 轮）完成，已签认 `self-review.md` 并提交 PR（`3aef3b39`）。PR 评审提出 P1 ×1 + P2 ×3，已全部修复并补验证（待追加提交与更新 PR 描述）；P3 建议按 self-review 第 2 轮记录处置。
 
 ## 待办
 
@@ -17,7 +17,9 @@
 - [x] i18n：`scripts/i18n.py extract → update → 翻译 → check`，同步 oracle ids
 - [x] 测试：定制 `aixcoding/tests/skills/test_skill_root_entries.py` + `aixcoding/tests/tui/test_skills_config_wiring.py` + 上游 `tests/app/tui/screens/test_skills_config.py`
 - [x] 验证与门禁：`verify.py --smart --paths ...`、ruff/format、ty 三平台、`gen_customizations.py --strict`、`check_docs.py --closure`，记入 verification.md
-- [ ] 双 AI 自审 + `self-review.md` + 交付 PR
+- [x] 双 AI 自审 + `self-review.md` + 交付 PR
+- [x] PR 评审修复：P1 工作区文件夹根口径（未注册工作区传空）、P2-1 identity 仅对已扫描根生效、P2-2 枚举失败可见占位行 + i18n、P2-3 docstring 例外与 profile paths 锚定用例；同步 design 假设 8 / test-plan / verification / self-review / plan
+- [ ] 追加提交并更新 PR 描述（§7 三节 + 行数对照）
 
 ## 挂起与备忘
 
@@ -27,3 +29,4 @@
 - 仓库根未跟踪文件（`NUL`、`$null`、`.workbuddy/`、`SKILL名称校验与来源优先级梳理.md` 等）属既有/用户资产，不动；它们会造成 `gen_customizations --strict` / `check_r3_markers` 本地噪声（CI 无这些目录），已在 verification.md 记录过滤后的通过结果。
 - 登记表三列反引号已按既有 design.md 约定去除（`gen_customizations` 只对落点去反引号）；非 R2 清单变更，不触发 R10 重签。
 - 双 AI 自审 1 轮：blocker 1 项（verification.md 空白）已补；suggestion 已修 F2/F3/F5/F6/F7/F9；F4（抽取共享根枚举 helper）按 R5 不修，理由见 self-review.md。
+- PR 评审（第 2 轮）：P1 + P2-1/2/3 已修；P3-1/2 不修留档，P3-3/4/5/6 已处理，P3-7 留待验收手工核对；详见 `self-review.md` 第 2 轮与 `verification.md` 末节。
