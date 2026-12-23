@@ -232,6 +232,7 @@ async def test_ready_dialog_keeps_the_strict_modal_and_labels() -> None:
 
         assert dialog.query_one("#update-now").has_focus, "opens focused on the single button"
         assert "启动安装程序" in dialog_module._READY_BODY, "the body says what confirming does"
-        assert "重新打开 AIxCoding" in dialog_module._READY_BODY, (
-            "the installer wizard does not relaunch the app (revision 33)"
+        assert "向导中完成安装" in dialog_module._READY_BODY, "the installer wizard handles the installation"
+        assert "重新打开 AIxCoding" not in dialog_module._READY_BODY, (
+            "the client does not promise the installer wizard relaunches the app"
         )
