@@ -81,7 +81,8 @@ def test_workdir_settings_stay_dormant_until_the_gate_is_enabled(config_dir: Pat
 
     loaded = load_settings(workdir=workdir)
 
-    assert loaded.settings.session_title_auto is True
+    # AIxCoding session titles: assert the default with dormant workdir settings
+    assert loaded.settings.session_title_auto is False
     assert loaded.source_for("session.title.auto").layer is Source.DEFAULT
     (dormant,) = loaded.dormant_workdir
     assert dormant.path == path
@@ -167,7 +168,8 @@ def test_the_gate_counts_only_from_the_user_document(config_dir: Path, workdir: 
     loaded = load_settings(workdir=workdir, workdir_config_enabled=True)
 
     assert loaded.settings.workdir_config_enabled is True
-    assert loaded.settings.session_title_auto is True
+    # AIxCoding session titles: assert the default when the project gate is inactive
+    assert loaded.settings.session_title_auto is False
     assert len(loaded.dormant_workdir) == 1
 
 
@@ -340,11 +342,12 @@ def test_a_workdir_may_enable_coordination_but_not_disable_it(config_dir: Path, 
 
 def test_a_workdir_may_disable_the_auto_title_but_not_enable_it(config_dir: Path, workdir: Path) -> None:
     freeze_process_env()
-    # Default True: switching the extra LLM traffic off is the allowed direction.
-    _enable_gate(config_dir)
+    # AIxCoding session titles: test the workdir override of an explicit opt-in
+    _write_user_yaml(config_dir, "workdir:\n  config_enabled: true\nsession:\n  title:\n    auto: true\n")
     _write_workdir_yaml(workdir, "session:\n  title:\n    auto: false\n")
     loaded = load_settings(workdir=workdir)
     assert loaded.settings.session_title_auto is False
+    assert loaded.source_for("session.title.auto").layer is Source.WORKDIR
 
     # The user opted out; the repository may not opt them back in.
     _write_user_yaml(config_dir, "workdir:\n  config_enabled: true\nsession:\n  title:\n    auto: false\n")
@@ -402,7 +405,8 @@ def test_null_and_blank_workdir_values_are_absences_not_values(config_dir: Path,
 
     assert loaded.settings.max_transient_retries is None
     assert loaded.source_for("llm.retry.max_transient").layer is Source.DEFAULT
-    assert loaded.settings.session_title_auto is True
+    # AIxCoding session titles: assert the default for a blank workdir value
+    assert loaded.settings.session_title_auto is False
     assert loaded.warnings == ()
 
 
@@ -504,7 +508,8 @@ def test_a_hermetic_load_ignores_the_workdir(config_dir: Path, workdir: Path) ->
 
     loaded = load_settings(env={}, workdir=workdir)
 
-    assert loaded.settings.session_title_auto is True
+    # AIxCoding session titles: assert the default under hermetic loading
+    assert loaded.settings.session_title_auto is False
     assert loaded.source_for("session.title.auto").layer is Source.DEFAULT
     assert loaded.dormant_workdir == ()
 

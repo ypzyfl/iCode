@@ -226,15 +226,16 @@ async def test_bool_row_persists_reload_keys_and_live_applies_live_keys() -> Non
         await pilot.pause()
         rows = _rows(dialog)
 
-        rows["session.title.auto"].query_one(Checkbox).value = False
+        # AIxCoding session titles: persist enabling the checkbox
+        rows["session.title.auto"].query_one(Checkbox).value = True
         await pilot.pause()
-        assert ports.persisted == [{"session.title.auto": False}]
+        assert ports.persisted == [{"session.title.auto": True}]
 
         rows["ui.theme"].query_one(Select).value = "textual-dark"
         await pilot.pause()
         assert ports.live == [("ui.theme", "textual-dark")]
         # LIVE keys never go through the persistence queue.
-        assert ports.persisted == [{"session.title.auto": False}]
+        assert ports.persisted == [{"session.title.auto": True}]
 
 
 async def test_search_ignore_checkbox_persists_in_tools_tab() -> None:
