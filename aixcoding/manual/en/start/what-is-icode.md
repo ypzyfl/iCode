@@ -4,7 +4,7 @@
 
 AIxCoding-CLI lets you interact with agents in natural language to read and edit files, run shell commands, search codebases, and perform other tasks. Complex tasks can also be delegated to sub-agents.
 
-The main way to interact with AIxCoding-CLI is through its terminal user interface (TUI), which brings conversations, task execution, and tool calls together in one place. Tool calls appear as cards so you can see what the agent is doing. Besides the TUI, AIxCoding-CLI also supports headless execution in scripts and running the TUI in a browser.
+The main way to interact with AIxCoding-CLI is through its terminal user interface (TUI), which brings conversations, task execution, and tool calls together in one place. Tool calls appear as cards so you can see what the agent is doing.
 
 ## 1. Key features
 

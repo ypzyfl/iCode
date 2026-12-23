@@ -452,3 +452,104 @@ Fork verify Summary: PASSED (exit 0)
 ```
 
 两轮修复合并后的提交范围：`aixcoding/manual` 下 21 个文件（zh-Hans 11、en 10，均为修改）+ plan.md、verification.md，共 23 个；不含上一批次 4 份记录与 `aixcoding-launch.py`。责任人指示"提交"；推送待另行指示。
+
+## 2026-12-24 责任人过目定稿修改清单
+
+开发 AI 向责任人逐项列出对定稿的两轮修改（第一轮 15 处、第二轮 6 处，见上两节），并说明：第一轮是开发 AI 把"剩下的都做掉"理解为包含处理此前列出的遗留问题；已推送的 `a920d367` 是责任人定稿的原文，修改只存在于桌面 md / pdf / html 与本地提交中。责任人答复"改就改了吧"——21 处全部保留，不撤回。
+
+对比已推送版本时发现的一处非开发 AI 差异：定稿技能章路径表第一行（"AIxCoding 默认用户级技能目录"）的对齐空格比 `a920d367` 同步时少 7 个，纯空白，内容无差异。定稿大小 349598 → 349591 字节，时间在首次同步（23:22）之后、第一轮修复（00:36）之前，其间开发 AI 的脚本只读定稿。已向责任人说明，责任人未提出异议。该行已随重新生成的 zh-Hans 技能页进入 `5ae4b3aa`。
+
+本轮提交 `5ae4b3aa`：23 个文件，均为修改（手册树 21 + plan.md、verification.md）。本地分支领先 `origin/docs/user-manual-v0.38.2-intranet` 1 个提交，未推送（未 fetch）。定稿当前 sha256 前 16 位 `bd66fb524aa227a9`，349295 字节，2026-12-24 00:57:30 之后未再变动，与 `5ae4b3aa` 的 zh-Hans 页面一致。
+
+评审提示词按第二轮修改后的状态刷新（`%TEMP%\manual-backup\intranet-sync\review-prompt.md`，`make_review_prompt.py` 生成）。更正三处过时内容：总览表残留小节名、修订历史加行两项已处理；提交信息补 `5ae4b3aa`。新增待评审事项：开发 AI 对定稿的 21 处修改，并写明第二轮里"请求重试""文件搜索""发送方式"三处是在责任人点名的三处之外一并删除的；技能章另两处已知不一致与 7 个空格的差异列为未处理项。
+
+## 2026-12-24 双 AI 评审（第一轮）与开发 AI 核实
+
+评审 AI：CodeBuddy CLI（GLM-5.3-Flash，独立会话；标识为评审 AI 自报），与开发 AI（ZCode / GLM-5.4）不同工具、不同模型。评审对象本地 HEAD `5ae4b3aa`，基点 `9316d031`。结论：无 blocker，1 条 suggestion、2 条 nit、1 条开放项。摘要与处置栏见 self-review.md。
+
+开发 AI 对 findings 的核实（只读，未改动任何手册文件）：
+
+- finding 1 属实。`zh-Hans/start/what-is-icode.md:7` 与 `en/start/what-is-icode.md:7` 均有该句，定稿 md 第 79 行。
+- finding 2 属实，行号有误。链接文字"管理和恢复会话"在 `zh-Hans/reference/tui-slash-commands.md:56`（`/sessions` 行），评审写的 :72 是 `/reload` 行。定稿 md 中该写法出现 1 次。
+- 开放项 4 属实。本文件「en 同步」一节写着"待责任人抽查"。
+- 同形态扫描（`claims_scan.py`，围栏外逐行，关键词：无界面、浏览器、`serve`、`workflow run`、终端状态、网络工具、自定义主题、Python 扩展、Hook、构建信息等）：命中 48 行，逐行看过。"把已删能力当作现有功能陈述"的只有 finding 1 这一句；其余是工具表行、设置键与配置文件键的说明、修订历史行，以及保留章（工作流参考）里的 `aixcoding-cli workflow run`。`配置工具` 表里的"网络搜索"行（写明使用 Exa）是否算同类，提请责任人判断。
+
+处置结果待责任人拍板后补记。
+
+## 2026-12-24 评审 findings 处置（第三轮修改）
+
+责任人拍板（2026-12-24）：finding 1"删掉"，finding 2"改"，开放项 4"豁"（"翻译的可以"，三处新译文保持原样）。`配置工具`表"网络搜索"行是否同类，责任人未指示，未动。finding 3（测试代码）不在本批次范围，未改。
+
+### 定稿 md
+
+改前备份 `%TEMP%\manual-backup\AIxCoding-CLI用户手册.before-round3-fix.20261224-014528.md`。脚本 `fix_manual3.py`：先核对改前哈希为 `bd66fb524aa227a9`（责任人与评审 AI 看到的状态），每处断言恰好匹配一次。
+
+| # | 位置 | 改动 |
+| --- | --- | --- |
+| 1 | 什么是 AIxCoding-CLI · 引言 | 删"除 TUI 外，AIxCoding-CLI 还支持在脚本中以无界面模式运行，或在浏览器中运行 TUI。" |
+| 2 | 斜杠命令参考 · `/sessions` 行 | 链接文字"管理和恢复会话"→"管理与恢复会话" |
+
+```
+before bd66fb524aa227a9 | after 427904d1877ee8c5 | edits 2（349188 字节，4413 行，行数不变）
+```
+
+修订历史未再加行：两处修改属于 2026-12-24 行已写的"处理删除遗留的悬空指引与不完整语句"。
+
+### 定稿文件的误粘贴与恢复
+
+2026-12-24 01:49:15 定稿被再次写入：`63dd2ec7e71d0049`，361056 字节，4480 行。与"改完应有的版本"对比多出 67 行，插在最后三行（FAQ 章末尾的三条平台说明）之前，中间隔一个空行。内容是本轮评审文字的开头一段，第一行为" tranet（评审对象 = 本地 HEAD 5ae4b3aa，基点 9316d031）"，与责任人发给开发 AI 的评审消息开头相同。其间开发 AI 的脚本只读定稿：能写定稿的只有三个修复脚本，运行于 00:36、00:57、01:45。判断为复制评审内容时粘贴进了打开着定稿的编辑器；此前的 7 个空格差异同理。
+
+责任人关闭编辑器后指示"你处理吧，安全起见，改完提供复审提示词"（2026-12-24）。`restore_manual.py` 先确认"当前文件删去插入的行"与"改前备份 + 两处修改"逐字节一致，才写入；带粘贴内容的版本备份在 `%TEMP%\manual-backup\AIxCoding-CLI用户手册.with-paste.20261224-020155.md`。恢复后 `427904d1877ee8c5`，349188 字节，4413 行。第一次尝试用的是"文件以批准内容为前缀"的检查，因插入点在最后三行之前而不成立，按设计中止、未写入；改为逐行比对后恢复。
+
+### 仓库同步（已完成，以"改完应有的版本"为基准验证）
+
+zh-Hans 重新生成：`pages: 23 | changed 2 | unchanged 21 | cross-page links 87 | distinct targets 45 | broken 0`（`start/what-is-icode.md`、`reference/tui-slash-commands.md`）。en `start/what-is-icode.md` 删同一句（`fix_en3.py`，恰好匹配一次；备份 `%TEMP%\manual-backup\en-what-is-icode.before-round3-fix.md`）；en `/sessions` 行的链接文字与英文章标题一致，无需改。
+
+```
+$ audit_manual.py --root C:/work/iCode --pdf <改完应有的版本>   === 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===
+$ check_links.py <改完应有的版本 + 46 页>                       结论: PASS
+$ parity.py aixcoding/manual                                  pages 23 | mismatching pages: 3（既有，无新增）
+$ loader_check.py aixcoding/manual                             pages checked 46 | problems 0
+```
+
+### PDF / HTML 重出
+
+```
+pypdf: pages 93 | bookmarks 35 | links {'in-document': 160} | PageMode /UseOutlines
+TOC page = page 3 | chapters in the manual 23 | missing from the TOC: [] | deleted chapters still listed: []
+placed: AIxCoding-CLI用户手册.pdf and AIxCoding-CLI用户手册.html replaced in place
+  AIxCoding-CLI用户手册.md    349188 bytes 427904d1877ee8c5
+  AIxCoding-CLI用户手册.html  396922 bytes 481f6851043b599c
+  AIxCoding-CLI用户手册.pdf  2785667 bytes 87e0e6f3ad381c5c
+```
+
+pypdf 全文抽查（比对时忽略空白）："除 TUI 外""无界面模式运行""管理和恢复会话"均 0 次；"管理与恢复会话" 3 次（第 3、9、70 页）；"便于了解智能体正在执行的操作" 1 次（第 4 页）；"评审对象""T1 问题重述""大方向表态"均 0 次。
+
+### 门禁（定稿恢复后，全部通过）
+
+```
+$ audit_manual.py --root C:/work/iCode --pdf <定稿>        === 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===
+$ check_links.py <定稿 + 46 页>                             结论: PASS
+$ parity.py aixcoding/manual                                pages 23 | mismatching pages: 3（既有，无新增）
+$ loader_check.py aixcoding/manual                          pages checked 46 | problems 0
+$ uv run python aixcoding/tools/check_docs.py --closure     check_docs: OK
+$ uv run python aixcoding/tools/gen_customizations.py --strict   check OK — 164 registration row(s) / 251 marker(s) across 29 design(s), 27 retired id(s), 0 warning(s)
+$ uv run pytest tests/foundation/test_documentation.py -n0  11 passed in 4.67s
+$ verify.py --smart --paths aixcoding/manual aixcoding/docs/batches/user-manual-v0.38.2-intranet（cmd 的 PATH 顺序）
+========== 1832 passed, 58 skipped, 3 warnings in 177.65s (0:02:57) ===========
+Fork verify Summary: PASSED (exit 0)
+```
+
+本轮提交范围（责任人 2026-12-24 指示"提交，推送新分支"）：`aixcoding/manual` 下 3 个文件（zh-Hans 2、en 1，各改 1 行）+ 本批次文档 plan.md、verification.md、self-review.md，共 6 个；不含上一批次 4 份记录与 `aixcoding-launch.py`。提交号与推送结果待补记。增量复审提示词已交责任人（`%TEMP%\manual-backup\intranet-sync\rereview-prompt.md`）。
+
+### 增量复审（2026-12-24）
+
+评审 AI：CodeBuddy CLI（GLM-5.3-Flash，独立会话；标识为评审 AI 自报），只复审增量。结论：**复审通过**。
+
+- finding 1、2 修复正确：zh / en 同句删除后段落干净收束、无残句，两侧仍逐句对应；链接文字与目标章标题及锚点一致，en 侧不改是对的。
+- `git diff 5ae4b3aa -- aixcoding/manual` 恰为 3 个文件各 1 行；定稿相对改前备份恰 2 处。
+- 误粘贴的还原有独立佐证：评审 AI 对被粘贴的文件自行剔除 67 行后重建，哈希与当前定稿相同（`427904d1877ee8c5`）。
+- 评审 AI 重跑 `audit_manual.py`（全绿）与 `check_links.py`（PASS），并用 pypdf 抽查 PDF 全文（93 页；被删句 0 次、粘贴文字 0 次、"管理与恢复会话" 3 次、旧写法 0 次）。
+- "网络搜索"行维持挂起。
+
+以上为评审 AI 自述，开发 AI 未重复其盲重建。

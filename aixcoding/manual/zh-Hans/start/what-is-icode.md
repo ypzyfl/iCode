@@ -4,7 +4,7 @@
 
 AIxCoding-CLI 支持通过自然语言与智能体交互，完成文件阅读与修改、Shell 命令执行、代码库搜索等任务，也可以将复杂任务委派给子智能体。
 
-AIxCoding-CLI 的主要交互方式是终端用户界面（Terminal User Interface，TUI），用于集中呈现对话、任务执行和工具调用过程。工具调用会以卡片形式展示，便于了解智能体正在执行的操作。除 TUI 外，AIxCoding-CLI 还支持在脚本中以无界面模式运行，或在浏览器中运行 TUI。
+AIxCoding-CLI 的主要交互方式是终端用户界面（Terminal User Interface，TUI），用于集中呈现对话、任务执行和工具调用过程。工具调用会以卡片形式展示，便于了解智能体正在执行的操作。
 
 ## 1. 核心特点
 
