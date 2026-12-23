@@ -13,15 +13,7 @@ from __future__ import annotations
 from textual.app import App
 
 from chrys.app.aixcoding.update import dialog as dialog_module
-from chrys.app.aixcoding.update.dialog import (
-    CANCEL,
-    CONFIRM,
-    LATER,
-    SKIP,
-    UpdateConfirmDialog,
-    UpdateDownloadDialog,
-    UpdateReadyDialog,
-)
+from chrys.app.aixcoding.update.dialog import CONFIRM, LATER, SKIP, UpdateConfirmDialog, UpdateReadyDialog
 from chrys.service.aixcoding.update.client import AppUpdate
 
 
@@ -243,76 +235,3 @@ async def test_ready_dialog_keeps_the_strict_modal_and_labels() -> None:
         assert "重新打开 AIxCoding" in dialog_module._READY_BODY, (
             "the installer wizard does not relaunch the app (revision 33)"
         )
-
-
-async def test_download_dialog_progress_and_cancel() -> None:
-    """UpdateDownloadDialog shows progress and lets the user cancel."""
-    app = _Harness()
-    async with app.run_test() as pilot:
-        answers: list[str] = []
-        cancelled: list[bool] = []
-        dialog = UpdateDownloadDialog(
-            _update(),
-            answers.append,
-            on_cancel=lambda: cancelled.append(True),
-            on_retry=lambda: None,
-        )
-        app.push_screen(dialog)
-        await pilot.pause()
-
-        assert dialog.query_one("#update-cancel").display is True
-        assert dialog.query_one("#update-retry").display is False
-        assert dialog.query_one("#update-later").display is False
-
-        dialog.update_progress(5 * 1024 * 1024, 10 * 1024 * 1024)
-        await pilot.pause()
-        body = str(dialog.query_one("#update-dialog-body").render())
-        assert "50%" in body and "5.0 MB / 10.0 MB" in body
-
-        dialog.set_unpacking()
-        await pilot.pause()
-        assert "校验并解压" in str(dialog.query_one("#update-dialog-body").render())
-
-        await pilot.click("#update-cancel")
-        assert cancelled == [True]
-        assert answers == [CANCEL]
-
-
-async def test_download_dialog_error_retry_and_later() -> None:
-    """On failure, UpdateDownloadDialog shows the reason with Retry and Later buttons."""
-    app = _Harness()
-    async with app.run_test() as pilot:
-        answers: list[str] = []
-        retried: list[bool] = []
-        dialog = UpdateDownloadDialog(
-            _update(),
-            answers.append,
-            on_cancel=lambda: None,
-            on_retry=lambda: retried.append(True),
-        )
-        app.push_screen(dialog)
-        await pilot.pause()
-
-        dialog.show_error("下载超时")
-        await pilot.pause()
-
-        assert dialog.query_one("#update-cancel").display is False
-        assert dialog.query_one("#update-retry").display is True
-        assert dialog.query_one("#update-later").display is True
-        assert dialog.query_one("#update-retry").has_focus
-        assert "下载超时" in str(dialog.query_one("#update-dialog-body").render())
-
-        await pilot.press("right")
-        await pilot.pause()
-        assert dialog.query_one("#update-later").has_focus
-
-        await pilot.click("#update-retry")
-        await pilot.pause()
-        assert retried == [True]
-        assert dialog.query_one("#update-cancel").display is True
-        assert answers == [], "retry keeps the dialog open"
-
-        dialog.show_error("网络连接中断")
-        await pilot.pause()
-        await pilot.click("#update-later")
-        assert answers == [LATER]

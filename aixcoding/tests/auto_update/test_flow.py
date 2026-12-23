@@ -18,14 +18,12 @@ import asyncio
 import contextlib
 import json
 import logging
-import threading
 import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import httpx
 import pytest
 from aixcoding.mock.update import server as update_server
 
@@ -151,23 +149,14 @@ def board(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
             return CheckResult(CheckOutcome.CANDIDATE, value)
         return value
 
-    async def _download(config_dir: Any, update: AppUpdate, **_kwargs: Any) -> flow_module._DownloadOutcome:
+    async def _download(config_dir: Any, update: AppUpdate) -> Path | None:
         state["downloaded"].append((update.download_url, update.version))
         if not state["downloads"]:
-            return flow_module._DownloadOutcome(reason="下载失败")
-        value = state["downloads"].pop(0)
-        if isinstance(value, flow_module._DownloadOutcome):
-            return value
-        if value is None:
-            return flow_module._DownloadOutcome(reason="下载失败")
-        return flow_module._DownloadOutcome(installer=value)
-
-    async def _no_download_dialog(*_args: Any, **_kwargs: Any) -> None:
-        return None
+            return None
+        return state["downloads"].pop(0)
 
     monkeypatch.setattr(flow_module, "_ask_confirm", _ask_confirm)
     monkeypatch.setattr(flow_module, "_ask_ready", _ask_ready)
-    monkeypatch.setattr(flow_module, "_open_download_dialog", _no_download_dialog)
     monkeypatch.setattr(flow_module, "_fetch_in_background", _fetch)
     monkeypatch.setattr(flow_module, "_download_in_background", _download)
 
@@ -835,186 +824,3 @@ async def test_skip_logs_user_decision_info(board: Any) -> None:
     assert read_state(board.tmp_path).skipped_version == "9.9.9", "the skip still persists"
     detail_records = [r.getMessage() for r in detail if "已跳过版本" in r.getMessage()]
     assert detail_records, "PR #141 review C2: the skip INFO double-writes onto detail"
-
-
-def test_safe_url_basename_appends_zip_for_extensionless_api_urls() -> None:
-    """Extensionless download endpoints must still pass zip suffix validation."""
-    assert flow_module._safe_url_basename("http://m/api/v2/download?id=42") == "download.zip"
-    assert flow_module._safe_url_basename("http://m/attachments/12345") == "12345.zip"
-
-
-def test_download_retries_and_resumes_with_range(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Transient transport error keeps the partial file and resumes via HTTP Range 206."""
-    package = _make_release_zip(tmp_path / "payload")
-    raw = package.read_bytes()
-    split_at = len(raw) // 2
-    seen_ranges: list[str | None] = []
-    progress: list[tuple[int, int | None]] = []
-
-    class _Response:
-        def __init__(self, attempt: int, range_header: str | None) -> None:
-            self._attempt = attempt
-            if attempt == 1:
-                self.status_code = 200
-                self.headers = {"content-length": str(len(raw))}
-            else:
-                assert range_header == f"bytes={split_at}-"
-                self.status_code = 206
-                self.headers = {"content-range": f"bytes {split_at}-{len(raw) - 1}/{len(raw)}"}
-
-        def raise_for_status(self) -> None:
-            pass
-
-        def iter_bytes(self) -> Any:
-            if self._attempt == 1:
-                yield raw[:split_at]
-                raise httpx.ReadError("connection reset")
-            yield raw[split_at:]
-
-    attempt_counter = {"n": 0}
-
-    class _Stream:
-        def __init__(self, range_header: str | None) -> None:
-            self._range_header = range_header
-
-        def __enter__(self) -> _Response:
-            attempt_counter["n"] += 1
-            return _Response(attempt_counter["n"], self._range_header)
-
-        def __exit__(self, *_exc: object) -> bool:
-            return False
-
-    class _Client:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
-
-        def __enter__(self) -> _Client:
-            return self
-
-        def __exit__(self, *_exc: object) -> bool:
-            return False
-
-        @staticmethod
-        def stream(_method: str, _url: str, *, headers: dict[str, str] | None = None) -> _Stream:
-            range_header = (headers or {}).get("Range")
-            seen_ranges.append(range_header)
-            return _Stream(range_header)
-
-    monkeypatch.setattr(flow_module.httpx, "Client", _Client)
-    monkeypatch.setattr(flow_module, "_DOWNLOAD_RETRY_DELAYS", (0.0, 0.0))
-
-    outcome = flow_module._download_package_with_outcome(
-        PACKAGE_URL,
-        tmp_path / "out",
-        on_progress=lambda done, total: progress.append((done, total)),
-    )
-
-    assert outcome.installer is not None
-    assert seen_ranges == [None, f"bytes={split_at}-"]
-    assert progress and progress[-1] == (len(raw), len(raw))
-
-
-def test_download_failure_logs_public_warning_with_reason(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Failed downloads log a visible WARNING reason on aixcoding.update and detail."""
-    _fake_download(monkeypatch, b"<html>gateway login</html>")
-
-    with _user_decision_spy() as public, _detail_spy() as detail:
-        outcome = flow_module._download_package_with_outcome(PACKAGE_URL, tmp_path)
-
-    assert outcome.installer is None
-    assert outcome.reason == "安装包校验失败"
-    warnings = [r.getMessage() for r in public if r.levelno == logging.WARNING]
-    assert any("安装包校验失败" in msg for msg in warnings)
-    assert any("安装包校验失败" in r.getMessage() for r in detail)
-
-
-def test_download_cancel_cleans_up_partial(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Setting cancel_event aborts streaming and removes the partial file."""
-    cancel_event = threading.Event()
-
-    class _Response:
-        status_code = 200
-
-        def __init__(self) -> None:
-            self.headers = {"content-length": "4096"}
-
-        def raise_for_status(self) -> None:
-            pass
-
-        def iter_bytes(self) -> Any:
-            yield b"PK\x03\x04" + b"x" * 100
-            cancel_event.set()
-            yield b"y" * 100
-
-    class _Stream:
-        def __enter__(self) -> _Response:
-            return _Response()
-
-        def __exit__(self, *_exc: object) -> bool:
-            return False
-
-    class _Client:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
-
-        def __enter__(self) -> _Client:
-            return self
-
-        def __exit__(self, *_exc: object) -> bool:
-            return False
-
-        @staticmethod
-        def stream(*_args: object, **_kwargs: object) -> _Stream:
-            return _Stream()
-
-    monkeypatch.setattr(flow_module.httpx, "Client", _Client)
-
-    outcome = flow_module._download_package_with_outcome(PACKAGE_URL, tmp_path, cancel_event=cancel_event)
-
-    assert outcome.cancelled is True
-    assert outcome.installer is None
-    assert not list(tmp_path.glob("*.part"))
-
-
-async def test_acquire_package_retries_via_download_dialog(board: Any) -> None:
-    """In-dialog retry re-runs the download and succeeds on the second attempt."""
-    installer = _make_installer(board.tmp_path)
-    board.state["downloads"] = [
-        flow_module._DownloadOutcome(reason="下载超时"),
-        flow_module._DownloadOutcome(installer=installer),
-    ]
-    errors_shown: list[str] = []
-    closed_ready: list[bool] = []
-
-    class _StubDownloadDialog:
-        def __init__(self, on_retry: Any) -> None:
-            self._on_retry = on_retry
-
-        def update_progress(self, _done: int, _total: int | None) -> None:
-            pass
-
-        def set_unpacking(self) -> None:
-            pass
-
-        def show_error(self, reason: str) -> None:
-            errors_shown.append(reason)
-            self._on_retry()
-
-        def close_ready(self) -> None:
-            closed_ready.append(True)
-
-    async def _open_dialog(_app: Any, _update: AppUpdate, *, on_cancel: Any, on_retry: Any, on_result: Any) -> Any:
-        return _StubDownloadDialog(on_retry)
-
-    board.monkeypatch.setattr(flow_module, "_open_download_dialog", _open_dialog)
-
-    result = await flow_module._acquire_package(
-        _FakeApp(),
-        board.tmp_path,
-        AppUpdate(version=NEWER, download_url=PACKAGE_URL),
-    )
-
-    assert result == installer
-    assert errors_shown == ["下载超时"]
-    assert closed_ready == [True]
-    assert len(board.state["downloaded"]) == 2
