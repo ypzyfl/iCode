@@ -9,6 +9,11 @@ on:
         description: 'Release ref to validate; empty uses the triggering ref'
         type: string
         default: ''
+      # AIxCoding CD CI macOS runner: allow callers to opt into larger runners (aixcoding/docs/batches/cd-ci-macos-runners/design.md)
+      use_large_macos_runner:
+        description: 'Use larger macOS runners for CD validation'
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ inputs.build_ref || github.ref }}-${{ github.workflow }}
@@ -141,7 +146,8 @@ jobs:
 
   test_macos:
     name: Unix shard (${{ matrix.label }})
-    runs-on: macos-latest
+    # AIxCoding CD CI macOS runner: select the runner for macOS test shards (aixcoding/docs/batches/cd-ci-macos-runners/design.md)
+    runs-on: ${{ inputs.use_large_macos_runner == true && 'macos-15-xlarge' || 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -449,7 +455,8 @@ jobs:
   wheel_install:
     name: Install wheel (${{ matrix.label }})
     needs: build
-    runs-on: ${{ matrix.os }}
+    # AIxCoding CD CI macOS runner: select the macOS wheel install runner (aixcoding/docs/batches/cd-ci-macos-runners/design.md)
+    runs-on: ${{ inputs.use_large_macos_runner == true && matrix.label == 'macos' && 'macos-15-xlarge' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:

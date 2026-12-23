@@ -87,6 +87,38 @@ def test_cd_keeps_ci_on_by_default_and_requires_successful_build_dependencies():
         assert 'test "${{ needs.' + dependency + '.result }}" = "success"' in checks
 
 
+def test_cd_enables_larger_macos_ci_runners_without_changing_regular_ci_defaults():
+    workflows = REPO_ROOT / ".github/workflows"
+    cd = yaml.load((workflows / "cd.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    ci = yaml.load((workflows / "ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    bridge = yaml.load((workflows / "aixcoding-upstream-ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert cd["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml"
+    assert cd["jobs"]["ci"]["with"]["use_large_macos_runner"] == "true"
+    runner_input = ci["on"]["workflow_call"]["inputs"]["use_large_macos_runner"]
+    assert runner_input["type"] == "boolean"
+    assert runner_input["default"] == "false"
+    assert bridge["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml"
+    assert "use_large_macos_runner" not in bridge["jobs"]["ci"].get("with", {})
+
+    jobs = ci["jobs"]
+    assert jobs["test_macos"]["runs-on"] == (
+        "${{ inputs.use_large_macos_runner == true && 'macos-15-xlarge' || 'macos-latest' }}"
+    )
+    assert {shard["label"] for shard in jobs["test_macos"]["strategy"]["matrix"]["include"]} == {
+        "macos/core",
+        "macos/1/tui",
+        "macos/2/tui",
+        "macos/3/tui",
+    }
+    assert jobs["wheel_install"]["runs-on"] == (
+        "${{ inputs.use_large_macos_runner == true && matrix.label == 'macos' && 'macos-15-xlarge' || matrix.os }}"
+    )
+    assert jobs["wheel_install"]["strategy"]["matrix"]["include"] == [
+        {"label": "macos", "os": "macos-latest"},
+        {"label": "windows", "os": "windows-latest"},
+    ]
+
+
 @pytest.mark.parametrize(
     ("mode", "version", "ref", "release_tag", "expected_version"),
     [
