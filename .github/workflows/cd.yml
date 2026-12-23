@@ -222,11 +222,12 @@ jobs:
           # (and occasionally compile) x86_64 wheels for the bundled interpreter.
           # Windows on Arm builds natively on windows-11-arm for the same reason.
           # AIxCoding branding: release command artifacts
+          # AIxCoding macOS release runners: use native larger runners (aixcoding/docs/batches/macos-release-runners/design.md)
           all_targets='[
             {"target":"x86_64-unknown-linux-musl","os":"ubuntu-latest","artifact":"aixcoding-cli-linux-x86_64","platform":"linux"},
             {"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm","artifact":"aixcoding-cli-linux-aarch64","platform":"linux","glibc_floor":"2.18"},
-            {"target":"aarch64-apple-darwin","os":"macos-latest","artifact":"aixcoding-cli-macos-aarch64","platform":"macos"},
-            {"target":"x86_64-apple-darwin","os":"macos-15-intel","artifact":"aixcoding-cli-macos-x86_64","platform":"macos"},
+            {"target":"aarch64-apple-darwin","os":"macos-15-xlarge","artifact":"aixcoding-cli-macos-aarch64","platform":"macos"},
+            {"target":"x86_64-apple-darwin","os":"macos-15-large","artifact":"aixcoding-cli-macos-x86_64","platform":"macos"},
             {"target":"x86_64-pc-windows-msvc","os":"windows-latest","artifact":"aixcoding-cli-windows-x86_64.exe","platform":"windows"},
             {"target":"aarch64-pc-windows-msvc","os":"windows-11-arm","artifact":"aixcoding-cli-windows-aarch64.exe","platform":"windows"}
           ]'
