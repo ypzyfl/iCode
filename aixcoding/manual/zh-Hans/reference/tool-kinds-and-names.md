@@ -10,7 +10,7 @@ AIxCoding-CLI 使用工具类别（`tool_kind`）对用途或来源相近的工�
 
 | 工具类别                | 内置                   | 用途或来源                       | 工具名称                                                           |
 | ------------------- | -------------------- | --------------------------- | -------------------------------------------------------------- |
-| `shell`             | 是                    | 执行 Shell 命令                 | 当前 Shell 的名称；Windows 上检测到 Git Bash 时还包括 `git_bash`，            |
+| `shell`             | 是                    | 执行 Shell 命令                 | 当前 Shell 的名称；Windows 上检测到 Git Bash 时还包括 `git_bash`。            |
 | `filesystem.read`   | 是                    | 读取文件和查看图像                   | `read_file`、`view_image`                                       |
 | `filesystem.write`  | 是                    | 创建、覆写和编辑文件                  | `write_file`、`edit_file`                                       |
 | `search`            | 是                    | 搜索文件内容和文件名                  | `grep`、`glob`                                                  |
@@ -30,7 +30,7 @@ AIxCoding-CLI 使用工具类别（`tool_kind`）对用途或来源相近的工�
 
 无论 `tools.builtins` 列出哪些类别，每个智能体都有 `sleep`。仍列出 `sleep` 的配置照常加载，下次保存该配置时 AIxCoding-CLI 会将其移除。
 
-AIxCoding-CLI 自带的智能体都没有启用 `web_search` 和 `web_fetch`。智能体包含这两个工具时，如果某个工具的模式为 `off`。
+AIxCoding-CLI 自带的智能体都没有启用 `web_search` 和 `web_fetch`。
 
 ## 2. Shell 工具名称
 

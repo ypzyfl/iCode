@@ -156,7 +156,7 @@ tools:
         Authorization: "Bearer {{MCP_API_TOKEN}}"
 ```
 
-`env` 和 `headers` 都是键值映射：左侧填写变量名或请求头名称，右侧填写对应的值。值可以直接填写，也可以用 `{{ENV_VAR}}` 引用启动 AIxCoding-CLI 前已设置的环境变量，或用 `{{!command}}` 使用命令输出的内容（参阅通过命令获取 API 密钥）。`env` 中引用的变量缺失或为空，或者命令第一次就失败时，服务器连接失败；`headers` 仅在 `resolve_header_templates` 为 `true` 时解析占位符并应用这一规则。
+`env` 和 `headers` 都是键值映射：左侧填写变量名或请求头名称，右侧填写对应的值。值可以直接填写，也可以用 `{{ENV_VAR}}` 引用启动 AIxCoding-CLI 前已设置的环境变量，或用 `{{!command}}` 使用命令输出的内容。`env` 中引用的变量缺失或为空，或者命令第一次就失败时，服务器连接失败；`headers` 仅在 `resolve_header_templates` 为 `true` 时解析占位符并应用这一规则。
 
 | 字段 | 类型 | 默认值 | 适用范围 | 说明 |
 | --- | --- | --- | --- | --- |

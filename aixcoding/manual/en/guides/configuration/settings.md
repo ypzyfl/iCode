@@ -20,12 +20,12 @@ You can also open a tab directly with `/settings <tab>`:
 
 | Tab | `<tab>` | Main settings |
 | --- | --- | --- |
-| General | `general` | Appearance, input and updates |
-| Models & Agents | `models` | Default agent, model roles, and request retries |
-| Safety | `safety` | Approval, working directory trust, credentials, diagnostics, and telemetry |
+| General | `general` | Appearance and input |
+| Models & Agents | `models` | Default agent and model roles |
+| Safety | `safety` | Approval and working directory trust |
 | Sessions | `sessions` | Session titles, storage, and rollback snapshots |
-| Tools | `tools` | File search, images, agent questions, and workspace notices |
-| Notifications | `notifications` | Notification toggles, delivery methods, and events |
+| Tools | `tools` | Images, agent questions, and workspace notices |
+| Notifications | `notifications` | Notification toggles and events |
 
 For example, enter `/settings safety` to open the **Safety** tab directly.
 
@@ -128,6 +128,8 @@ If AIxCoding-CLI cannot save a backup during upgrade, it leaves the older trust 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
 | Rollback snapshots to keep | Sets the maximum number of rollback snapshots kept per session. AIxCoding-CLI creates a snapshot before it starts processing each newly submitted prompt; older snapshots are deleted automatically when the limit is exceeded. Snapshots are stored in the session folder's `snapshots` subdirectory. Keeping more snapshots lets `/rollback` return to more earlier session states, but uses more disk space. | On close |
+
+### Tools
 
 #### Images
 

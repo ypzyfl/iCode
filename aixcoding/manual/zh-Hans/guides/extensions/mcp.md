@@ -25,7 +25,7 @@
 
 HTTP 请求头值和 STDIO 环境变量值都可以使用 `{{ENV_VAR}}` 引用启动 AIxCoding-CLI 前已经设置的环境变量。环境变量名只能包含字母、数字和下划线，且不能以数字开头。
 
-两者也可以用 `{{!command}}` 使用命令输出的内容，例如 `Bearer {{!tokenprovider gettoken}}`。命令需要满足的条件参阅通过命令获取 API 密钥。HTTP 服务器在 AIxCoding-CLI 运行期间会获得新值；STDIO 服务器会一直使用启动时的值，只有 AIxCoding-CLI 再次启动它时才会获得新值。如果命令第一次就失败，服务器连接失败。
+两者也可以用 `{{!command}}` 使用命令输出的内容，例如 `Bearer {{!tokenprovider gettoken}}`。HTTP 服务器在 AIxCoding-CLI 运行期间会获得新值；STDIO 服务器会一直使用启动时的值，只有 AIxCoding-CLI 再次启动它时才会获得新值。如果命令第一次就失败，服务器连接失败。
 
 手工编辑 YAML 时，请求头和环境变量中的数字值会作为文本读取。`timeout` 请填写不带引号的正整数；无效值需要修正后才能保存。
 

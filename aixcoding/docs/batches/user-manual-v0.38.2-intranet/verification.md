@@ -273,3 +273,182 @@ staged by status: 4 A / 18 D / 43 M        staged total: 65
 ```
 
 再加上 verification.md 与 plan.md 自身，本次提交共 **67 个文件 = 18 删 + 43 改 + 6 新增**（最终数字在提交后用 `git show --stat` 复核，见下一次更新）。不纳入：上一批次 `aixcoding/docs/batches/user-manual-v0.38.2/` 下 4 份未提交的记录改动、根目录未跟踪的 `aixcoding-launch.py`。仓库未配置 git 钩子；提交仍按规则用 `--no-verify`，避免钩子暂存未入库的改动。
+
+提交与推送的复核：
+
+```
+commit a920d367 | parent 9316d031 | files in the commit: 67 (6 A / 18 D / 43 M)   (expected 67)
+67 files changed, 795 insertions(+), 6025 deletions(-)
+git push -u origin docs/user-manual-v0.38.2-intranet -> * [new branch]
+local HEAD == remote head: a920d367469e23f537b673446749f3472244502e
+remote branch vs its base 9316d031: 67 files, 1 commit(s)
+```
+
+## 2026-12-24 删改遗留修复（责任人指示"剩下的都做掉"）
+
+前两节"定稿缺陷扫描"列出的问题由责任人指示处理。原则：最小修改、不新增内容——格式问题按原意修正；悬空指引与残句按责任人定稿时的做法删掉指向的半句；被连带删掉的半句补回。
+
+### 定稿 md
+
+改前备份 `%TEMP%\manual-backup\AIxCoding-CLI用户手册.before-leftover-fix.20261224-003629.md`。脚本 `fix_manual.py` 对每处简单修改断言"恰好匹配一次"，否则整体中止、不写盘；表格行按表内含"技能目录"定位（快捷指令章有同样表头的表）。
+
+```
+before 1e4f0504c8ebc4f0 | after 4601f56a2c45fbf2 | lines 4409 -> 4412 | change blocks 15 (逐行 diff 核对)
+```
+
+| # | 位置 | 改动 |
+| --- | --- | --- |
+| 1 | 安装和使用技能 · 路径表 | 8 行的路径加反引号（不改文字）。此前 `<team>`、`<cwd>`、`<key>`、`<folder>`、`<env>` 在 HTML 里未转义，`%USERPROFILE%\.aixcoding` 的 `\.` 被吃掉 |
+| 2 | 配置 AIxCoding-CLI 设置 | "图片"小节前补回标题行 `### 工具` |
+| 3 | 配置审批模式 · 策略表 | "审批模型逐项检查下表中的风险" → "审批模型逐项检查风险" |
+| 4 | 配置审批模式 | 删"…还会指出命中了下方清单中的哪项风险。" |
+| 5 | 连接 MCP 服务器 | 删"命令需要满足的条件参阅通过命令获取 API 密钥。" |
+| 6 | 智能体配置文件参考 | 删"（参阅通过命令获取 API 密钥）" |
+| 7 | AIxCoding-CLI 设置文件参考 · `llm.credential_command.ttl_seconds` | 删"参阅通过命令获取 API 密钥" |
+| 8 | AIxCoding-CLI 设置文件参考 · `llm.retry.max_transient` | "默认次数：TUI`aixcoding-cli workflow run` 为 `18` 次" → "默认次数：TUI 为 `10` 次，`aixcoding-cli workflow run` 为 `18` 次" |
+| 9 | 编写和使用快捷指令 · 引言 | 结尾"；"改"。" |
+| 10 | 配置工具 · "询问用户"行 | 删结尾的"；" |
+| 11 | 工具类别和名称 | 删"智能体包含这两个工具时，如果某个工具的模式为 `off`。" |
+| 12 | 管理与恢复会话 | 删"搜索框上方的“TUI”“CLI”复选框分别对应最后在 TUI 中。" |
+| 13 | 配置记忆 | 删"AIxCoding-CLI 会提示并从本地历史继续。" |
+| 14 | 工具类别和名称 · `shell` 行 | 结尾"，"改"。"（更早遗留：23 日 09:05 快照、旧仓库页、英文页均如此） |
+| 15 | 编写和使用快捷指令 | 两段正文之间补空行 |
+
+未改、待责任人定夺的三项：
+- 配置审批模式第 4 节"按 Y 批准 / N 拒绝""拒绝时可填原因"两条在定稿中已删，未恢复（是否误删由责任人确认）。
+- 设置章开头"标签页 | 主要设置"总览表仍列着已从正文删除的小节名（更新、请求重试、凭据、诊断与遥测、文件搜索、发送方式）。该表描述 TUI 标签页本身，未改。
+- 修订历史表未为本次修复另加一行。
+
+扫描（`defects2.py`：删除标题由新旧页面 diff 自动提取，共 176 个；另查断句与"下表"指引）：
+
+```
+             指向已删标题的指引   相邻正文行
+修复前              3                1
+修复后              0                0
+check_links.py <定稿>: 内锚引用 154 | 失效 0 | 第三方外链 0     PASS
+```
+
+剩余命中逐条看过，均为误报（分号分隔的枚举列表、有意的 `<br>`、表示方位的"下方"）。扫描属启发式规则，不是门禁。
+
+### PDF / HTML 重出
+
+`build_pdf.py`（md2html → Edge 无头打印 → `add_bookmarks.py` → pypdf 复核 → 就地替换）。修复前的 PDF / HTML 备份在 `%TEMP%\manual-backup\before-leftover-fix-pdf-20261224-003802\`。
+
+```
+HTML written: …\AIxCoding-CLI用户手册.new.html 229900 bytes
+4669402 bytes written to file …\tmp-print.pdf
+书签写入完成：35 条（7 部 / 23 章 / 5 节），页数 93
+pypdf: pages 93 | bookmarks 35 | links {'in-document': 160} | PageMode /UseOutlines
+TOC page = page 3 | chapters in the manual 23 | missing from the TOC: [] | deleted chapters still listed: []
+html: '&lt;team&gt;' 4 | raw '<team>' 0 | '%USERPROFILE%\.aixcoding' 4
+placed: AIxCoding-CLI用户手册.pdf and AIxCoding-CLI用户手册.html replaced in place
+  AIxCoding-CLI用户手册.md  349174 bytes 4601f56a2c45fbf2
+  AIxCoding-CLI用户手册.html 396866 bytes 4bedfcb2eedb4a3d
+  AIxCoding-CLI用户手册.pdf 2786040 bytes b5a3d059a2837773
+```
+
+构建脚本自身的两处校验代码错误（目录页页码取错、取章名未跳过代码块）在替换文件之前就被脚本的失败保护拦下，修正后重跑；正式文件未被半成品覆盖。
+
+### 仓库同步
+
+- zh-Hans：重跑 `step2_gen_zh_pages.py`，`pages: 23 | changed 11 | unchanged 12 | cross-page links 87 | broken 0`。变化的 11 页正是上表涉及的 11 章，其余 12 页与上次生成逐字节相同。
+- en：`fix_en.py` 对 10 个文件做等价修改（每处断言恰好匹配一次，保持各文件行尾）。第 11 章"配置工具"的英文原本就没有那个分号，无需改动。技能表 8 行加反引号（git diff：8 行移除、8 行新增，文字不变）。
+
+```
+$ audit_manual.py --root C:/work/iCode --pdf <定稿>
+=== 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===        exit 0
+$ parity.py   pages 23 | mismatching pages: 3      （与修复前相同的 3 页既有差异，无新增）
+$ check_links.py <定稿 + 46 页>   files 47 | broken/external 0 | 结论 PASS
+```
+
+### 门禁
+
+```
+$ uv run python aixcoding/tools/check_docs.py --closure            check_docs: OK
+$ uv run python aixcoding/tools/gen_customizations.py --strict     check OK — 164 row(s) / 251 marker(s) / 0 warning(s)
+$ uv run pytest tests/foundation/test_documentation.py -n0         11 passed
+$ loader_check.py aixcoding/manual                                  groups 7 | leaves 23 | pages checked 46 | problems 0
+$ uv build --wheel                                                  Successfully built dist\icode_tui-0.38.0-py3-none-any.whl
+$ uv run python scripts/check_wheel.py dist/icode_tui-0.38.0-py3-none-any.whl
+==> icode_tui-0.38.0-py3-none-any.whl: metadata, all 47 user-guide files and the zh-Hans catalog present
+==> aixcoding-cli reports 0.38.0; 13 help screens render
+==> installed package probes pass                                  exit 0
+$ verify.py --smart --paths aixcoding/manual <18 deleted>（cmd / PowerShell 的 PATH 顺序）
+========== 1832 passed, 58 skipped, 3 warnings in 150.84s (0:02:30) ===========
+Fork verify Summary: PASSED (exit 0)
+```
+
+wheel 的 47 个指南文件 = 46 页 + `index.yaml`（删除前为 65）。`dist/` 被 git 忽略。
+
+观察项（不在本批次范围，未处理）：`pyproject.toml` 的包版本是 `0.38.0`，wheel 与 `aixcoding-cli` 报告 0.38.0；手册封面写的是 v0.38.2。
+
+### 本轮待提交范围（未提交，待责任人授权）
+
+`aixcoding/manual` 下 21 个文件（zh-Hans 11、en 10，均为修改，无增删）+ 本批次文档 plan.md、verification.md 2 份，共 23 个（requirements.md 的验收打勾已含在 `a920d367` 里）。上一批次 4 份记录与 `aixcoding-launch.py` 仍不纳入。
+
+## 2026-12-24 责任人对四项待定的答复与第二轮修改
+
+责任人的答复与落地：
+
+| 待定项 | 答复 | 落地 |
+| --- | --- | --- |
+| 提交并推送本轮修复 | "提交" | 只做提交；推送待另行指示 |
+| 审批章第 4 节两条操作说明是否恢复 | "只要不影响我审批过的，你随意弄" | 不恢复——恢复等于改动已定稿的内容 |
+| 设置章标签页总览表的残留小节名 | ""更新、凭据、诊断"你觉得没用可以删" | 判断为没用（读者按它去找会找不到），删。同一类问题共 5 行，一并处理，保持表内一致 |
+| 修订历史是否加行 | "可以添加" | 加 2026-12-24 一行 |
+
+责任人另说明：只负责用户手册，包版本（0.38.0）不在处理范围。
+
+### 定稿 md
+
+改前备份 `%TEMP%\manual-backup\AIxCoding-CLI用户手册.before-round2-fix.20261224-005729.md`。脚本 `fix_manual2.py`，每处断言恰好匹配一次。
+
+```
+before 4601f56a2c45fbf2 | after bd66fb524aa227a9 | lines 4412 -> 4413 | edits 6
+```
+
+| # | 位置 | 改动 |
+| --- | --- | --- |
+| 1 | 配置 AIxCoding-CLI 设置 · 总览表"通用"行 | "外观、输入与更新" → "外观与输入" |
+| 2 | 同表"模型与智能体"行 | "默认智能体、模型用途与请求重试" → "默认智能体与模型用途" |
+| 3 | 同表"安全管控"行 | "审批、工作目录信任、凭据、诊断与遥测" → "审批与工作目录信任" |
+| 4 | 同表"工具"行 | 删"文件搜索" |
+| 5 | 同表"通知"行 | "通知开关、方式与事件" → "通知开关与事件" |
+| 6 | 修订历史 | 新增 `2026-12-24 | 内网版裁剪收尾：处理删除遗留的悬空指引与不完整语句，技能目录表路径加代码格式，设置窗口标签页总览与正文对齐 | 赵阔 | 0.38.2` |
+
+"会话"行与正文一致，未动。修订历史在封面豁免块里，不进 `aixcoding/manual`。
+
+```
+$ check_links.py <定稿>      内锚引用 154 | 失效 0 | 第三方外链 0        PASS
+```
+
+### PDF / HTML 重出
+
+```
+书签写入完成：35 条（7 部 / 23 章 / 5 节），页数 93
+pypdf: pages 93 | bookmarks 35 | links {'in-document': 160} | PageMode /UseOutlines
+TOC page = page 3 | chapters in the manual 23 | missing from the TOC: [] | deleted chapters still listed: []
+placed: AIxCoding-CLI用户手册.pdf and AIxCoding-CLI用户手册.html replaced in place
+  AIxCoding-CLI用户手册.md  349295 bytes bd66fb524aa227a9
+  AIxCoding-CLI用户手册.html 397029 bytes 6f0cdc62c72ebb3b
+  AIxCoding-CLI用户手册.pdf 2785718 bytes 6e27a3c55e2b1c09
+```
+
+pypdf 抽页：修订页含 2026-12-24 行，共 7 行；第 39 页总览表六行与正文一致，无残留小节名。（第一次抽查用的定位串在提取文本里找不到，比对的是空串，结论无效；换定位串后重查如上。）
+
+### 仓库同步与门禁
+
+zh-Hans 重新生成：`pages: 23 | changed 1 | unchanged 22 | cross-page links 87 | broken 0`（仅设置页变化）。en `guides/configuration/settings.md` 总览表 5 行做同样修改。
+
+```
+$ audit_manual.py --root C:/work/iCode --pdf <定稿>      === 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===
+$ parity.py                                               pages 23 | mismatching pages: 3（既有，无新增）
+$ check_links.py <定稿 + 46 页>                           files 47 | broken/external 0
+$ uv run python aixcoding/tools/check_docs.py --closure   check_docs: OK
+$ loader_check.py aixcoding/manual                        pages checked 46 | problems 0
+$ verify.py --smart --paths aixcoding/manual <18 deleted>（cmd / PowerShell 的 PATH 顺序）
+========== 1832 passed, 58 skipped, 3 warnings in 139.19s (0:02:19) ===========
+Fork verify Summary: PASSED (exit 0)
+```
+
+两轮修复合并后的提交范围：`aixcoding/manual` 下 21 个文件（zh-Hans 11、en 10，均为修改）+ plan.md、verification.md，共 23 个；不含上一批次 4 份记录与 `aixcoding-launch.py`。责任人指示"提交"；推送待另行指示。

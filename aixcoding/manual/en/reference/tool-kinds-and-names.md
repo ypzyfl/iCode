@@ -10,7 +10,7 @@ In the terminal user interface (TUI), enter `/runtime` in the input field, or cl
 
 | Tool kind | Built-in | Purpose or source | Tool names |
 | --- | --- | --- | --- |
-| `shell` | Yes | Run shell commands | The name of the current shell; also includes `git_bash` on Windows when Git Bash is detected, |
+| `shell` | Yes | Run shell commands | The name of the current shell; also includes `git_bash` on Windows when Git Bash is detected. |
 | `filesystem.read` | Yes | Read files and view images | `read_file`, `view_image` |
 | `filesystem.write` | Yes | Create, overwrite, and edit files | `write_file`, `edit_file` |
 | `search` | Yes | Search file contents and filenames | `grep`, `glob` |
@@ -30,7 +30,7 @@ Tool availability also depends on the current agent, model capabilities, and how
 
 Every agent has `sleep`, whatever its `tools.builtins` lists. A profile that still lists `sleep` loads as before, and AIxCoding-CLI leaves it out the next time the profile is saved.
 
-`web_search` and `web_fetch` are not enabled in any agent shipped with AIxCoding-CLI. When an agent includes them, either tool is left out while its mode is `off`.
+`web_search` and `web_fetch` are not enabled in any agent shipped with AIxCoding-CLI.
 
 ## 2. Shell tool names
 

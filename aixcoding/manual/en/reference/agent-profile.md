@@ -156,7 +156,7 @@ tools:
         Authorization: "Bearer {{MCP_API_TOKEN}}"
 ```
 
-Both `env` and `headers` are key-value mappings: enter the variable or header name on the left and its value on the right. You can specify values directly, use `{{ENV_VAR}}` to reference an environment variable set before starting AIxCoding-CLI, or use `{{!command}}` to use what a command prints (see Get an API key from a command). If a variable referenced in `env` is missing or empty, or a command fails the first time, the server connection fails. For `headers`, placeholders are resolved and this rule applies only when `resolve_header_templates` is `true`.
+Both `env` and `headers` are key-value mappings: enter the variable or header name on the left and its value on the right. You can specify values directly, use `{{ENV_VAR}}` to reference an environment variable set before starting AIxCoding-CLI, or use `{{!command}}` to use what a command prints. If a variable referenced in `env` is missing or empty, or a command fails the first time, the server connection fails. For `headers`, placeholders are resolved and this rule applies only when `resolve_header_templates` is `true`.
 
 | Field | Type | Default | Applies to | Description |
 | --- | --- | --- | --- | --- |

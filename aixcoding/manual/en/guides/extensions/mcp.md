@@ -25,7 +25,7 @@ In a new card, fill in the following fields:
 
 HTTP header values and STDIO environment variable values can both use `{{ENV_VAR}}` to reference environment variables set before starting AIxCoding-CLI. Variable names can contain only letters, digits, and underscores, and cannot start with a digit.
 
-Both can also use what a command prints, with `{{!command}}`, such as `Bearer {{!tokenprovider gettoken}}`. See Get an API key from a command for what the command has to do. An HTTP server gets a new value while AIxCoding-CLI runs. An STDIO server keeps the value it started with, and gets a new one only when AIxCoding-CLI starts it again. If the command fails the first time, the server fails to connect.
+Both can also use what a command prints, with `{{!command}}`, such as `Bearer {{!tokenprovider gettoken}}`. An HTTP server gets a new value while AIxCoding-CLI runs. An STDIO server keeps the value it started with, and gets a new one only when AIxCoding-CLI starts it again. If the command fails the first time, the server fails to connect.
 
 When editing YAML by hand, numeric header and environment variable values are read as text. Write `timeout` as a positive integer without quotes; invalid values must be corrected before saving.
 

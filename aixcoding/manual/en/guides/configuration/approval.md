@@ -42,9 +42,9 @@ Automatic mode uses **Direct review** by default. Direct review judges the actio
 | Strategy | What you can expect |
 | --- | --- |
 | Direct review (default) | The approval model considers your request and the proposed action together. It runs actions it judges safe and asks you about the others. |
-| Individual risk checks | The model checks the risks listed below one by one. A detected risk opens an approval dialog with an explanation, so you can approve or decline. |
+| Individual risk checks | The model checks risks one by one. A detected risk opens an approval dialog with an explanation, so you can approve or decline. |
 
-Both strategies ask you to confirm file deletion, including temporary files and build outputs. With Individual risk checks, the dialog identifies the matching risk from the checklist below.
+Both strategies ask you to confirm file deletion, including temporary files and build outputs.
 
 To choose a strategy:
 

@@ -21,15 +21,15 @@ The skills directories have the following paths on each platform:
 | Directory | macOS and Linux | Windows |
 | --- | --- | --- |
 | AIxCoding default user-level skills directory | `~/.chrys/skills` | `%APPDATA%\chrys\skills` |
-| AIxCoding-CLI user skills directory | ~/.aixcoding/skills | %USERPROFILE%\.aixcoding\skills |
-| AIxCoding marketplace skills | ~/.aixcoding/market-skills | %USERPROFILE%\.aixcoding\market-skills |
-| AIxCoding team skills | ~/.aixcoding/team-skills/<team> | %USERPROFILE%\.aixcoding\team-skills\<team> |
-| IDE skills | ~/.aixcoding_intellij/{skills,market-skills,team-skills/<team>} | %USERPROFILE%\.aixcoding_intellij\{skills,market-skills,team-skills\<team>} |
-| Desktop installation storage skills | mac:  ~/Library/Application Support/AIxCoding/users/<key>/private/skills/system<br>linux: ${XDG_CONFIG_HOME:-~/.config}/AIxCoding/users/<key>/private/skills/system | %APPDATA%\AIxCoding\users\<key>\private\skills\system<br>           %APPDATA%\AIxCoding\<env>\users\<key>\private\skills\system |
+| AIxCoding-CLI user skills directory | `~/.aixcoding/skills` | `%USERPROFILE%\.aixcoding\skills` |
+| AIxCoding marketplace skills | `~/.aixcoding/market-skills` | `%USERPROFILE%\.aixcoding\market-skills` |
+| AIxCoding team skills | `~/.aixcoding/team-skills/<team>` | `%USERPROFILE%\.aixcoding\team-skills\<team>` |
+| IDE skills | `~/.aixcoding_intellij/{skills,market-skills,team-skills/<team>}` | `%USERPROFILE%\.aixcoding_intellij\{skills,market-skills,team-skills\<team>}` |
+| Desktop installation storage skills | mac:  `~/Library/Application Support/AIxCoding/users/<key>/private/skills/system`<br>linux:  `${XDG_CONFIG_HOME:-~/.config}/AIxCoding/users/<key>/private/skills/system` | `%APPDATA%\AIxCoding\users\<key>\private\skills\system`<br>`%APPDATA%\AIxCoding\<env>\users\<key>\private\skills\system` |
 | Agent Skills shared directory | `~/.agents/skills` | `%USERPROFILE%\.agents\skills` |
-| AIxCoding workspace Skills directory | <cwd>/.aixcoding/skills | <cwd>\.aixcoding\skills |
-| AIxCoding workspace agents Skills directory | <cwd>/.agents/skills | <cwd>\.agents\skills |
-| agents directory of a registered workspace reference folder | <folder>/.agents/skills | <folder>\.agents\skills |
+| AIxCoding workspace Skills directory | `<cwd>/.aixcoding/skills` | `<cwd>\.aixcoding\skills` |
+| AIxCoding workspace agents Skills directory | `<cwd>/.agents/skills` | `<cwd>\.agents\skills` |
+| agents directory of a registered workspace reference folder | `<folder>/.agents/skills` | `<folder>\.agents\skills` |
 
 
 For the default installation locations, copy or move the skill directory to the corresponding location. For a custom directory, there is no need to move the skill; add its directory to the corresponding agent's configuration.
