@@ -518,10 +518,20 @@ async def _build_kernel_node(
     # A failed request is retried where it failed, with the chat agent's budget and backoff: in place on
     # the wire under local storage, as a whole run under service-side storage, where the wire may not.
     max_retries = res.settings.effective_max_transient_retries()
+    # AIxCoding stream-stall-timeout: raise legacy 300s workflow-node watchdog (src/chrys/kernel/aixcoding/stream_stall)
+    try:
+        from chrys.kernel.aixcoding.stream_stall import effective_stall_timeout
+
+        stall_timeout = effective_stall_timeout(model.http_read_timeout)
+    except Exception:
+        logging.getLogger("aixcoding.detail.stream_stall").log(
+            5, "stream_stall wiring failed; falling back to profile.http_read_timeout", exc_info=True
+        )
+        stall_timeout = model.http_read_timeout
     if not service_storage:
         client_kwargs["wire_retry_policy"] = WireRecipe(
             max_retries=max_retries,
-            stall_timeout_seconds=model.http_read_timeout,
+            stall_timeout_seconds=stall_timeout,
             stall_max_retries=max_retries,
             stall_exhausted_action=StallExhaustedAction.BLOCKING_FALLBACK,
             backoff_schedule=RETRY_BACKOFF_SCHEDULE,
@@ -574,7 +584,7 @@ async def _build_kernel_node(
         interruptible_sleep=callbacks.interruptible_sleep,
         max_retries=lambda: max_retries,
         backoff_schedule=lambda: RETRY_BACKOFF_SCHEDULE,
-        stream_timeout=lambda: model.http_read_timeout,
+        stream_timeout=lambda: stall_timeout,
         committed_count=lambda: loop_recorder.committed_count,
         hosted_commits=validation.hosted_commits_observed,
         recipe=recipe,

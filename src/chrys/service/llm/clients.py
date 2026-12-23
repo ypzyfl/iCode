@@ -491,9 +491,19 @@ async def create_client(
 
     import httpx
 
+    # AIxCoding stream-stall-timeout: raise legacy 300s read timeout (src/chrys/kernel/aixcoding/stream_stall)
+    try:
+        from chrys.kernel.aixcoding.stream_stall import effective_stall_timeout
+
+        stream_read_timeout = effective_stall_timeout(profile.http_read_timeout)
+    except Exception:
+        logging.getLogger("aixcoding.detail.stream_stall").log(
+            5, "stream_stall wiring failed; falling back to profile.http_read_timeout", exc_info=True
+        )
+        stream_read_timeout = profile.http_read_timeout
     timeout = httpx.Timeout(
         connect=profile.http_connect_timeout,
-        read=profile.http_read_timeout,
+        read=stream_read_timeout,
         write=profile.http_read_timeout,
         pool=profile.http_read_timeout,
     )

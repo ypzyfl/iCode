@@ -1065,6 +1065,16 @@ async def build_agent(
                 timeout_seconds=settings.ask_user_timeout_seconds,
             ),
         )
+        # AIxCoding stream-stall-timeout: raise legacy 300s main-agent watchdog (src/chrys/kernel/aixcoding/stream_stall)
+        try:
+            from chrys.kernel.aixcoding.stream_stall import effective_stall_timeout
+
+            stall_timeout = effective_stall_timeout(active_profile.http_read_timeout)
+        except Exception:
+            logging.getLogger("aixcoding.detail.stream_stall").log(
+                5, "stream_stall wiring failed; falling back to profile.http_read_timeout", exc_info=True
+            )
+            stall_timeout = active_profile.http_read_timeout
         executor = TurnBindings(
             conversation=conversation,
             agent=agent,
@@ -1081,7 +1091,7 @@ async def build_agent(
             chat_options=chat_options,
             mutation_tracker=mutation_tracker,
             mutation_coordinator=mutation_coordinator,
-            stream_attempt_timeout=active_profile.http_read_timeout,
+            stream_attempt_timeout=stall_timeout,
             max_transient_retries=transient_retries,
             hook_manager=hook_manager,
             profile_name=profile.name,

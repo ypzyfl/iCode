@@ -1023,6 +1023,16 @@ class SubAgentTools:
 
             web_tools.check_names(tools)
 
+            # AIxCoding stream-stall-timeout: raise legacy 300s sub-agent watchdog (src/chrys/kernel/aixcoding/stream_stall)
+            try:
+                from chrys.kernel.aixcoding.stream_stall import effective_stall_timeout
+
+                stall_timeout = effective_stall_timeout(sub_active_profile.http_read_timeout)
+            except Exception:
+                logging.getLogger("aixcoding.detail.stream_stall").log(
+                    5, "stream_stall wiring failed; falling back to profile.http_read_timeout", exc_info=True
+                )
+                stall_timeout = sub_active_profile.http_read_timeout
             fn_tool = self._make_tool(
                 tool_name,
                 full_description,
@@ -1030,7 +1040,7 @@ class SubAgentTools:
                 runtime_factory=_make_invocation_runtime,
                 begin_web_pass=web_tools.begin_pass,
                 stream=sub_active_profile.stream,
-                stream_attempt_timeout=sub_active_profile.http_read_timeout,
+                stream_attempt_timeout=stall_timeout,
                 skills_provider=skills_provider,
                 capture_service_loop_messages=capture_service_loop_messages,
                 sub_agent_session_id=sub_agent_session_id,
