@@ -751,27 +751,7 @@ aixcoding-cli trajectory export --session <session-id> --format perfetto --out w
 
 Replace `<session-id>` with the workflow session ID. Analysis exports for workflow sessions support only JSON and Perfetto.
 
-## 6. Lifecycle hooks
-
-Workflows use configured external hooks; see the [Hooks reference](hooks.md) for the configuration format. A workflow session can contain multiple runs. `session_*` events mark the session's first use for execution, its first run after restoration, or the end of its use. `workflow_run_*` events mark the start and end of each run. Node executions do not independently trigger the session events below.
-
-A run must first pass startup checks for source code, execution environment, agent profiles, and other prerequisites before triggering session-start or session-restored events and the run-start event. Start requests that fail these checks do not trigger these events.
-
-| Event | When it fires | Additional fields |
-| --- | --- | --- |
-| `session_start` | When a new session starts its first run, before `workflow_run_start` | None |
-| `session_restored` | When a session loaded from saved records starts its first new run in the current AIxCoding-CLI process, before `workflow_run_start` | `restored_session_id`: ID of the restored session |
-| `session_end` | When a session that has started a run in the current AIxCoding-CLI process is deleted, AIxCoding-CLI closes normally, or the CLI run command ends normally | None |
-| `workflow_run_start` | After each run passes startup checks, before nodes execute | `run_id`, `input_text` |
-| `workflow_run_end` | After each run is finalized and its final outcome is determined, including failure and cancellation | `run_id`, `outcome`, `reason` |
-
-Within each AIxCoding-CLI process, a session triggers `session_start` or `session_restored` only on its first run. Each accepted run triggers one `workflow_run_start` and one `workflow_run_end`; node retries do not trigger them again. End events are not guaranteed if the process crashes or is forcibly terminated.
-
-All these events include `session_kind: "workflow"`, `workflow_id`, `session_id`, and `cwd`. `profile` is an empty string because a workflow session is not bound to a single agent. For other shared fields, see [Hook base fields](hooks.md#base-fields).
-
-`workflow_run_start` and `workflow_run_end` are for notifications and recording. If a hook is configured as blocking, AIxCoding-CLI waits for it to finish but does not use its returned action to prevent the run or grant tool permissions. `action: block` is ignored, and `on_error: block` is treated as a warning on hook failure.
-
-## 7. Command line
+## 6. Command line
 
 ### `aixcoding-cli workflow list`
 

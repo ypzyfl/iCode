@@ -655,6 +655,6 @@ With `--json`, the CLI suppresses node states and progress messages and writes a
 aixcoding-cli workflow run WORKFLOW_ID --input "Input text" --json
 ```
 
-For the complete JSON fields and exit codes, see the [Workflow reference](../../reference/workflows.md#7-command-line).
+For the complete JSON fields and exit codes, see the [Workflow reference](../../reference/workflows.md#6-command-line).
 
 ---

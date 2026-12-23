@@ -43,7 +43,7 @@ The following steps create an agent of the **Built-in** type.
 3. On the **Instructions** tab, enter system instructions to define the agent's behavior. System instructions cannot be empty.
 
 4. Configure the other tabs as needed:
-    - **Tools**: Select the built-in tools and the [Python extensions](../extensions/python-extensions.md) the agent can call. See [Configure tools](./tools.md).
+    - **Tools**: Select the built-in tools and Python extensions the agent can call. See [Configure tools](./tools.md).
     - **Sub-Agents**: Add sub-agents this agent can call. See [Configure sub-agents for an agent](#configure-sub-agents-for-an-agent).
     - **skills**: Configure where the agent loads skills from. See [Install and use skills](../extensions/skills.md).
     - **MCP**: Connect MCP servers and configure the MCP tools the agent can use. See [Connect MCP servers](../extensions/mcp.md).
@@ -96,14 +96,6 @@ To delete a custom agent:
 
 If you delete the agent currently in use, AIxCoding-CLI automatically switches to another available main agent when you close the configuration window.
 
-### Built-in prompts and updates
-
-The system and compaction prompts of Code, QA, Explore, and General are read-only and update with AIxCoding-CLI. Other settings, including models, tools, skills, MCP servers, memory files, and compaction token budgets, remain editable.
-
-You can drag to select and copy prompt text without opening a notice. A single click or an attempt to edit a built-in prompt opens a notice; choose **Clone and edit** to create an editable custom agent. The copy keeps the current settings and prompts; click **Save** to keep it. Custom agents do not receive built-in prompt updates.
-
-On upgrade, user configuration files for built-in agents containing nonempty system or compaction prompts are preserved as custom agents such as **Code Agent (Modified)**. If that name is taken, AIxCoding-CLI adds a number. Built-in agents retain their other user settings and use the current built-in prompts. Empty or whitespace-only prompts do not create a backup. Backups are not selected automatically; select one if you want to keep using its previous prompts.
-
 ## 3. Configure models and sub-agents
 
 ### Set the model an agent uses
@@ -149,7 +141,7 @@ These settings work as follows:
 
 During a task, the agent uses each sub-agent's tool name and description to decide whether to delegate work to it. You can also request a specific sub-agent in the input field, for example: `Call <tool name> to complete <task>`. A successful result from the corresponding sub-agent tool confirms that the configuration has taken effect.
 
-A sub-agent returns its final reply to the agent that called it. Text it writes between tool calls appears on its card but is not returned. The card shows each piece of text once the sub-agent has finished writing it. A model request that fails before any of its text has appeared on the card is retried as in the main conversation; once some has appeared, the card keeps it and shows the error. In `aixcoding-cli run` and workflows, a sub-agent's text is not shown as it is written, so text it has already written does not by itself stop such a retry. If the final reply has no text, all the text the sub-agent wrote is returned, in order. If the sub-agent fails, its card shows the reason. The bottom edge of the card shows how many tool calls the sub-agent made, its current context size, the tokens it has used and how long it ran; these stay on the card when you reopen the session, unless the sub-agent was interrupted. Click **View details** on the card to see everything the sub-agent did: the view opens at its newest content and keeps showing new tool calls and text as they arrive while you stay at the bottom; scroll up to read earlier content and it stays where you are until you scroll back to the bottom.
+A sub-agent returns its final reply to the agent that called it. Text it writes between tool calls appears on its card but is not returned. The card shows each piece of text once the sub-agent has finished writing it. A model request that fails before any of its text has appeared on the card is retried as in the main conversation; once some has appeared, the card keeps it and shows the error. If the final reply has no text, all the text the sub-agent wrote is returned, in order. If the sub-agent fails, its card shows the reason. The bottom edge of the card shows how many tool calls the sub-agent made, its current context size, the tokens it has used and how long it ran; these stay on the card when you reopen the session, unless the sub-agent was interrupted. Click **View details** on the card to see everything the sub-agent did: the view opens at its newest content and keeps showing new tool calls and text as they arrive while you stay at the bottom; scroll up to read earlier content and it stays where you are until you scroll back to the bottom.
 
 **Notes:**
 

@@ -41,30 +41,30 @@ llm:
 
 ### 界面与输入
 
-| YAML 键 | 环境变量 | 默认值 | 类型、取值与效果 |
+| YAML 键 | 环境变量 | 默认值 | 类型、取值与效果                                                                                                                                                                                                                      |
 | --- | --- | --- | --- |
-| `ui.theme` | `CHRYS_THEME` | `chrys` | 字符串；使用 TUI 主题列表（按 **F9** 打开）中已有的主题名称。已停用的名称 `chrys-dark` 按 `chrys` 读取，其他未知名称回到默认主题 |
-| `ui.locale` | `CHRYS_LOCALE` | `system` | 字符串；`system` 跟随系统，也可设为 `en` 或 `zh-Hans`。不支持的语言使用英语；不改变模型回复语言 |
-| `ui.editor.keymap` | `CHRYS_EDITOR_KEYMAP` | `standard` | 字符串；`standard`、`emacs`、`vim`，选择输入编辑器的按键模式 |
-| `ui.chat.image_graphics` | 无 | `true` | 布尔值；启动时询问终端类型，并在 Ghostty、kitty、iTerm2 3.7.5 及以上版本、WezTerm、开启了终端图片的 VS Code 和 Windows Terminal 1.22 及以上版本中，用终端自身的图形能力全彩显示对话中的图片；为 `false` 时不询问终端，图片与在其他终端中一样以彩色色块绘制。启动时读取 |
+| `ui.theme` | `CHRYS_THEME` | `chrys` | 字符串；使用 TUI 主题列表（按 **F9** 打开）中已有的主题名称。已停用的名称 `chrys-dark` 按 `chrys` 读取，其他未知名称回到默认主题                                                                                                                                            |
+| `ui.locale` | `CHRYS_LOCALE` | `system` | 字符串；`system` 跟随系统，也可设为 `en` 或 `zh-Hans`。不支持的语言使用英语；不改变模型回复语言                                                                                                                                                                  |
+| `ui.editor.keymap` | `CHRYS_EDITOR_KEYMAP` | `standard` | 字符串；`standard`、`emacs`、`vim`，选择输入编辑器的按键模式                                                                                                                                                                                     |
+| `ui.chat.image_graphics` | 无 | `true` | 布尔值；启动时询问终端类型，并在 Ghostty、kitty、iTerm2 3.7.5 及以上版本、WezTerm、开启了终端图片的 VS Code 和 Windows Terminal 1.22 及以上版本中，用终端自身的图形能力全彩显示对话中的图片；为 `false` 时不询问终端，图片与在其他终端中一样以彩色色块绘制。启动时读取                                                      |
 | `ui.chat.file_snapshot_inline_chars` | `CHRYS_TUI_FILE_SNAPSHOT_INLINE_CHARS` | `131072` | 整数；控制文件编辑卡片直接载入的改动前后内容上限，按两者字节数合计判断。不超过上限时随卡片载入，标题显示具体的增删行数；超过上限且有可用快照引用时，展开差异才读取，标题不显示具体行数。`0` 或负数将上限设为零；没有可用快照引用时仍可能保留内联内容。此设置只控制卡片的内容载入方式；是否备份文件内容由 `mutations.snapshot.max_file_mb` 和 `mutations.snapshot.skip_binary` 决定 |
-| `history.prompt.enabled` | `CHRYS_HISTORY_DISABLE` | `true` | 布尔值；跨会话保存和读取输入历史，关闭不会删除已有记录。环境变量含义相反：只有精确的 `1` 禁用历史，其他值不禁用 |
-| `app.update_check` | `CHRYS_UPDATE_CHECK` | `true` | 布尔值；TUI 每天启动时最多查询一次 AIxCoding-CLI 的最新版本，有新版本时在欢迎页显示新版本号和升级 AIxCoding-CLI 的命令。查询请求不包含你的任何个人信息或数据。`aixcoding-cli run` 和 `aixcoding-cli serve` 不会查询 |
-| `workspace.mru_max_entries` | `CHRYS_WORKSPACE_MRU_MAX_ENTRIES` | `20` | 整数；最多保留多少个最近使用的工作目录，上限 `100`，`0` 或负数禁用记录 |
+| `history.prompt.enabled` | `CHRYS_HISTORY_DISABLE` | `true` | 布尔值；跨会话保存和读取输入历史，关闭不会删除已有记录。环境变量含义相反：只有精确的 `1` 禁用历史，其他值不禁用                                                                                                                                                                    |
+| `app.update_check` | `CHRYS_UPDATE_CHECK` | `true` | 布尔值；TUI 每天启动时最多查询一次 AIxCoding-CLI 的最新版本，有新版本时在欢迎页显示新版本号和升级 AIxCoding-CLI 的命令。查询请求不包含你的任何个人信息或数据。                                                                                                                              |
+| `workspace.mru_max_entries` | `CHRYS_WORKSPACE_MRU_MAX_ENTRIES` | `20` | 整数；最多保留多少个最近使用的工作目录，上限 `100`，`0` 或负数禁用记录                                                                                                                                                                                      |
 
 ### 智能体、模型与请求
 
 模型用途键填写已有模型档案的 ID 或名称。`model.role.buddy` 替代早期版本的 `model.role.buddy_model_id`（旧键填的是模型名称）：启动时 AIxCoding-CLI 会把已保存的模型名称替换为使用该模型的模型档案；若没有模型档案使用它或不止一个，旧值会被移除，Buddy 改用当前模型。`CHRYS_PET_MODEL` 不再读取，请将 `CHRYS_MODEL_PROFILE_BUDDY` 设为模型档案的 ID 或名称。
 
-| YAML 键 | 环境变量 | 默认值 | 类型、取值与效果 |
-| --- | --- | --- | --- |
-| `agent.default_profile` | `CHRYS_DEFAULT_AGENT` | `Code` | 字符串；下次启动 TUI 时的默认智能体，不切换当前会话；显式 `--agent` 优先 |
-| `model.profile.active` | `CHRYS_MODEL_PROFILE` | 未指定 | 字符串；选择已有模型，作为智能体未指定有效 `model.profile_id` 时的后备模型。显式 `--model` 优先于此键，但仍作为后备模型 |
-| `model.role.approval_judge` | `CHRYS_MODEL_PROFILE_APPROVAL_JUDGE` | 未指定 | 字符串；自动审批使用的模型，未指定时使用当前模型 |
-| `model.role.session_title` | `CHRYS_MODEL_PROFILE_SESSION_TITLE` | 未指定 | 字符串；自动生成会话标题使用的模型，未指定时使用当前模型 |
-| `model.role.buddy` | `CHRYS_MODEL_PROFILE_BUDDY` | 未指定 | 字符串；Buddy 伙伴使用的模型档案，使用该档案自己的服务商、地址与模型；未指定时使用当前模型 |
-| `llm.retry.max_transient` | `CHRYS_MAX_TRANSIENT_RETRIES` | `null` | 整数或 `null`；`null` 使用当前启动入口的默认次数：TUI（含 `aixcoding-cli serve`）为 `10` 次，`aixcoding-cli run` 和 `aixcoding-cli workflow run` 为 `18` 次。每次重试前的等待逐次变长，最长 10 分钟。`0` 禁用瞬时错误自动重试，负数无效，上限 `50` |
-| `llm.credential_command.ttl_seconds` | `CHRYS_CREDENTIAL_COMMAND_TTL_SECONDS` | `3600` | 整数；`{{!command}}` 占位符得到的值可以使用多少秒，之后下一次请求前重新运行命令。最小 `60`。服务拒绝该值时会立即更换。重启后生效。参阅通过命令获取 API 密钥 |
+| YAML 键                               | 环境变量                                   | 默认值    | 类型、取值与效果                                                                                                                   |
+| ------------------------------------ | -------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `agent.default_profile`              | `CHRYS_DEFAULT_AGENT`                  | `Code` | 字符串；下次启动 TUI 时的默认智能体，不切换当前会话；显式 `--agent` 优先                                                                               |
+| `model.profile.active`               | `CHRYS_MODEL_PROFILE`                  | 未指定    | 字符串；选择已有模型，作为智能体未指定有效 `model.profile_id` 时的后备模型。显式 `--model` 优先于此键，但仍作为后备模型                                                |
+| `model.role.approval_judge`          | `CHRYS_MODEL_PROFILE_APPROVAL_JUDGE`   | 未指定    | 字符串；自动审批使用的模型，未指定时使用当前模型                                                                                                   |
+| `model.role.session_title`           | `CHRYS_MODEL_PROFILE_SESSION_TITLE`    | 未指定    | 字符串；自动生成会话标题使用的模型，未指定时使用当前模型                                                                                               |
+| `model.role.buddy`                   | `CHRYS_MODEL_PROFILE_BUDDY`            | 未指定    | 字符串；Buddy 伙伴使用的模型档案，使用该档案自己的服务商、地址与模型；未指定时使用当前模型                                                                           |
+| `llm.retry.max_transient`            | `CHRYS_MAX_TRANSIENT_RETRIES`          | `null` | 整数或 `null`；`null` 使用当前启动入口的默认次数：TUI`aixcoding-cli workflow run` 为 `18` 次。每次重试前的等待逐次变长，最长 10 分钟。`0` 禁用瞬时错误自动重试，负数无效，上限 `50` |
+| `llm.credential_command.ttl_seconds` | `CHRYS_CREDENTIAL_COMMAND_TTL_SECONDS` | `3600` | 整数；`{{!command}}` 占位符得到的值可以使用多少秒，之后下一次请求前重新运行命令。最小 `60`。服务拒绝该值时会立即更换。重启后生效。参阅通过命令获取 API 密钥                                 |
 
 瞬时错误重试用于临时网络故障、请求超时、限流等可恢复错误。提高次数也会增加最终失败前的等待时间和请求次数；该数字不等于整个任务的模型请求总数。
 
@@ -72,19 +72,19 @@ llm:
 
 `approval` 相关键控制智能体请求执行操作时的审批行为；三种模式的差别与配置步骤见[配置审批模式](../guides/configuration/approval.md#配置审批模式)。
 
-| YAML 键 | 环境变量 | 默认值 | 类型、取值与效果 |
+| YAML 键 | 环境变量 | 默认值 | 类型、取值与效果                                                                                                                                                                        |
 | --- | --- | --- | --- |
-| `approval.default_mode` | `CHRYS_DEFAULT_APPROVAL_MODE` | `manual` | 字符串；`manual` 手动审批、`auto` 自动审批、`bypass` 跳过审批。设置默认模式不会切换当前会话 |
+| `approval.default_mode` | `CHRYS_DEFAULT_APPROVAL_MODE` | `manual` | 字符串；`manual` 手动审批、`auto` 自动审批、`bypass` 跳过审批。设置默认模式不会切换当前会话                                                                                                                      |
 | `approval.auto_review` | `CHRYS_APPROVAL_AUTO_REVIEW` | `direct` | `direct` 为“直接审查”；`formal` 为“逐项风险检查”，发现删除文件、发布代码等风险时会请你确认。用法见[选择自动审查方式](../guides/configuration/approval.md#3-选择自动审查方式)。只在 `auto` 模式下生效。在设置窗口中修改后，关闭窗口即可生效；手动编辑文件后可执行 `/reload` 生效。请写在用户设置中，工作目录不能覆盖；无效值使用 `direct` |
-| `approval.timeout_seconds` | `CHRYS_APPROVAL_TIMEOUT_SECONDS` | `0` | 整数；TUI 等待人工审批的秒数，`0` 表示不超时，正数表示等待时限，负数调整为 `0`。超时后拒绝本次工具调用。重启 AIxCoding-CLI 后生效 |
-| `ui.approval.defer_while_judging` | 无 | `true` | 布尔值；自动模式下，TUI 是否只在审批裁判模型标记调用或评估失败时才弹出审批对话框。`false` 表示评估期间立即弹出。`aixcoding-cli run` 不受影响 |
-| `workdir.config_enabled` | 无 | `false` | 布尔值；是否加载各会话主工作目录的 `.chrys/settings.yaml`，必须在用户设置中启用 |
-| `workdir.hooks_enabled` | 无 | `false` | 布尔值；是否加载工作目录 `.chrys/hooks` 中的 Hooks，必须在用户设置中启用，不影响用户级 Hooks |
-| `workdir.skills_enabled` | 无 | `false` | 布尔值；是否加载工作目录 `.agents/skills` 中的技能，必须在用户设置中启用；智能体自身的“从工作文件夹加载技能”选项也需保持开启 |
+| `approval.timeout_seconds` | `CHRYS_APPROVAL_TIMEOUT_SECONDS` | `0` | 整数；TUI 等待人工审批的秒数，`0` 表示不超时，正数表示等待时限，负数调整为 `0`。超时后拒绝本次工具调用。重启 AIxCoding-CLI 后生效                                                                                                  |
+| `ui.approval.defer_while_judging` | 无 | `true` | 布尔值；自动模式下，TUI 是否只在审批裁判模型标记调用或评估失败时才弹出审批对话框。`false` 表示评估期间立即弹出。                                                                                                                  |
+| `workdir.config_enabled` | 无 | `false` | 布尔值；是否加载各会话主工作目录的 `.chrys/settings.yaml`，必须在用户设置中启用                                                                                                                             |
+| `workdir.hooks_enabled` | 无 | `false` | 布尔值；是否加载工作目录 `.chrys/hooks` 中的 Hooks，必须在用户设置中启用，不影响用户级 Hooks                                                                                                                    |
+| `workdir.skills_enabled` | 无 | `false` | 布尔值；是否加载工作目录 `.agents/skills` 中的技能，必须在用户设置中启用；智能体自身的“从工作文件夹加载技能”选项也需保持开启                                                                                                        |
 
 使用 `/approval bypass` 可切换到绕过模式并将其保存为默认值。如果设置了 `CHRYS_DEFAULT_APPROVAL_MODE`，启动时优先使用该环境变量的值，设置面板会将其显示为只读。每次 TUI 以绕过模式启动时，都会提醒你工具调用将跳过审批。
 
-这三项是用户级开关，分别控制各会话主工作目录中的设置、Hooks 和技能是否加载，默认均关闭。工作目录中有未开启的项时，AIxCoding-CLI 会弹出提示，说明需要开启哪个设置。Hooks 是 AIxCoding-CLI 在特定事件时运行的外部命令，编写与配置见[配置和编写 Hooks](../guides/extensions/hooks.md)；技能见[安装和使用技能](../guides/extensions/skills.md)。
+这三项是用户级开关，分别控制各会话主工作目录中的设置、Hooks 和技能是否加载，默认均关闭。工作目录中有未开启的项时，AIxCoding-CLI 会弹出提示，说明需要开启哪个设置。Hooks 是 AIxCoding-CLI 在特定事件时运行的外部命令；技能见[安装和使用技能](../guides/extensions/skills.md#安装和使用技能)。
 
 ### 会话与文件恢复
 
@@ -114,34 +114,6 @@ llm:
 
 工具自身还可能有独立的输出限制，例如 MCP 返回结果和技能资源的限制。将 `tools.result.ceiling_tokens` 设为 `0` 不会关闭这些限制，也不能恢复已被工具截断的内容。此外，Shell 命令和技能脚本的每一路输出最多保留 32 MiB，与这些 token 限制无关。
 
-### 网络工具
-
-以下键用于配置 `web_search` 和 `web_fetch` 工具。这两个工具默认关闭，还需要加入智能体才能使用。这些键没有对应环境变量，只能在用户设置中配置，工作目录设置不能配置。TUI 的“设置”窗口在“工具”标签页中提供常用的键，其余的键需在用户 `settings.yaml` 中设置。工具如何使用这些值，参阅[配置网络工具](../guides/configuration/web-tools.md)。
-
-来源列表的每一项都是确切的来源（协议、主机和可选端口，例如 `https://docs.example.com`），不能包含路径、查询参数、凭据或通配符。列表可以写成 YAML 列表，也可以写成 JSON 数组字符串；TUI 保存时使用 JSON 字符串。空字符串表示空列表。两个模式键中，`true` 或不加引号的 `on` 对网络搜索表示 `auto`、对网页读取表示 `on`；`false` 或不加引号的 `off` 表示 `off`。这些值按工具使用的同一套规则检查，无效值会被报告（并说明错在哪里）然后忽略。
-
-| YAML 键 | 默认值 | 类型、取值与效果 |
-| --- | --- | --- |
-| `tools.web_search.mode` | `auto` | 字符串；`auto` 或 `off`。`auto` 时，包含 `web_search` 且未配置搜索提供方的智能体会将搜索请求发送到 Exa 公开端点 `https://mcp.exa.ai/mcp`；`off` 关闭网络搜索。智能体配置文件中的 `tools.web_search.mode` 优先 |
-| `tools.web_search.num_results` | `8` | 整数，范围 `1`–`20`；智能体未指定数量时每次搜索返回的结果数。智能体配置文件中的值优先 |
-| `tools.web_search.timeout_seconds` | `30` | 整数，范围 `1`–`120`；整个搜索调用的截止时间（秒），包括等待空闲连接的时间。智能体配置文件中的值优先 |
-| `tools.web_search.custom_endpoints` | `[]` | 对象列表，每项形如 `{"url": "...", "credential_env_names": ["..."]}`；授权一个 `custom_http` 搜索端点及其可以读取的环境变量。同一 URL 只能出现一次 |
-| `tools.web_search.private_origins` | `[]` | 来源列表；即使解析到私有或其他非公网地址也允许访问的搜索端点 |
-| `tools.web_search.http_origins` | `[]` | 来源列表；允许通过明文 `http://` 访问的搜索端点 |
-| `tools.web_fetch.mode` | `on` | 字符串；`on` 或 `off`。`on` 模式下，包含 `web_fetch` 的智能体可以使用该工具；`off` 模式下不提供。智能体配置文件中的 `tools.web_fetch.mode` 优先 |
-| `tools.web_fetch.max_tokens` | `16000` | 整数，范围 `1`–`64000`；读取的页面最多返回的词元数。智能体可以要求更少，但不能更多。智能体配置文件中的值优先 |
-| `tools.web_fetch.timeout_seconds` | `60` | 整数，范围 `1`–`120`；整个网页读取调用的截止时间（秒）。智能体配置文件中的值优先 |
-| `tools.web_fetch.private_origins` | `[]` | 来源列表；即使解析到私有或其他非公网地址，`web_fetch` 也可以读取的来源 |
-| `tools.web_fetch.http_origins` | `[]` | 来源列表；`web_fetch` 可以通过明文 `http://` 读取的来源 |
-| `tools.web_fetch.allowed_origins` | `[]` | 来源列表；非空时，`web_fetch` 只从这些来源读取 |
-| `tools.web_fetch.denied_origins` | `[]` | 来源列表；`web_fetch` 从不读取的来源，优先于其他所有列表 |
-| `tools.web_egress.proxy_url` | 未设置 | 字符串；仅供网络工具使用的 `http://` 或 `https://` 代理，写成不含凭据和路径的来源，例如 `http://proxy.example.com:8080`。网络工具忽略 `HTTP_PROXY`、`HTTPS_PROXY` 等变量 |
-| `tools.web_egress.proxy_dns` | `local` | 字符串；`local` 或 `remote`。设置代理后，`local` 在本机解析主机名，只连接检查过的公网地址；`remote` 把主机名交给代理，由代理决定最终地址。未设置 `proxy_url` 时不起作用。参阅[使用 fake-IP 代理](../guides/configuration/web-tools.md#使用-fake-ip-代理) |
-
-这些值中的主机名可以包含下划线。
-
-例如，使用 DeepSeek Search API 时，需要授权 `https://api.deepseek.com/v1/tools/search`，并在 `credential_env_names` 中列出 `DEEPSEEK_API_KEY`。
-
 ### 上下文与轨迹分析
 
 以下设置没有对应环境变量。
@@ -150,31 +122,6 @@ llm:
 | --- | --- | --- |
 | `context.warn_threshold_pct` | `0.5` | 数值；范围 `0`–`1`，表示上下文窗口的占用比例。用量达到阈值时向智能体提示一次上下文用量较高，回落到阈值以下后再次达到才会再提示；默认阈值为 50%；不改变自动压缩的触发条件 |
 | `trajectory.verify_commands` | 内置常见测试、检查命令列表 | 字符串；轨迹分析用来识别验证操作的命令词，以逗号分隔，例如 `"pytest,ruff,npm test"`。自定义值替换整份列表；只影响分析归类，不执行这些命令 |
-
-### 通知
-
-以下键均为布尔值，默认均为 `true`，没有对应环境变量，用于 TUI 的事件通知。
-
-| YAML 键 | 效果 |
-| --- | --- |
-| `notifications.enabled` | 事件通知总开关 |
-| `notifications.delivery.desktop` | 发送桌面弹窗 |
-| `notifications.delivery.sound` | 播放声音 |
-| `notifications.suppress_when_focused` | AIxCoding-CLI 获得焦点时暂停通知 |
-| `notifications.events.approval_required` | 需要审批时通知 |
-| `notifications.events.ask_user` | 智能体需要输入时通知 |
-| `notifications.events.turn_complete` | 智能体完成任务时通知 |
-| `notifications.events.turn_error` | 智能体出错时通知 |
-
-发送通知需要总开关、对应事件开关和至少一种发送方式开启，且未因获得焦点而暂停。关闭总开关不会清除其他选择。
-
-### 诊断与遥测
-
-**原始 HTTP 日志可能包含明文 API 密钥、完整提示词和模型回复。** 仅在明确数据去向和访问权限后启用，排查结束后关闭不再需要的诊断选项并重启 AIxCoding-CLI。
-
-| YAML 键 | 环境变量 | 默认值 | 类型、取值与效果 |
-| --- | --- | --- | --- |
-| `log.raw_http_capture` | `CHRYS_DEBUG_LLM_RAW_HTTP_LOG` | `false` | 布尔值；将模型原始 HTTP 请求和响应写入当前会话目录的 `llm_raw_http.jsonl` |
 
 ## 3. 来源优先级
 
@@ -239,19 +186,10 @@ llm:
 
 AIxCoding-CLI 会提示并忽略工作目录中不允许的键、超出覆盖限制的值和未知键，继续应用其他有效设置。
 
-## 6. 启动入口的差异
-
-| 入口 | 与设置文件有关的行为 |
-| --- | --- |
-| `aixcoding-cli`（TUI） | 使用界面、输入、通知设置；默认智能体取自 `agent.default_profile` |
-| `aixcoding-cli run` | 固定跳过审批，不等待用户回答；默认审批模式和提问超时设置不改变这些行为 |
-| `aixcoding-cli serve` | 在浏览器中承载 TUI；配置文件和环境变量来自运行 AIxCoding-CLI 服务的机器 |
-
-## 7. 设置未生效时
+## 6. 设置未生效时
 
 1. 确认设置文件的位置正确。保存后在 TUI 中执行 `/reload`；提示下次启动或需要重启的设置请重启 AIxCoding-CLI。
 2. 检查是否存在更高优先级的来源；删除 YAML 中的键不会清除其他来源的值。
 3. 对工作目录设置，确认用户已启用加载，且键名和覆盖方向符合限制。
-4. 查看 AIxCoding-CLI 启动时报告的消息：无效值或未知键的处理规则见[值的写法与无效值](#4-值的写法与无效值)；目录相关提示对照[文件位置与格式](#1-文件位置与格式)检查。
 
 ---

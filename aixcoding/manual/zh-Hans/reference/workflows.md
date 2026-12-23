@@ -748,27 +748,7 @@ aixcoding-cli trajectory export --session <session-id> --format perfetto --out w
 
 将 `<session-id>` 换成工作流会话 ID。工作流会话的分析导出仅支持 JSON 和 Perfetto 格式。
 
-## 6. 生命周期 Hooks
-
-工作流使用已配置的外部 Hooks，配置文件格式见Hooks 参考。一个工作流会话可以包含多次运行。`session_*` 事件表示会话首次投入运行、恢复后开始运行或结束使用；`workflow_run_*` 事件表示每次运行的开始和结束。节点执行不会单独触发下表中的会话事件。
-
-运行须先通过源码、执行环境和智能体配置等启动检查，才会触发会话开始或恢复事件，以及运行开始事件。未通过检查的启动请求不触发这些事件。
-
-| 事件 | 触发时机 | 额外字段 |
-| --- | --- | --- |
-| `session_start` | 新建会话首次开始运行时，在 `workflow_run_start` 之前 | 无 |
-| `session_restored` | 从保存记录加载的会话，在本次启动 AIxCoding-CLI 后首次开始新运行时，在 `workflow_run_start` 之前 | `restored_session_id`：恢复的会话 ID |
-| `session_end` | 本次启动 AIxCoding-CLI 后已开始过运行的会话被删除、AIxCoding-CLI 正常关闭或 CLI 运行命令正常结束时 | 无 |
-| `workflow_run_start` | 每次运行通过启动检查后、执行节点前 | `run_id`、`input_text` |
-| `workflow_run_end` | 每次运行完成收尾、确定最终结果后，包括失败和取消 | `run_id`、`outcome`、`reason` |
-
-每次启动 AIxCoding-CLI 后，同一会话仅在首次运行时触发 `session_start` 或 `session_restored`；每次被接受的运行各触发一次 `workflow_run_start` 和 `workflow_run_end`，节点重试不会重复触发。进程崩溃或被强制终止时，无法保证触发结束事件。
-
-上述事件均包含 `session_kind: "workflow"`、`workflow_id`、`session_id` 和 `cwd`；`profile` 为空字符串，因为工作流会话不绑定单个智能体。其他通用字段见[Hooks 基础字段](hooks.md#基础字段)。
-
-`workflow_run_start` 和 `workflow_run_end` 用于通知和记录。配置为阻塞式钩子时，AIxCoding-CLI 会等待钩子结束，但不会采用其返回的操作决定来阻止运行或授予工具权限；`action: block` 会被忽略，钩子失败时的 `on_error: block` 按警告处理。
-
-## 7. 命令行
+## 6. 命令行
 
 ### `aixcoding-cli workflow list`
 

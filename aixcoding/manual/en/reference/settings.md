@@ -33,7 +33,7 @@ After editing settings manually, save the file and run `/reload` while the TUI i
 
 The same reload scans the agent and model profile directories. A newly added model can be selected in the same edit. If an existing profile file is invalid, AIxCoding-CLI keeps its last loaded definition and names the file. If you rename an agent, AIxCoding-CLI moves its file to match the new name after the replacement builds successfully. It also fills in missing agent IDs and removes references to the retired Plan agent when appropriate. If you add or remove a same-name override for the active built-in agent, `/reload` keeps that agent selected even if the override has its own ID. Removing a custom active agent selects an available launch agent. Removing the selected model selects another available model. If no model can take over, the current runtime stays available. A failed file migration reports which files were already changed so you can correct the problem and retry.
 
-The reload also reads your [hooks](../guides/extensions/hooks.md#6-apply-edits-with-reload) again and [reconnects MCP servers](../guides/extensions/mcp.md#4-reconnect-with-reload).
+The reload also reads your hooks again and [reconnects MCP servers](../guides/extensions/mcp.md#4-reconnect-with-reload).
 
 ## 2. Settings keys
 
@@ -49,7 +49,7 @@ In the tables, “None” means there is no corresponding environment variable, 
 | `ui.chat.image_graphics` | None | `true` | Boolean; ask the terminal what it is at startup, and in Ghostty, kitty, iTerm2 3.7.5 or later, WezTerm, VS Code with terminal images on and Windows Terminal 1.22 or later show conversation images in full color with the terminal's own graphics; when `false` the terminal is not asked and, as in other terminals, images are drawn with colored blocks. Read at startup |
 | `ui.chat.file_snapshot_inline_chars` | `CHRYS_TUI_FILE_SNAPSHOT_INLINE_CHARS` | `131072` | Integer; limits the before-and-after file content loaded directly with a file edit card, measured by their combined byte size. Within the limit, content loads with the card and the header shows the exact numbers of added and deleted lines. Above the limit, if snapshot references are available, content is read only when the diff is expanded, and the header does not show exact line counts. `0` or a negative value sets the limit to zero; inline content may still be retained when no snapshot references are available. This setting controls only how the card loads content; `mutations.snapshot.max_file_mb` and `mutations.snapshot.skip_binary` determine whether file content is backed up |
 | `history.prompt.enabled` | `CHRYS_HISTORY_DISABLE` | `true` | Boolean; save and read input history across sessions. Disabling it does not delete existing records. The environment variable has the opposite meaning: only the exact value `1` disables history; other values do not |
-| `app.update_check` | `CHRYS_UPDATE_CHECK` | `true` | Boolean; once a day, when the TUI starts, look up the newest AIxCoding-CLI version and, when it is newer, show it on the welcome screen with the command that upgrades AIxCoding-CLI. The request carries none of your personal information or data. `aixcoding-cli run` and `aixcoding-cli serve` never check |
+| `app.update_check` | `CHRYS_UPDATE_CHECK` | `true` | Boolean; once a day, when the TUI starts, look up the newest AIxCoding-CLI version and, when it is newer, show it on the welcome screen with the command that upgrades AIxCoding-CLI. The request carries none of your personal information or data. |
 | `workspace.mru_max_entries` | `CHRYS_WORKSPACE_MRU_MAX_ENTRIES` | `20` | Integer; maximum number of recently used working directories to retain, capped at `100`. `0` or a negative value disables recording |
 
 ### Agents, models, and requests
@@ -63,7 +63,7 @@ Model role keys take the ID or unique name of an existing model profile. `model.
 | `model.role.approval_judge` | `CHRYS_MODEL_PROFILE_APPROVAL_JUDGE` | Unset | String; the model profile used for automatic approval. Uses the current model when unset |
 | `model.role.session_title` | `CHRYS_MODEL_PROFILE_SESSION_TITLE` | Unset | String; the model profile used to generate session titles automatically. Uses the current model when unset |
 | `model.role.buddy` | `CHRYS_MODEL_PROFILE_BUDDY` | Unset | String; the model profile used by Buddy, with that profile's own provider, address and model. Uses the current model when unset |
-| `llm.retry.max_transient` | `CHRYS_MAX_TRANSIENT_RETRIES` | `null` | Integer or `null`; `null` uses the default retry count for the launch command: `10` for the TUI (including `aixcoding-cli serve`), or `18` for `aixcoding-cli run` and `aixcoding-cli workflow run`. The wait before each retry grows, up to 10 minutes. `0` disables automatic retries for transient errors; negative values are invalid; capped at `50` |
+| `llm.retry.max_transient` | `CHRYS_MAX_TRANSIENT_RETRIES` | `null` | Integer or `null`; `null` uses the default retry count for the launch command: TUI`aixcoding-cli workflow run` is `18`. The wait before each retry grows, up to 10 minutes. `0` disables automatic retries for transient errors; negative values are invalid; capped at `50` |
 | `llm.credential_command.ttl_seconds` | `CHRYS_CREDENTIAL_COMMAND_TTL_SECONDS` | `3600` | Integer; how long, in seconds, a value from a `{{!command}}` placeholder is used before the next request runs the command again. Minimum `60`. A value the service refuses is replaced at once. Takes effect after a restart. See Get an API key from a command |
 
 Transient error retries handle recoverable errors such as temporary network failures, request timeouts, and rate limits. Raising the count also increases the wait and number of requests before a final failure. This number is not the total number of model requests for the entire task.
@@ -77,14 +77,14 @@ The `approval` keys control approval behavior when an agent requests an operatio
 | `approval.default_mode` | `CHRYS_DEFAULT_APPROVAL_MODE` | `manual` | String; `manual` for manual approval, `auto` for automatic approval, or `bypass` to bypass approval. Setting the default mode does not switch the current session's mode |
 | `approval.auto_review` | `CHRYS_APPROVAL_AUTO_REVIEW` | `direct` | `direct` selects **Direct review**; `formal` selects **Individual risk checks**, which ask you to confirm detected risks such as file deletion or code publication. See [Choose how automatic review works](../guides/configuration/approval.md#3-choose-how-automatic-review-works). Used only in `auto` mode. Close Settings to apply changes made there; after editing the file directly, run `/reload`. Set it in your user settings; working directories cannot override it. Invalid values use `direct` |
 | `approval.timeout_seconds` | `CHRYS_APPROVAL_TIMEOUT_SECONDS` | `0` | Integer; seconds to wait for human approval in the TUI. `0` disables the timeout; positive values set a deadline. Negative values are raised to `0`. Timeout rejects the tool call. Restart AIxCoding-CLI to apply |
-| `ui.approval.defer_while_judging` | None | `true` | Boolean; in automatic mode, whether the TUI opens the approval dialog only when the approval judge model flags a call or evaluation fails. `false` opens it at once while the call is evaluated. `aixcoding-cli run` ignores it |
+| `ui.approval.defer_while_judging` | None | `true` | Boolean; in automatic mode, whether the TUI opens the approval dialog only when the approval judge model flags a call or evaluation fails. `false` opens it at once while the call is evaluated. |
 | `workdir.config_enabled` | None | `false` | Boolean; whether to load working directory settings for each working directory. Must be enabled in user settings |
 | `workdir.hooks_enabled` | None | `false` | Boolean; whether to load working directory hooks from `.chrys/hooks` in the working directory. Must be enabled in user settings. Does not affect user-level hooks |
 | `workdir.skills_enabled` | None | `false` | Boolean; whether to load working directory skills from `.agents/skills` in the working directory. Must be enabled in user settings. The agent's own “Load skills from working folder” option must also stay on |
 
 Use `/approval bypass` to switch to bypass mode and save it as the default. If you set `CHRYS_DEFAULT_APPROVAL_MODE`, its value takes precedence at startup and appears as read-only in Settings. Whenever the TUI starts in bypass mode, it warns that tools can run without approval.
 
-Working directory settings, working directory hooks, and working directory skills come from the repository you open, so all three are off by default and each is turned on separately: enabling one does not enable the others. When the working directory has any of them that are off, AIxCoding-CLI shows a notice naming the setting to turn on. Hooks are external commands that AIxCoding-CLI runs on specific events; for authoring and configuration, see [Configure and write hooks](../guides/extensions/hooks.md). For skills, see [Install and use skills](../guides/extensions/skills.md).
+Working directory settings, working directory hooks, and working directory skills come from the repository you open, so all three are off by default and each is turned on separately: enabling one does not enable the others. When the working directory has any of them that are off, AIxCoding-CLI shows a notice naming the setting to turn on. Hooks are external commands that AIxCoding-CLI runs on specific events; for skills, see [Install and use skills](../guides/extensions/skills.md#install-and-use-skills).
 
 ### Sessions and file recovery
 
@@ -114,34 +114,6 @@ Changing the session storage root does not automatically move existing sessions.
 
 Tools may also have their own output limits, such as limits on MCP results and skill resources. Setting `tools.result.ceiling_tokens` to `0` does not disable those limits or recover content that a tool has already truncated. Separately from these token limits, shell commands and skill scripts keep at most 32 MiB of each output stream.
 
-### Web tools
-
-These keys configure the `web_search` and `web_fetch` tools, which are off by default and must also be added to an agent. They have no corresponding environment variables and can be set only in user settings; working directory settings cannot set them. The TUI **Settings** dialog shows the common keys on the **Tools** tab; set the others in the user `settings.yaml`. For how the tools use these values, see [Configure web tools](../guides/configuration/web-tools.md).
-
-Origin lists take exact origins (scheme, host, and optional port, such as `https://docs.example.com`) without paths, queries, credentials, or wildcards. Write a list as a YAML list or as a JSON array string; the TUI saves lists as JSON strings. An empty string is an empty list. In the two mode keys, `true` or an unquoted `on` means `auto` for search and `on` for fetch, and `false` or an unquoted `off` means `off`. Values are checked with the same rules the tools use, and an invalid value is reported, with what is wrong, and ignored.
-
-| YAML key | Default | Type, values, and effect |
-| --- | --- | --- |
-| `tools.web_search.mode` | `auto` | String; `auto` or `off`. With `auto`, an agent that includes `web_search` and configures no search provider sends queries to Exa's public endpoint `https://mcp.exa.ai/mcp`. `off` turns web search off. The agent profile's `tools.web_search.mode` takes precedence |
-| `tools.web_search.num_results` | `8` | Integer from `1` to `20`; number of results a search returns when the agent does not ask for a number. The agent profile's value takes precedence |
-| `tools.web_search.timeout_seconds` | `30` | Integer from `1` to `120`; deadline in seconds for a whole search call, including time waiting for a free connection. The agent profile's value takes precedence |
-| `tools.web_search.custom_endpoints` | `[]` | List of objects of the form `{"url": "...", "credential_env_names": ["..."]}`; authorizes a `custom_http` search endpoint and the environment variables it may read. Each URL may appear only once |
-| `tools.web_search.private_origins` | `[]` | Origin list; search endpoints that may be reached even though they resolve to private or other non-public addresses |
-| `tools.web_search.http_origins` | `[]` | Origin list; search endpoints that may be reached over plain `http://` |
-| `tools.web_fetch.mode` | `on` | String; `on` or `off`. In `on` mode, `web_fetch` is available to agents that include it; in `off` mode it is not. The agent profile's `tools.web_fetch.mode` takes precedence |
-| `tools.web_fetch.max_tokens` | `16000` | Integer from `1` to `64000`; most tokens a fetched page returns. The agent can ask for less, but not more. The agent profile's value takes precedence |
-| `tools.web_fetch.timeout_seconds` | `60` | Integer from `1` to `120`; deadline in seconds for a whole fetch call. The agent profile's value takes precedence |
-| `tools.web_fetch.private_origins` | `[]` | Origin list; origins `web_fetch` may read even though they resolve to private or other non-public addresses |
-| `tools.web_fetch.http_origins` | `[]` | Origin list; origins `web_fetch` may read over plain `http://` |
-| `tools.web_fetch.allowed_origins` | `[]` | Origin list; when not empty, `web_fetch` reads only from these origins |
-| `tools.web_fetch.denied_origins` | `[]` | Origin list; origins `web_fetch` never reads. Takes precedence over every other list |
-| `tools.web_egress.proxy_url` | Unset | String; an `http://` or `https://` proxy used only by web tools, written as an origin without credentials or a path, such as `http://proxy.example.com:8080`. Web tools ignore `HTTP_PROXY`, `HTTPS_PROXY`, and similar variables |
-| `tools.web_egress.proxy_dns` | `local` | String; `local` or `remote`. With a proxy set, `local` resolves host names on this device and connects only to checked public addresses; `remote` sends the host name to the proxy, which then decides the final address. Has no effect without `proxy_url`. See [Use a fake-IP proxy](../guides/configuration/web-tools.md#use-a-fake-ip-proxy) |
-
-Host names in these values may contain underscores.
-
-For example, using the DeepSeek Search API requires granting `https://api.deepseek.com/v1/tools/search` and listing `DEEPSEEK_API_KEY` in `credential_env_names`.
-
 ### Context and trajectory analysis
 
 The following settings have no corresponding environment variables.
@@ -150,31 +122,6 @@ The following settings have no corresponding environment variables.
 | --- | --- | --- |
 | `context.warn_threshold_pct` | `0.5` | Number; from `0` to `1`, representing the fraction of the context window in use. When usage reaches the threshold, the agent is told once that context usage is high, and again only after usage has dropped below the threshold and reached it again. The default threshold is 50%; this does not change when automatic compaction is triggered |
 | `trajectory.verify_commands` | Built-in list of common test and check commands | String; comma-separated command terms that trajectory analysis uses to identify verification operations, such as `"pytest,ruff,npm test"`. A custom value replaces the entire list. This affects only analysis categories; it does not run the commands |
-
-### Notifications
-
-The following keys are all booleans, default to `true`, and have no corresponding environment variables. They control TUI event notifications.
-
-| YAML key | Effect |
-| --- | --- |
-| `notifications.enabled` | Master switch for event notifications |
-| `notifications.delivery.desktop` | Show desktop notifications |
-| `notifications.delivery.sound` | Play a sound |
-| `notifications.suppress_when_focused` | Suppress notifications while AIxCoding-CLI has focus |
-| `notifications.events.approval_required` | Notify when approval is required |
-| `notifications.events.ask_user` | Notify when the agent needs input |
-| `notifications.events.turn_complete` | Notify when the agent completes a task |
-| `notifications.events.turn_error` | Notify when the agent encounters an error |
-
-To send a notification, the master switch, the corresponding event switch, and at least one delivery method must be enabled, and notifications must not be suppressed because AIxCoding-CLI has focus. Turning off the master switch does not clear the other choices.
-
-### Diagnostics and telemetry
-
-**Raw HTTP logs may contain plaintext API keys, full prompts, and model responses.** Enable this only after confirming where the data will go and who can access it. After troubleshooting, turn off diagnostic options you no longer need and restart AIxCoding-CLI.
-
-| YAML key | Environment variable | Default | Type, values, and effect |
-| --- | --- | --- | --- |
-| `log.raw_http_capture` | `CHRYS_DEBUG_LLM_RAW_HTTP_LOG` | `false` | Boolean; write raw model HTTP requests and responses to `llm_raw_http.jsonl` in the current session directory |
 
 ## 3. Source precedence
 
@@ -239,19 +186,10 @@ After enabling working directory settings and reloading, if the user has not set
 
 AIxCoding-CLI reports and ignores disallowed working directory keys, values that exceed override restrictions, and unknown keys, while continuing to apply other valid settings.
 
-## 6. Differences between launch commands
-
-| Launch command | Behavior related to settings files |
-| --- | --- |
-| `aixcoding-cli` (TUI) | Uses interface, input, and notification settings; the default agent comes from `agent.default_profile` |
-| `aixcoding-cli run` | Always bypasses approval and does not wait for user answers; the default approval mode and question timeout settings do not change these behaviors |
-| `aixcoding-cli serve` | Hosts the TUI in a browser; configuration files and environment variables come from the machine running the AIxCoding-CLI service |
-
-## 7. When a setting does not take effect
+## 6. When a setting does not take effect
 
 1. Confirm that the settings file is in the correct location and that you have saved it and run `/reload` (or restarted AIxCoding-CLI for settings the summary says need a restart or the next launch).
 2. Check for a higher-priority source. Deleting a key from YAML does not clear values from other sources.
 3. For working directory settings, confirm that loading is enabled in user settings and that the key and override direction meet the restrictions.
-4. Check the messages AIxCoding-CLI reports at startup. For how invalid values and unknown keys are handled, see [Value syntax and invalid values](#4-value-syntax-and-invalid-values); for directory-related messages, check [File locations and format](#1-file-locations-and-format).
 
 ---

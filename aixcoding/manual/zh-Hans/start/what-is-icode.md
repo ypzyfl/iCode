@@ -14,13 +14,7 @@ AIxCoding-CLI 的主要交互方式是终端用户界面（Terminal User Interfa
 
 ## 2. 使用 AIxCoding-CLI
 
-AIxCoding-CLI 提供多种使用入口，可以根据不同的工作场景选择合适的方式：
-
-- **TUI**：AIxCoding-CLI 的主要交互界面，适合交互式任务。支持在会话中查看工具调用、处理审批请求，以及切换智能体。
-- **无界面命令行（Command-Line Interface，CLI）**：通过 `aixcoding-cli run` 执行非交互式任务，适合一次性任务、脚本和自动化流程。
-- **浏览器界面**：在浏览器中运行 TUI，适合需要在终端之外使用交互界面的场景。
-
-首次使用建议从 TUI 开始。通过交互式会话，可以快速熟悉智能体、模型和工具的协作方式。
+AIxCoding-CLI 以 CLI（TUI）运行，适合交互式任务。支持在会话中查看工具调用、处理审批请求，以及切换智能体。
 
 如果准备开始使用 AIxCoding-CLI，请阅读 [开始使用 AIxCoding-CLI](getting-started.md#开始使用-aixcoding-cli)，完成安装和首次运行。
 

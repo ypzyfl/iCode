@@ -22,15 +22,15 @@ In the terminal user interface (TUI), enter `/runtime` in the input field, or cl
 | `todo` | Yes | Maintain to-do items | `todo_write` |
 | `sub_agent` | No | Call sub-agents | Determined by the agent profile |
 | `mcp` | No | MCP server tools and on-demand loading controls | Determined by the MCP server and its configuration |
-| `extension.<extension id>` | No; enabled with `extensions` | Tools from a [Python extension](../guides/extensions/python-extensions.md) | Determined by the extension |
+| `extension.<extension id>` | No; enabled with `extensions` | Tools from a Python extension | Determined by the extension |
 | `skill` | No | Load skills, read resources, and run scripts | `load_skill`, `read_skill_resource`, `run_skill_script` |
 | `context` | No | Compact and query conversation context | `compress_context`, `recall_context`, `list_compressed_contexts` |
 
-Tool availability also depends on the current agent, model capabilities, and how AIxCoding-CLI is run. For example, `view_image` is only provided to models that support image input, and the headless CLI mode `aixcoding-cli run` does not provide `ask_user`.
+Tool availability also depends on the current agent, model capabilities, and how AIxCoding-CLI is run.
 
 Every agent has `sleep`, whatever its `tools.builtins` lists. A profile that still lists `sleep` loads as before, and AIxCoding-CLI leaves it out the next time the profile is saved.
 
-`web_search` and `web_fetch` are not enabled in any agent shipped with AIxCoding-CLI. When an agent includes them, either tool is left out while its mode is `off` or if the model's provider runs a web tool of the same name. See [Configure web tools](../guides/configuration/web-tools.md).
+`web_search` and `web_fetch` are not enabled in any agent shipped with AIxCoding-CLI. When an agent includes them, either tool is left out while its mode is `off`.
 
 ## 2. Shell tool names
 
@@ -44,7 +44,7 @@ An explicitly set `tool_name` must start with a letter or underscore, followed o
 
 ## 4. Extension tool names
 
-Each [Python extension](../guides/extensions/python-extensions.md) has its own kind, `extension.<extension id>`, such as `extension.tracker`, and its author chooses its tool names. An extension cannot use the name of an AIxCoding-CLI tool, a sub-agent, a tool from one of the agent's MCP servers, or a tool of another extension the same agent uses: if one of its names is taken, the whole extension is left out. An extension tool named like an AIxCoding-CLI tool on another system, such as `bash`, is shown as a plain tool call.
+Each Python extension has its own kind, `extension.<extension id>`, such as `extension.tracker`, and its author chooses its tool names. An extension cannot use the name of an AIxCoding-CLI tool, a sub-agent, a tool from one of the agent's MCP servers, or a tool of another extension the same agent uses: if one of its names is taken, the whole extension is left out. An extension tool named like an AIxCoding-CLI tool on another system, such as `bash`, is shown as a plain tool call.
 
 In `approval.overrides` and a hook's `match.tool_kind`, `extension.<extension id>` is a valid kind whether or not the extension is installed.
 

@@ -14,14 +14,23 @@ Choose an installation location based on where the skill should be available and
 | `.agents/skills` in a workspace folder | Available to conversations in the workspace | Requires “Load working directory skills” and the agent’s working-folder skills option |
 | Custom directory | Load skills from a specific location | Must be added manually to the corresponding agent's configuration |
 
-Here, `<working-directory>` is the current working directory. Skills in a working directory come with the repository, so AIxCoding-CLI does not load them until you turn on “Load working directory skills” under “Settings → Safety → Working directory trust” (`workdir.skills_enabled`). When the working directory has skills that are not loaded, AIxCoding-CLI shows a notice. When you switch working directories, AIxCoding-CLI reloads the skills from the new working directory.
+Here, `<working-directory>` is the current working directory. When the working directory has skills that are not loaded, AIxCoding-CLI shows a notice. When you switch working directories, AIxCoding-CLI reloads the skills from the new working directory.
 
-The two user-level skills directories have the following paths on each platform:
+The skills directories have the following paths on each platform:
 
 | Directory | macOS and Linux | Windows |
 | --- | --- | --- |
-| AIxCoding-CLI user skills directory | `~/.chrys/skills` | `%APPDATA%\chrys\skills` |
+| AIxCoding default user-level skills directory | `~/.chrys/skills` | `%APPDATA%\chrys\skills` |
+| AIxCoding-CLI user skills directory | ~/.aixcoding/skills | %USERPROFILE%\.aixcoding\skills |
+| AIxCoding marketplace skills | ~/.aixcoding/market-skills | %USERPROFILE%\.aixcoding\market-skills |
+| AIxCoding team skills | ~/.aixcoding/team-skills/<team> | %USERPROFILE%\.aixcoding\team-skills\<team> |
+| IDE skills | ~/.aixcoding_intellij/{skills,market-skills,team-skills/<team>} | %USERPROFILE%\.aixcoding_intellij\{skills,market-skills,team-skills\<team>} |
+| Desktop installation storage skills | mac:  ~/Library/Application Support/AIxCoding/users/<key>/private/skills/system<br>linux: ${XDG_CONFIG_HOME:-~/.config}/AIxCoding/users/<key>/private/skills/system | %APPDATA%\AIxCoding\users\<key>\private\skills\system<br>           %APPDATA%\AIxCoding\<env>\users\<key>\private\skills\system |
 | Agent Skills shared directory | `~/.agents/skills` | `%USERPROFILE%\.agents\skills` |
+| AIxCoding workspace Skills directory | <cwd>/.aixcoding/skills | <cwd>\.aixcoding\skills |
+| AIxCoding workspace agents Skills directory | <cwd>/.agents/skills | <cwd>\.agents\skills |
+| agents directory of a registered workspace reference folder | <folder>/.agents/skills | <folder>\.agents\skills |
+
 
 For the default installation locations, copy or move the skill directory to the corresponding location. For a custom directory, there is no need to move the skill; add its directory to the corresponding agent's configuration.
 
@@ -100,11 +109,15 @@ Skills loaded from the [installation locations](#1-skill-installation-locations)
 If multiple skills have the same name, AIxCoding-CLI loads only the one with the highest priority. Priority, from highest to lowest, is:
 
 1. Directories added manually in the agent's "Skills" tab, with those higher in the list taking priority (new directories are added at the top).
-2. The AIxCoding-CLI user skills directory.
-3. The Agent Skills shared directory.
-4. Skills in the current working directory.
-5. Skills in the [workspace’s registered reference folders](../daily-use/workspaces.md#3-workspaces), in workspace folder order. Workflow nodes skip skills from workspace reference folders.
-6. Inline skills in the agent profile, in their definition order.
+2. AIxCoding default user-level skills directory
+3. AIxCoding-CLI user skills directory
+4. AIxCoding marketplace skills
+5. AIxCoding team skills
+6. Desktop installation storage (shared)
+7. Agent Skills shared directory
+8. AIxCoding workspace Skills directory
+9. AIxCoding workspace agents Skills directory
+10. agents directory of a registered workspace reference folder
 
 If multiple skills with the same name exist within one installation location or custom directory, their discovery order is unspecified. To ensure that a particular version loads, keep only that version.
 

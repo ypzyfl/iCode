@@ -14,13 +14,7 @@ The main way to interact with AIxCoding-CLI is through its terminal user interfa
 
 ## 2. Using AIxCoding-CLI
 
-AIxCoding-CLI offers several ways to work, depending on your needs:
-
-- **TUI**: The main AIxCoding-CLI interface, suited to interactive tasks. View tool calls, handle approval requests, and switch agents within a session.
-- **Headless command-line interface (CLI)**: Run non-interactive tasks with `aixcoding-cli run`, suited to one-off tasks, scripts, and automated workflows.
-- **Browser interface**: Run the TUI in a browser when you need an interactive interface outside the terminal.
-
-For first-time use, start with the TUI. An interactive session is a quick way to learn how agents, models, and tools work together.
+AIxCoding-CLI runs as a CLI (TUI), suited to interactive tasks. View tool calls, handle approval requests, and switch agents within a session.
 
 When you are ready to start, read [Getting started with AIxCoding-CLI](getting-started.md#getting-started-with-aixcoding-cli) for installation and your first run.
 

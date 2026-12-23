@@ -33,7 +33,7 @@ If the same file is both added individually and discovered in a folder, it is lo
 
 After switching working directories or changing the current agent profile, AIxCoding-CLI reloads memory using the new paths.
 
-After editing a memory file on disk, run `/reload` while the session is idle. The next request includes the updated text. With OpenAI Responses service storage, a change to memory can end the previous service continuation. AIxCoding-CLI reports this and continues from local conversation history.
+After editing a memory file on disk, run `/reload` while the session is idle. The next request includes the updated text. AIxCoding-CLI reports this and continues from local conversation history.
 
 ## 5. Verify that memory is loaded
 

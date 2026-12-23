@@ -6,22 +6,31 @@
 
 根据技能的使用范围和共享需求，选择合适的安装位置：
 
-| 位置 | 适合情况                                 | AIxCoding-CLI 中的加载方式 |
-| --- |--------------------------------------| --- |
-| AIxCoding-CLI 用户技能目录 | 希望 AIxCoding-CLI 中所有“内置”类型的智能体都能使用           | 始终自动加载 |
-| Agent Skills 共享目录 | 希望在 AIxCoding-CLI 与其他支持 Agent Skills 的工具之间共享 | 默认自动加载，可针对智能体关闭 |
-| `<working-directory>/.agents/skills` | 只希望在当前工作目录中使用                         | 勾选“加载工作目录技能”后才加载，也可针对智能体关闭 |
-| 工作区文件夹中的 `.agents/skills` | 供该工作区的会话使用 | 受“加载工作目录技能”和智能体的工作文件夹技能开关控制 |
-| 自定义目录 | 希望从指定位置加载                            | 需要在相应智能体配置中手动添加 |
+| 位置                                   | 适合情况                                         | AIxCoding-CLI 中的加载方式        |
+| ------------------------------------ | -------------------------------------------- | --------------------------- |
+| AIxCoding-CLI 用户技能目录                 | 希望 AIxCoding-CLI 中所有“内置”类型的智能体都能使用           | 始终自动加载                      |
+| Agent Skills 共享目录                    | 希望在 AIxCoding-CLI 与其他支持 Agent Skills 的工具之间共享 | 默认自动加载，可针对智能体关闭             |
+| `<working-directory>/.agents/skills` | 只希望在当前工作目录中使用                                | 勾选“加载工作目录技能”后才加载，也可针对智能体关闭  |
+| 工作区文件夹中的 `.agents/skills`            | 供该工作区的会话使用                                   | 受“加载工作目录技能”和智能体的工作文件夹技能开关控制 |
+| 自定义目录                                | 希望从指定位置加载                                    | 需要在相应智能体配置中手动添加             |
 
-其中，`<working-directory>` 表示当前工作目录。工作目录中的技能随仓库而来，因此需要先在“设置 → 安全管控 → 工作目录信任”中勾选“加载工作目录技能”（`workdir.skills_enabled`），AIxCoding-CLI 才会加载。工作目录中有未加载的技能时，AIxCoding-CLI 会弹出提示。切换工作目录后，AIxCoding-CLI 会重新加载新工作目录中的技能。
+其中，`<working-directory>` 表示当前工作目录。工作目录中有未加载的技能时，AIxCoding-CLI 会弹出提示。切换工作目录后，AIxCoding-CLI 会重新加载新工作目录中的技能。
 
-两个用户级技能目录在不同平台上的路径如下：
+技能目录在不同平台上的路径如下：
 
-| 目录 | macOS 和 Linux | Windows |
-| --- | --- | --- |
-| AIxCoding-CLI 用户技能目录 | `~/.chrys/skills` | `%APPDATA%\chrys\skills` |
-| Agent Skills 共享目录 | `~/.agents/skills` | `%USERPROFILE%\.agents\skills` |
+| 目录                            | macOS 和 Linux                                                                                                                                                       | Windows                                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| AIxCoding 默认用户级技能目录                  | `~/.chrys/skills`                                                                                                                                                   | `%APPDATA%\chrys\skills`                                                                                                        |
+| AIxCoding-CLI 用户技能目录          | ~/.aixcoding/skills                                                                                                                                                 | %USERPROFILE%\.aixcoding\skills                                                                                                 |
+| AIxCoding 市场技能                | ~/.aixcoding/market-skills                                                                                                                                          | %USERPROFILE%\.aixcoding\market-skills                                                                                          |
+| AIxCoding 团队技能                | ~/.aixcoding/team-skills/<team>                                                                                                                                     | %USERPROFILE%\.aixcoding\team-skills\<team>                                                                                     |
+| IDE 技能                        | ~/.aixcoding_intellij/{skills,market-skills,team-skills/<team>}                                                                                                     | %USERPROFILE%\.aixcoding_intellij\{skills,market-skills,team-skills\<team>}                                                     |
+| 桌面端安装存储技能                     | mac:  ~/Library/Application Support/AIxCoding/users/<key>/private/skills/system<br>linux: ${XDG_CONFIG_HOME:-~/.config}/AIxCoding/users/<key>/private/skills/system | %APPDATA%\AIxCoding\users\<key>\private\skills\system<br>           %APPDATA%\AIxCoding\<env>\users\<key>\private\skills\system |
+| Agent Skills 共享目录             | `~/.agents/skills`                                                                                                                                                  | `%USERPROFILE%\.agents\skills`                                                                                                  |
+| AIxCoding 工作区Skills目录         | <cwd>/.aixcoding/skills                                                                                                                                             | <cwd>\.aixcoding\skills                                                                                                         |
+| AIxCoding 工作区 agents Skills目录 | <cwd>/.agents/skills                                                                                                                                                | <cwd>\.agents\skills                                                                                                            |
+| 已登记工作区参考文件夹的 agents 目录        | <folder>/.agents/skills                                                                                                                                             | <folder>\.agents\skills                                                                                                         |
+
 
 对于默认安装位置，将技能目录复制或移动到对应位置即可。使用自定义目录时，无需移动技能，只需在相应智能体的配置中添加技能所在目录。
 
@@ -100,11 +109,15 @@ AIxCoding-CLI 用户技能目录始终自动加载。Agent Skills 共享目录�
 如果发现多个同名技能，AIxCoding-CLI 只会加载优先级最高的一个。优先级从高到低依次为：
 
 1. 智能体“技能”标签页中手动添加的目录，越靠上优先级越高（新添加的目录位于列表顶部）；
-2. AIxCoding-CLI 用户技能目录；
-3. Agent Skills 共享目录；
-4. 当前工作目录中的技能；
-5. 当前[工作区已登记的参考文件夹](../daily-use/workspaces.md#3-工作区)中的技能，按工作区中的文件夹顺序。工作流节点不加载工作区参考文件夹中的技能。
-6. 智能体配置文件中的内嵌技能，按其定义顺序。
+2. AIxCoding 默认用户级技能目录
+3. AIxCoding-CLI 用户技能目录
+4. AIxCoding 市场技能
+5. AIxCoding 团队技能
+6. 桌面端安装存储(共享)
+7. Agent Skills 共享目录
+8. AIxCoding 工作区Skills目录
+9. AIxCoding 工作区 agents Skills目录
+10. 已登记工作区参考文件夹的 agents 目录
 
 如果同一个安装位置或自定义目录中存在多个同名技能，其发现顺序不确定。为确保加载指定版本，请仅保留其中一个。
 

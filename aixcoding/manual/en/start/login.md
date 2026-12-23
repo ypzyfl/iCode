@@ -14,10 +14,9 @@ Type `/login` in the input box, or click the gray ● "Not signed in" badge at t
 
 Signing in fails if the dialog countdown ends before the authorization completes; canceling the dialog does not save anything.
 
-## 2. How sign-in state is stored
+## 2. Sign-in state
 
-- Credentials are stored on this machine with operating-system-level encryption (Windows: `%APPDATA%\chrys\users\`; Linux / macOS: `~/.chrys/users/`).
-- The next startup performs a silent validation automatically; even when started offline, the top bar still shows you as signed in as long as the local credentials remain.
+- The last sign-in state is used automatically when you sign in.
 - Top-bar badge: green when signed in, gray ● "Not signed in" when not; hover over the badge to see details.
 
 ## 3. What to do when sign-in expires

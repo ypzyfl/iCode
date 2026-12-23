@@ -1,6 +1,6 @@
 # Write and use shortcuts
 
-A shortcut is a prompt you save once as a Markdown file and reuse by typing `/` and its name. Choosing it fills the prompt into the input field, where you can edit it before you send it. A shortcut can also take arguments, switch the agent or model for the session, and fill in the output of shell commands when it is sent. Shortcuts work in the AIxCoding-CLI window; `aixcoding-cli run` sends `/name` as plain text.
+A shortcut is a prompt you save once as a Markdown file and reuse by typing `/` and its name. Choosing it fills the prompt into the input field, where you can edit it before you send it. A shortcut can also take arguments, switch the agent or model for the session, and fill in the output of shell commands when it is sent. Shortcuts work in the AIxCoding-CLI window.
 
 ## 1. Where shortcut files go
 
@@ -14,8 +14,7 @@ AIxCoding-CLI looks for shortcut files in these locations.
 
 New and changed files show the next time you type `/`, or after `/reload`.
 
-AIxCoding-CLI skips shortcut directories that link outside the Git repository. Outside a Git repository, AIxCoding-CLI checks the working directory itself. For [reference folders](../daily-use/workspaces.md#3-workspaces), AIxCoding-CLI reads only each folder’s own shortcut directory.
-
+AIxCoding-CLI skips shortcut directories that link outside the Git repository.
 The file name is the shortcut's name: `review.md` is `/review`. A file in a subfolder keeps the folder in its name: `git/commit-msg.md` is `/git/commit-msg`. When two folders hold a shortcut with the same name, the first one read is used: your own shortcuts, then the closest matching directory, starting at the working directory, and then the reference folders, in workspace folder order.
 
 Some files are not loaded: a name with spaces (it could not be typed after `/`), a file or folder whose name starts with `.`, and a subfolder that is a link. If a shortcut you expect is missing, check its file name.
@@ -64,7 +63,7 @@ In the prompt you can use:
 
 ### Commands in the prompt
 
-When you send the prompt, your [prompt hooks](hooks.md) check it first, as you typed it, commands included. Then each `` !`command` `` in it runs in the session's working directory, and its output replaces it in the message the model receives; the conversation shows the message with the output. A command may run for up to 10 seconds, and up to 16 KB of its output is kept. While the commands run, the status bar says so and other actions, such as switching the agent or starting a new session, wait; press **Esc** to cancel.
+When you send the prompt, your prompt hooks check it first, as you typed it, commands included. Then each `` !`command` `` in it runs in the session's working directory, and its output replaces it in the message the model receives; the conversation shows the message with the output. A command may run for up to 10 seconds, and up to 16 KB of its output is kept. While the commands run, the status bar says so and other actions, such as switching the agent or starting a new session, wait; press **Esc** to cancel.
 
 If a hook blocks the prompt, a command fails to start, times out or is cancelled, or AIxCoding-CLI cannot send the prompt for another reason, the prompt returns to the input field with its highlights. As soon as it appears, you can edit it or press **Enter** to try again. If you typed something else in the meantime, AIxCoding-CLI keeps what you typed.
 

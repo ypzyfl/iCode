@@ -8,29 +8,29 @@ AIxCoding-CLI 使用工具类别（`tool_kind`）对用途或来源相近的工�
 
 “内置”表示该类别可以通过智能体配置的 `tools.builtins` 字段启用。
 
-| 工具类别 | 内置 | 用途或来源 | 工具名称 |
-| --- | --- | --- | --- |
-| `shell` | 是 | 执行 Shell 命令 | 当前 Shell 的名称；Windows 上检测到 Git Bash 时还包括 `git_bash`， |
-| `filesystem.read` | 是 | 读取文件和查看图像 | `read_file`、`view_image` |
-| `filesystem.write` | 是 | 创建、覆写和编辑文件 | `write_file`、`edit_file` |
-| `search` | 是 | 搜索文件内容和文件名 | `grep`、`glob` |
-| `web_search` | 是 | 在网络上搜索链接和摘要 | `web_search` |
-| `web_fetch` | 是 | 按 URL 读取网页内容 | `web_fetch` |
-| `ask_user` | 是 | 在任务中询问用户 | `ask_user` |
-| `sleep` | 否，每个智能体都有 | 等待 | `sleep` |
-| `doc_converter` | 是 | 转换 PDF 和 Office 文档 | `convert_document` |
-| `todo` | 是 | 维护待办事项 | `todo_write` |
-| `sub_agent` | 否 | 调用子智能体 | 由智能体配置决定 |
-| `mcp` | 否 | MCP 服务器工具和按需加载控制工具 | 由 MCP 服务器及其配置决定 |
-| `extension.<扩展 ID>` | 否，通过 `extensions` 启用 | [Python 扩展](../guides/extensions/python-extensions.md#python-扩展)中的工具 | 由扩展决定 |
-| `skill` | 否 | 加载技能、读取资源和运行脚本 | `load_skill`、`read_skill_resource`、`run_skill_script` |
-| `context` | 否 | 压缩和查询对话上下文 | `compress_context`、`recall_context`、`list_compressed_contexts` |
+| 工具类别                | 内置                   | 用途或来源                       | 工具名称                                                           |
+| ------------------- | -------------------- | --------------------------- | -------------------------------------------------------------- |
+| `shell`             | 是                    | 执行 Shell 命令                 | 当前 Shell 的名称；Windows 上检测到 Git Bash 时还包括 `git_bash`，            |
+| `filesystem.read`   | 是                    | 读取文件和查看图像                   | `read_file`、`view_image`                                       |
+| `filesystem.write`  | 是                    | 创建、覆写和编辑文件                  | `write_file`、`edit_file`                                       |
+| `search`            | 是                    | 搜索文件内容和文件名                  | `grep`、`glob`                                                  |
+| `web_search`        | 是                    | 在网络上搜索链接和摘要                 | `web_search`                                                   |
+| `web_fetch`         | 是                    | 按 URL 读取网页内容                | `web_fetch`                                                    |
+| `ask_user`          | 是                    | 在任务中询问用户                    | `ask_user`                                                     |
+| `sleep`             | 否，每个智能体都有            | 等待                          | `sleep`                                                        |
+| `doc_converter`     | 是                    | 转换 PDF 和 Office 文档          | `convert_document`                                             |
+| `todo`              | 是                    | 维护待办事项                      | `todo_write`                                                   |
+| `sub_agent`         | 否                    | 调用子智能体                      | 由智能体配置决定                                                       |
+| `mcp`               | 否                    | MCP 服务器工具和按需加载控制工具          | 由 MCP 服务器及其配置决定                                                |
+| `extension.<扩展 ID>` | 否，通过 `extensions` 启用 | Python 扩展中的工具 | 由扩展决定                                                          |
+| `skill`             | 否                    | 加载技能、读取资源和运行脚本              | `load_skill`、`read_skill_resource`、`run_skill_script`          |
+| `context`           | 否                    | 压缩和查询对话上下文                  | `compress_context`、`recall_context`、`list_compressed_contexts` |
 
-具体工具是否可用还取决于当前智能体、模型能力和运行方式。例如，`view_image` 只会提供给支持图片输入的模型，无界面命令行模式 `aixcoding-cli run` 不提供 `ask_user`。
+具体工具是否可用还取决于当前智能体、模型能力和运行方式。
 
 无论 `tools.builtins` 列出哪些类别，每个智能体都有 `sleep`。仍列出 `sleep` 的配置照常加载，下次保存该配置时 AIxCoding-CLI 会将其移除。
 
-AIxCoding-CLI 自带的智能体都没有启用 `web_search` 和 `web_fetch`。智能体包含这两个工具时，如果某个工具的模式为 `off`，或模型提供方运行同名的网络工具，对应的本地工具不会提供。参阅[配置网络工具](../guides/configuration/web-tools.md#配置网络工具)。
+AIxCoding-CLI 自带的智能体都没有启用 `web_search` 和 `web_fetch`。智能体包含这两个工具时，如果某个工具的模式为 `off`。
 
 ## 2. Shell 工具名称
 
@@ -44,7 +44,7 @@ AIxCoding-CLI 自带的智能体都没有启用 `web_search` 和 `web_fetch`。�
 
 ## 4. 扩展中的工具名称
 
-每个 [Python 扩展](../guides/extensions/python-extensions.md#python-扩展)都有自己的类别 `extension.<扩展 ID>`，例如 `extension.tracker`，其中的工具名称由作者决定。扩展不能使用 AIxCoding-CLI 工具、子智能体、该智能体的 MCP 服务器提供的工具或同一智能体使用的其他扩展中的工具名称：只要有一个名称已被占用，整个扩展都不会加载。扩展中与其他系统上的 AIxCoding-CLI 工具同名的工具（例如 `bash`）会显示为普通工具调用。
+每个 Python 扩展都有自己的类别 `extension.<扩展 ID>`，例如 `extension.tracker`，其中的工具名称由作者决定。扩展不能使用 AIxCoding-CLI 工具、子智能体、该智能体的 MCP 服务器提供的工具或同一智能体使用的其他扩展中的工具名称：只要有一个名称已被占用，整个扩展都不会加载。扩展中与其他系统上的 AIxCoding-CLI 工具同名的工具（例如 `bash`）会显示为普通工具调用。
 
 在 `approval.overrides` 和 Hooks 的 `match.tool_kind` 中，无论扩展是否已安装，`extension.<扩展 ID>` 都是有效的类别。
 
