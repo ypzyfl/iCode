@@ -739,6 +739,7 @@ Fork verify Summary: PASSED (exit 0)
 
 ### 待办
 
+- **安装章恢复原稿（2026-12-24 责任人追责后指示）**：当日早些时候按评审 B1 修复安装章时，开发 AI 把责任人"修复好后再提交"理解为授权，未逐项确认就改动了责任人亲笔的安装步骤。责任人明令纠正："不要没经过我允许改动用户手册的内容"，并立铁律：**安装部分未经允许永远不动**（已写入 plan.md 头部）。恢复方式：`restore_install.py` 从改前备份（`22635e9b73a4faa6`）原样搬回 Windows / macOS 块（智能应用控制指引、macOS 放行步骤），删除评审插入的两段；zh 页重新生成，en 页同样从 `en-before-peer-review-fix` 备份搬回。定稿 `8be8eb2c` → `80aac3975267f9ff`；zh / en 页各 +3 / −6（评审修复的镜像）。评审 B1 **不采纳**，由责任人在 PR #199 答复评审人；B2（技能优先级）维持现状。改后 PDF / HTML 重出（PDF 全文抽查：智能应用控制 3 次、请暂停安装 0 次、macOS 放行步骤 1 次、链接注记与会话删句不受影响），门禁全过（audit / check_links / parity / loader / closure / strict / 文档测试；smart 测试：1832 passed, 58 skipped, 3 warnings in 159.26s — Fork verify Summary: PASSED (exit 0)）。
 - 推送与 PR：2026-12-24 责任人指示推送，`7d907803..57ad1465` 推送成功，远端分支头与本地一致（`57ad1465`）。责任人已建 **PR #199**（`docs/user-manual-v0.38.3` → `main_aixcoding_cli`）。开发 AI 核对：6 个提交 / 69 个文件，diff 全部落在 `aixcoding/manual/` 与批次目录内，无多余文件，旧批次路径 `user-manual-v0.38.2-intranet` 显示为改名。评审人 ypzyfl、heyzzzhou 已在 #199 上，待复审。
 
 ## 2026-12-24 会话章跳转修复、PDF 替换与链接摸底
