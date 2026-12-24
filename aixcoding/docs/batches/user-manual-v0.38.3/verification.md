@@ -1,4 +1,4 @@
-# 验证记录：0.38.2 内网版手册裁剪为 23 章并同步 F8（user-manual-v0.38.2-intranet）
+# 验证记录：0.38.3 内网版手册裁剪为 23 章并同步 F8（user-manual-v0.38.3）
 
 > 活文档（不签认）。交付证据（R7）：实际执行的命令与输出摘要。每次验证追加一节，**不删旧记录**；真实性由双 AI 自审与评审抽查保障。
 
@@ -80,7 +80,7 @@ pypdf 复核（自写脚本）：`pages 93 | PageMode /UseOutlines | links {'in-
 
 ## 2026-12-23 仓库侧实施（design.md 签认后）
 
-签认核对：`design.md` 头部为「责任人：赵阔 / 状态：已确认 / 确认日期：2026-12-23」，核对后才动仓库文件。分支 `docs/user-manual-v0.38.2-intranet`，基点 `9316d031`。
+签认核对：`design.md` 头部为「责任人：赵阔 / 状态：已确认 / 确认日期：2026-12-23」，核对后才动仓库文件。分支 `docs/user-manual-v0.38.3`，基点 `9316d031`。
 
 **范围数字更正**：requirements.md 与 design.md 按「19 章差异」立项，那是定稿收尾前的审计数。定稿收尾时经责任人确认删除了主题文件参考章的末句（指向已删的自定义主题章），实施时实际为 **20 章内容差异**。23 页的构成：20 页内容变化 + 1 页（配置上下文压缩）内容一致、仅链接写法规范化（`../configuration/models.md` → `models.md#配置模型`，目标页相同）+ 2 页不变（FAQ、创建和运行工作流）。
 
@@ -249,7 +249,7 @@ $ <自写脚本：在两个语言树里 grep 已删 9 页的文件名与 H1 标�
 
 ### 提交范围核对（责任人 2026-12-24 指示推送）
 
-推送前核对：远端仅 `origin`；`origin` 上 `docs/user-manual-v0.38.2` 头为 `9316d031`，与本分支基点一致（PR #191 无新提交，无需 rebase）；`docs/user-manual-v0.38.2-intranet` 远端尚不存在。
+推送前核对：远端仅 `origin`；`origin` 上 `docs/user-manual-v0.38.2` 头为 `9316d031`，与本分支基点一致（PR #191 无新提交，无需 rebase）；`docs/user-manual-v0.38.3` 远端尚不存在。
 
 手册树用逐个文件的显式路径清单暂存（清单由 `git status --porcelain -z -- aixcoding/manual` 生成并断言：仅 ` M` / ` D`、无重命名、无重复）：
 
@@ -459,7 +459,7 @@ Fork verify Summary: PASSED (exit 0)
 
 对比已推送版本时发现的一处非开发 AI 差异：定稿技能章路径表第一行（"AIxCoding 默认用户级技能目录"）的对齐空格比 `a920d367` 同步时少 7 个，纯空白，内容无差异。定稿大小 349598 → 349591 字节，时间在首次同步（23:22）之后、第一轮修复（00:36）之前，其间开发 AI 的脚本只读定稿。已向责任人说明，责任人未提出异议。该行已随重新生成的 zh-Hans 技能页进入 `5ae4b3aa`。
 
-本轮提交 `5ae4b3aa`：23 个文件，均为修改（手册树 21 + plan.md、verification.md）。本地分支领先 `origin/docs/user-manual-v0.38.2-intranet` 1 个提交，未推送（未 fetch）。定稿当前 sha256 前 16 位 `bd66fb524aa227a9`，349295 字节，2026-12-24 00:57:30 之后未再变动，与 `5ae4b3aa` 的 zh-Hans 页面一致。
+本轮提交 `5ae4b3aa`：23 个文件，均为修改（手册树 21 + plan.md、verification.md）。本地分支领先 `origin/docs/user-manual-v0.38.3` 1 个提交，未推送（未 fetch）。定稿当前 sha256 前 16 位 `bd66fb524aa227a9`，349295 字节，2026-12-24 00:57:30 之后未再变动，与 `5ae4b3aa` 的 zh-Hans 页面一致。
 
 评审提示词按第二轮修改后的状态刷新（`%TEMP%\manual-backup\intranet-sync\review-prompt.md`，`make_review_prompt.py` 生成）。更正三处过时内容：总览表残留小节名、修订历史加行两项已处理；提交信息补 `5ae4b3aa`。新增待评审事项：开发 AI 对定稿的 21 处修改，并写明第二轮里"请求重试""文件搜索""发送方式"三处是在责任人点名的三处之外一并删除的；技能章另两处已知不一致与 7 个空格的差异列为未处理项。
 
@@ -553,3 +553,104 @@ Fork verify Summary: PASSED (exit 0)
 - "网络搜索"行维持挂起。
 
 以上为评审 AI 自述，开发 AI 未重复其盲重建。
+
+## 2026-12-24 版本号改为 0.38.3（责任人决定）
+
+责任人指示：批次与分支改名、版本号改为 0.38.3，不再用 "docs(user-manual): 0.38.2 …" 与 `user-manual-v0.38.2-intranet` 两个名称。开发 AI 只读摸底后请责任人定三件事（手册版本号是否一起改、新名字是否保留 `-intranet`、分支怎么改），责任人答复"需要改成0.38.3"：手册版本号一起改；分支改法未答复，远端分支未动。名称上，开发 AI 先按自己的建议保留了 `-intranet` 并做完；责任人看过结果后指示改为 `user-manual-v0.38.3`（去掉后缀），目录与文档已按新名字重做。
+
+### 批次目录与文档
+
+- `git mv aixcoding/docs/batches/user-manual-v0.38.2-intranet aixcoding/docs/batches/user-manual-v0.38.3`（分两步执行：先改为 `user-manual-v0.38.3-intranet`，责任人指示去掉后缀后再 `git mv` 一次；索引里是旧名到新名的直接改名）。改名已在索引中暂存，文档的内容改动未暂存。
+- 脚本 `rename_batch_docs.py`（六份文档的计数全部核对通过后才写盘）：
+  - 批次名 13 处改为新名（requirements 1、design 3、test-plan 1、plan 3、verification 4、self-review 1）；六份文档的标题由"0.38.2 内网版手册裁剪为 23 章并同步 F8"改为"0.38.3 …"。
+  - `verification.md` 有 4 行是当时命令与输出的原样记录（第 43、44、282、538 行），保留旧路径。
+  - 指上一批次的 `user-manual-v0.38.2`（PR #191）与桌面目录名 `0.38.2更新后` 不改。
+  - `plan.md` 挂起事项 9 更新为：封面版本号已改，包版本仍不在处理范围。
+  - 去掉后缀时用 `drop_suffix.py` 把六份文档里的 `user-manual-v0.38.3-intranet` 全部改为 `user-manual-v0.38.3`（15 处，含本节新增的文字）；本节门禁块里的第一条 smart 测试命令保留执行时的路径。
+- 仓库其他地方没有引用旧批次名（`git grep`）；`check_docs.py` 与 `gen_customizations.py` 按目录名扫描，不需要登记。
+
+### 定稿 md
+
+改前备份 `%TEMP%\manual-backup\AIxCoding-CLI用户手册.before-version-bump.20261224-092843.md`。脚本 `bump_version.py`：先核对改前哈希为 `427904d1877ee8c5`，每处恰好匹配一次。
+
+| # | 位置 | 改动 |
+| --- | --- | --- |
+| 1 | 封面 | `版本 v0.38.2` → `版本 v0.38.3` |
+| 2 | 修订历史 2026-12-23 行 | 版本号列 `0.38.2` → `0.38.3` |
+| 3 | 修订历史 2026-12-24 行 | 版本号列 `0.38.2` → `0.38.3` |
+
+2026-12-21 行（"更新至 0.38.2 版"）是历史，未改；没有增删行。
+
+```
+before 427904d1877ee8c5 | after 22635e9b73a4faa6 | bytes 349188 -> 349188 | lines 4413 -> 4413 | edits 3
+```
+
+封面与修订历史在封面豁免块里，不进 `aixcoding/manual`：zh-Hans 重新生成 `pages: 23 | changed 0 | unchanged 23`，en 页没有版本号。
+
+### `index.yaml`
+
+第 10 行头注释"（0.38.2 内网版，23 章，2026-12-23）"改为"（0.38.3 内网版，23 章，2026-12-23）"；日期是基准日期，未改。文件保持 CRLF（95 行），3201 字节不变。
+
+### PDF / HTML 重出
+
+```
+pypdf: pages 93 | bookmarks 35 | links {'in-document': 160} | PageMode /UseOutlines
+  AIxCoding-CLI用户手册.md    349188 bytes 22635e9b73a4faa6
+  AIxCoding-CLI用户手册.html  396922 bytes 5a4e59fb39844a43
+  AIxCoding-CLI用户手册.pdf  2785668 bytes c1b1dce453f5451c
+```
+
+pypdf 抽页：第 1 页封面"版本 v0.38.3"，"版本 v0.38.2"全文 0 次；第 2 页修订历史里 12-21 行的版本号是 0.38.2，其后两行（12-23、12-24）是 0.38.3。
+
+### 门禁（目录改名后，全部通过）
+
+```
+$ audit_manual.py --root C:/work/iCode --pdf <定稿>        === 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===
+$ check_links.py <定稿 + 46 页>                             结论: PASS
+$ parity.py aixcoding/manual                                pages 23 | mismatching pages: 3（既有，无新增）
+$ loader_check.py aixcoding/manual                          pages checked 46 | problems 0
+$ uv run python aixcoding/tools/check_docs.py --closure     check_docs: scanned 40 ADR(s), 66 design(s), 65 self-review(s) … check_docs: OK
+$ uv run python aixcoding/tools/gen_customizations.py --strict   check OK — 164 registration row(s) / 251 marker(s) across 29 design(s), 27 retired id(s), 0 warning(s)
+$ uv run pytest tests/foundation/test_documentation.py -n0  11 passed in 1.32s
+$ verify.py --smart --paths aixcoding/manual aixcoding/docs/batches/user-manual-v0.38.2-intranet aixcoding/docs/batches/user-manual-v0.38.3-intranet（cmd 的 PATH 顺序）
+========== 1832 passed, 58 skipped, 3 warnings in 96.78s (0:01:36) ===========
+Fork verify Summary: PASSED (exit 0)
+```
+
+smart 测试的路径给了改名的两侧。记录文档（plan、verification、self-review）的更新在上述 quick 门禁之后；更新后重跑 closure：`check_docs: OK`（40 ADR / 66 design / 65 self-review，与上面相同）。
+
+### 去掉 `-intranet` 后重跑
+
+批次目录最终定为 `user-manual-v0.38.3`，重跑读批次目录的三项门禁与 smart 测试。定稿与手册树在这一步没有变动，`audit_manual.py`、`check_links.py`、`parity.py`、`loader_check.py` 沿用上面的结果。
+
+```
+$ uv run python aixcoding/tools/check_docs.py --closure     check_docs: scanned 40 ADR(s), 66 design(s), 65 self-review(s) … check_docs: OK
+$ uv run python aixcoding/tools/gen_customizations.py --strict   check OK — 164 registration row(s) / 251 marker(s) across 29 design(s), 27 retired id(s), 0 warning(s)
+$ uv run pytest tests/foundation/test_documentation.py -n0  11 passed in 35.13s
+$ verify.py --smart --paths aixcoding/manual aixcoding/docs/batches/user-manual-v0.38.2-intranet aixcoding/docs/batches/user-manual-v0.38.3（cmd 的 PATH 顺序）
+========== 1832 passed, 58 skipped, 3 warnings in 126.36s (0:02:06) ===========
+Fork verify Summary: PASSED (exit 0)
+```
+
+### 未改与待办
+
+- `design.md` 改了 3 行：标题行、方案概述里的分支名、回滚命令里的目录路径。其头部写明"签认后修改正文需重新签认"；签认栏由责任人本人更新（状态：已确认，确认日期 2026-12-24），开发 AI 核对头部与改动范围后才提交。
+- 远端分支仍是 `docs/user-manual-v0.38.2-intranet`（PR #198 开在其上），本地分支名也未改。目标名 `docs/user-manual-v0.38.3`：本地与远端都没有同名分支，也没有同名批次目录，已核对。待责任人决定：在 GitHub 上改名（PR #198 自动跟随），或指示命令行处理（删除旧分支会关掉 PR #198）。
+- 已推送的 3 个提交的提交信息里仍是旧批次名；改写需要强推，未动。
+- skill `SKILL.md` 的 16 处 "0.38.2" 是规则来源的历史记述，不在仓库里，未动。
+- 本轮提交范围（责任人核对后指示"没问题就提交吧"）：批次目录 6 份文档（改名 + 内容）+ `index.yaml`，共 7 个条目；不含上一批次 4 份记录与 `aixcoding-launch.py`。提交未推送。
+- 这次增量在评审收敛之后，未经评审 AI 复审；是否复审由责任人决定。
+
+### 提交前复核（`design.md` 签认栏更新后）
+
+```
+$ audit_manual.py --root C:/work/iCode --pdf <定稿>        === 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===
+$ check_links.py <定稿 + 46 页>                             结论: PASS
+$ uv run python aixcoding/tools/check_docs.py --closure     check_docs: OK
+$ uv run python aixcoding/tools/check_docs.py               check_docs: OK（design.md 头部点名的校验命令）
+$ uv run python aixcoding/tools/gen_customizations.py --strict   check OK — 164 registration row(s) / 251 marker(s) … 0 warning(s)
+$ uv run pytest tests/foundation/test_documentation.py -n0  11 passed in 7.05s
+$ verify.py --smart --paths aixcoding/manual aixcoding/docs/batches/user-manual-v0.38.2-intranet aixcoding/docs/batches/user-manual-v0.38.3（cmd 的 PATH 顺序）
+========== 1832 passed, 58 skipped, 3 warnings in 109.39s (0:01:49) ===========
+Fork verify Summary: PASSED (exit 0)
+```

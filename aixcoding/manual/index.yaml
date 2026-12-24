@@ -7,7 +7,7 @@ locales:
 # Topics appear in declaration order. Paths are relative to each locale directory.
 # Use children for groups and labels for localized display names; leaf titles
 # otherwise come from the Markdown H1.
-# 章节取舍与内容以桌面版《AIxCoding-CLI 用户手册》（0.38.2 内网版，23 章，2026-12-23）为唯一基准逐章对齐；
+# 章节取舍与内容以桌面版《AIxCoding-CLI 用户手册》（0.38.3 内网版，23 章，2026-12-23）为唯一基准逐章对齐；
 # zh-Hans 内容逐字取自该手册，en 由上游对应章兜底 + 定制（品牌/内网源/去链），缺失章自行翻译。
 # 上游 0.35.1 独有而该手册没有的章（如 OpenTelemetry 参考）不上 F8（责任人裁决 2026-11-10）。
 # 内网版手册不含的章（构建信息查询、run、浏览器运行、终端状态、网络工具、自定义主题、Python 扩展、Hooks）同样不上 F8（责任人裁决 2026-12-23）。

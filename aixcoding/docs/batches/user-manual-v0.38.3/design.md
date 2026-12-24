@@ -1,4 +1,4 @@
-# 设计：0.38.2 内网版手册裁剪为 23 章并同步 F8（user-manual-v0.38.2-intranet）
+# 设计：0.38.3 内网版手册裁剪为 23 章并同步 F8（user-manual-v0.38.3）
 
 <!--
 签认规则（R10）：责任人本人编辑本头部（状态→已确认、填日期，确认意见可选），AI 不得代填。
@@ -7,12 +7,12 @@
 
 - 责任人：赵阔
 - 状态：已确认
-- 确认日期：2026-12-23
+- 确认日期：2026-12-24
 - 确认意见：无
 
 ## 方案概述
 
-纯内容批次，零代码改动。以桌面定稿（23 章，2026-12-23）为唯一基准，把 F8 内置手册（`aixcoding/manual`，中英文）与桌面 PDF / HTML 同步到同一内容。承接 user-manual-v0.38.2（PR #191）：分支 `docs/user-manual-v0.38.2-intranet` 自 `docs/user-manual-v0.38.2` 切出，PR 方向 `main_aixcoding_cli`，在 PR #191 合并之后合并。
+纯内容批次，零代码改动。以桌面定稿（23 章，2026-12-23）为唯一基准，把 F8 内置手册（`aixcoding/manual`，中英文）与桌面 PDF / HTML 同步到同一内容。承接 user-manual-v0.38.2（PR #191）：分支 `docs/user-manual-v0.38.3` 自 `docs/user-manual-v0.38.2` 切出，PR 方向 `main_aixcoding_cli`，在 PR #191 合并之后合并。
 
 ```
 桌面定稿 MD（23 章，已定稿）
@@ -48,7 +48,7 @@
 - **文字提及无处可点**：保留章里对已删 9 章的文字提及已去链接、文字保留（如"Python 扩展中的工具"），在 F8 里没有可跳转的目标。这是定稿的既定口径（责任人 2026-12-23 选定"删指向的半句，其余去链接保留文字"），不是缺陷；audit 检查 B 把关链接不坏。
 - **与 PR #191 的时序**：PR #191 若再改动 getting-started 等页面，本分支须 rebase 并重跑同步。处置：实施前确认 PR #191 的 head。
 - **仓库外工具**：`audit_manual.py` 的 `BASELINE_MAP` 与 `add_bookmarks.py` 的 `PARTS` / `SUBS` 由 32 章改为 23 章，skill 四份拷贝须同改（audit 检查 H 把关）。此后 32 章版定稿再用这两个脚本会被拒（映射不符即报错），这是脚本既有的防呆行为。
-- **最坏情况回滚**：`git restore aixcoding/manual/ aixcoding/docs/batches/user-manual-v0.38.2-intranet/` 即还原；桌面定稿与旧 PDF 有备份（`%TEMP%\manual-backup\`）。
+- **最坏情况回滚**：`git restore aixcoding/manual/ aixcoding/docs/batches/user-manual-v0.38.3/` 即还原；桌面定稿与旧 PDF 有备份（`%TEMP%\manual-backup\`）。
 
 ## ADR 判定
 
