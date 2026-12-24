@@ -401,10 +401,13 @@ class RuntimeConfigController:
         workdir_skills_enabled = (
             bool(settings_handle.settings.workdir_skills_enabled) if settings_handle is not None else False
         )
-        # Follow the loader's workspace_folders: registered workspaces only (roots[0]
-        # is the primary cwd, already covered by the AGENTS_CWD root; Unspecified
-        # workspaces have no reference folders).
-        workspace_roots = list(workspace.roots[1:]) if workspace.membership is not None else []
+        # Follow the loader's workspace_folders for the Skills panel only:
+        # registered workspaces contribute their working dirs (roots[0] is the
+        # primary cwd, already covered by the AGENTS_CWD root); Unspecified
+        # workspaces have no reference folders. The shared workspace_roots stays
+        # complete — the ACP panel and draft validation need the full boundary.
+        workspace_roots = list(workspace.roots)
+        skills_workspace_roots = list(workspace.roots[1:]) if workspace.membership is not None else []
         self._view.push_screen(
             AgentsConfigScreen(
                 self._services.agent_registry,
@@ -418,6 +421,7 @@ class RuntimeConfigController:
                 ),
                 workspace_cwd=self._state.workspace_marker.current_cwd or None,
                 workspace_roots=workspace_roots,
+                skills_workspace_roots=skills_workspace_roots,
                 workdir_skills_enabled=workdir_skills_enabled,
                 on_saved=self.on_agent_config_saved,
                 read_only=self._config_read_only(),

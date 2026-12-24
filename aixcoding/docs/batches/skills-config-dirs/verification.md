@@ -81,3 +81,27 @@ verify 套件说明（环境噪声，非本批回归）：
 | `uv run ruff check aixcoding/tests/skills/_symlinks.py aixcoding/tests/skills/test_skill_root_entries.py` | `All checks passed!`（exit 0） |
 | `uv run ruff format --check aixcoding/tests/skills/_symlinks.py aixcoding/tests/skills/test_skill_root_entries.py` | `2 files already formatted`（exit 0） |
 | `uv run pytest aixcoding/tests/skills/test_skill_root_entries.py -q -n0` | **18 passed**（别名 junction/symlink 用例正常执行） |
+
+## 2026-12-24 peer review 修复验证（ACP 边界回归 + docs 同步 + 测试迁移）
+
+### 修复摘要
+
+- **P1 ACP 边界回归**：共享 `workspace_roots` 恢复完整边界（`config_actions._open_agent_config_at_tab` 原样传 `workspace.roots`，`panels/acp.py::_validate_cwd` 与 `agent_draft_store.validate_acp_draft` 的消费语义复原）；新增 `skills_workspace_roots`（`AgentsConfigScreen` 参数 + 存储 + `_mount_skills_tab` 透传），仅 Skills 面板消费加载器口径根（已注册工作区 `roots[1:]`，未注册空）。
+- **测试迁移**：上游 `tests/app/tui/screens/test_skills_config.py` 回到 pristine（对基线零差异）；6 个面板行为用例迁至 `aixcoding/tests/tui/test_skills_config_panel.py`（本地 `_SkillsPanelApp` harness 副本 + 英文 locale autouse fixture，对齐上游 conftest 隔离）。
+- **新增回归**：`aixcoding/tests/tui/test_acp_workspace_boundary.py`——ACP 面板 `_validate_cwd` 四态（主目录子路径 ✅ / 附加目录子路径 ✅ / 工作区外 ❌ / allow_external_cwd ✅）+ `validate_acp_draft` 草稿校验（完整 roots 通过、裁剪 roots 拒绝）；wiring 分组接线测试三态（未注册 / 注册附加 / 注册单根）。
+- **docs 同步**：en/zh guide 第 2 步改写为"自动加载目录"只读列表 + profile YAML 开关；en/zh settings `workdir.skills_enabled` 行改指 `auto_load_cwd_agents_skills`；HTML 注释 marker + design R2 表/登记表更新（**R2 清单变更，design 待责任人重签**）。
+- **上游缩减评估**：测试迁移已做；`panels/skills.py` 展示组件/标签映射外置到 `src/chrys/app/aixcoding/` 评估为后续批次（不重构已签认的 3 个 marker 语义点）。
+
+### 门禁与测试
+
+| 命令 | 结果 |
+| --- | --- |
+| `uv run ruff check <9 个代码/测试文件>` | `All checks passed!`（exit 0） |
+| `uv run ruff format --check <同上 9 文件>` | `9 files already formatted`（exit 0） |
+| `uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` | 三平台均 `All checks passed!`（exit 0） |
+| `uv run python scripts/i18n.py check` | exit 0 |
+| `uv run python aixcoding/tools/check_docs.py --closure` | `check_docs: OK`（exit 0） |
+| `uv run python aixcoding/tools/check_import_boundaries.py` | `scanned 1397 files` → `check_import_boundaries: OK`（exit 0） |
+| `uv run python aixcoding/tools/gen_customizations.py --strict` | 过滤仓库根既有 scratch 后本批 **0 error**；`--report` **11 行登记全命中**（新增 `agents-config-roots-split` + 4 个 docs 行，移除 `test-panel-auto-roots` 行） |
+| 上游测试文件 pristine 校验 | `git diff main_aixcoding_cli -- tests/app/tui/screens/test_skills_config.py` 输出为空 |
+| 定向 pytest（9 文件：4 定制 + 5 上游） | **174 passed**（22.3s；含 ACP 边界回归 2 例、分组 roots 接线 3 例、迁移面板用例 6 例） |

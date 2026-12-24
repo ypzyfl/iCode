@@ -55,3 +55,12 @@
 - 评审来源：第二轮 PR 评审（1 blocker B1 + 2 次要）；本记录为追加，不触发记录档重签。
 - B1（定制测试 `test_skill_root_entries.py` import 上游 `tests.support.symlinks`，违反 §9 / `check_import_boundaries.py` B1，CI 必红）→ **已修**：复制为本地 `aixcoding/tests/skills/_symlinks.py` 并改本地导入；`check_import_boundaries.py` 复跑 OK（1395 files，0 violation）；`test-plan.md` 门禁清单补入该守卫并记录实跑结果于 `verification.md`。
 - 本轮验证：`check_import_boundaries.py` OK、ruff/format 通过、`test_skill_root_entries.py` 18 passed。
+
+## 2026-12-24 peer review（第 4 轮）
+
+- 评审来源：同事 peer review 报告（Request Changes：P1 ACP 边界回归 + P2 docs 过期 + P2 上游缩减建议）；本记录为追加，不触发记录档重签。
+- P1（共享 `workspace_roots` 被按 Skills 口径裁剪，多根工作区下 ACP 面板 cwd 校验与草稿校验把主目录子路径误判为工作区外）→ **已修**：`config_actions` 共享 roots 恢复完整 `workspace.roots`；新增 `skills_workspace_roots` 仅 Skills 消费加载器口径根；新增 `test_acp_workspace_boundary.py`（ACP 面板四态 + `validate_acp_draft` 草稿校验对）与分组接线测试三态（未注册 / 注册附加 / 注册单根）；未注册与单根的 Skills 展示回归测试保留（`test_entries_match_upstream_without_workspace_folders` 等不变）。
+- P2 docs（4 处操作说明仍指向已删勾选框）→ **已修**：en/zh guide 第 2 步改写为只读"自动加载目录"列表 + profile YAML 开关；en/zh settings `workdir.skills_enabled` 行改指 `auto_load_cwd_agents_skills`；HTML 注释 marker + design R2 表新增 docs 行（**R2 清单变更，design 待责任人重签后合并**）。
+- P2 上游缩减：新增面板测试已迁回定制目录（上游测试文件 pristine）；展示组件/标签映射外置到 `src/chrys/app/aixcoding/` 评估为后续批次——本批不重构已签认的 3 个 marker 语义点，避免二次扩大 R2 面；升级时按登记表 anchor 复查。
+- CI 失败说明：peer review 时 `AIxCoding quality gate` / `AIxCoding upstream gate` / `ci / Test (macos)` 失败未归因；本机对应等价门禁全绿（含 import boundary 修复后），待本轮推送后按最新 CI 结果归因处置。
+- 本轮验证：ruff/format（9 文件）、ty 三平台、i18n check、check_docs closure、check_import_boundaries（1397 files OK）、gen_customizations（11 行全命中 / strict 0 本批 error）、定向 pytest **174 passed**；详见 verification.md 第 4 节。

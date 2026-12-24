@@ -98,18 +98,27 @@ def test_config_actions_forward_workdir_gate(gate: Any, expected: bool) -> None:
     assert screen._workdir_skills_enabled is expected
 
 
-@pytest.mark.parametrize("registered", [False, True])
-def test_config_actions_forward_only_registered_workspace_folders(tmp_path: Path, registered: bool) -> None:
-    """Unspecified workspaces pass no reference roots; registered ones pass their working dirs."""
+@pytest.mark.parametrize(
+    ("registered", "session_dirs"),
+    [
+        (False, True),
+        (True, True),
+        (True, False),
+    ],
+    ids=["unspecified", "registered-additional", "registered-single-root"],
+)
+def test_config_actions_forward_split_workspace_roots(tmp_path: Path, registered: bool, session_dirs: bool) -> None:
+    """The shared screen keeps the full workspace boundary; only Skills gets loader-semantics roots."""
     cwd = tmp_path / "cwd"
     extra = tmp_path / "extra"
+    dirs = [WorkingDir(path=str(extra))] if session_dirs else []
     state = MainScreenState()
     state.workspace_marker.current_cwd = str(cwd)
-    state.workspace.roots = [str(cwd), str(extra)]
+    state.workspace.roots = [str(cwd), *(d.path for d in dirs)]
     if registered:
         state.workspace.membership = Workspace(
             primary_cwd=str(cwd),
-            working_dirs=[WorkingDir(path=str(extra))],
+            working_dirs=dirs,
             id="ws-1",
         )
     view = _ConfigView()
@@ -124,7 +133,9 @@ def test_config_actions_forward_only_registered_workspace_folders(tmp_path: Path
 
     screen = view.pushed[0]
     assert isinstance(screen, AgentsConfigScreen)
-    assert screen._workspace_roots == ([str(extra)] if registered else [str(cwd)])
+    expected_shared = [str(cwd), *(d.path for d in dirs)]
+    assert screen._workspace_roots == expected_shared
+    assert screen._skills_workspace_roots == ([d.path for d in dirs] if registered else [])
 
 
 class _Host(App):
@@ -133,7 +144,9 @@ class _Host(App):
 
 
 async def test_agents_config_screen_forwards_skill_root_context(tmp_path: Path) -> None:
-    """The screen hands workspace roots and the workdir gate to the mounted Skills panel."""
+    """The screen keeps the shared roots intact and hands the skills-only roots to the Skills panel."""
+    additional = tmp_path / "extra"
+    additional.mkdir()
     registry = AgentProfileRegistry()
     registry.register(AgentProfile(name="demo", instructions="Follow the user's instructions."))
     app = _Host()
@@ -143,7 +156,8 @@ async def test_agents_config_screen_forwards_skill_root_context(tmp_path: Path) 
             current_profile="demo",
             initial_profile="demo",
             workspace_cwd=str(tmp_path),
-            workspace_roots=[str(tmp_path)],
+            workspace_roots=[str(tmp_path), str(additional)],
+            skills_workspace_roots=[str(additional)],
             workdir_skills_enabled=True,
             initial_tab="skills",
         )
@@ -156,6 +170,7 @@ async def test_agents_config_screen_forwards_skill_root_context(tmp_path: Path) 
             timeout=15,
         )
         panel = screen.query_one(SkillsConfigPanel)
+        assert screen._workspace_roots == [str(tmp_path), str(additional)]
         assert panel._workspace_cwd == str(tmp_path)
-        assert panel._workspace_roots == [str(tmp_path)]
+        assert panel._workspace_roots == [str(additional)]
         assert panel._workdir_skills_enabled is True

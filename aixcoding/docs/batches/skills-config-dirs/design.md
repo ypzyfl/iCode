@@ -2,7 +2,7 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-22
+- 确认日期：2026-12-24
 - 确认意见：尽量少改上游文件，如果必须要改，要少而集中的改，尽量新增定制包，然后通过导入的形式修改上有文件。除非必须要改动上游，涉及到修改上游文件方案要多方面进行评估，是否存在不修改也能达到同样效果的方案。
 
 ## 方案概述
@@ -35,8 +35,8 @@ chrys.service.aixcoding.skill_paths（定制服务层，新增 SkillRootEntry �
    - 复用既有 `user_aixcoding_dir()` / `_team_skill_dirs()` / `desktop_installed_skill_paths()` 与 `adapter.user_agents_dir()`（局部导入，测试 monkeypatch 生效），`~/.chrys/skills` 走 `get_platform().config_dir`。
 2. **上游 TUI 接线**（方案 A）：
    - `panels/skills.py`：删除两个 `Checkbox`、对应 tooltip/路径 Label 及 CSS、四个旧 msg 常量；新增只读区 `Auto-loaded directories`（标题 + 说明 + 行列表，状态文案走 `msg()` 以便中英本地化）；枚举异常时渲染一行可见占位说明（§9，文案走 `msg()`）并记录异常栈；构造参数新增 `workspace_roots` / `workdir_skills_enabled`；`get_config()` 原样带回 `self._skills` 的四个自动加载开关（不再从控件读）；`_AUTO_LOAD_COVERED` 文案更新为不再引用已删除的勾选框名称（保留 "Also auto-loaded" 开头）。
-   - `agents/config.py`：`AgentsConfigScreen.__init__` 新增 `workdir_skills_enabled: bool = False`，`_mount_skills_tab` 向面板传 `workspace_roots` 与 `workdir_skills_enabled`。
-   - `main/config_actions.py`：`_open_agent_config_at_tab` 从 `self._services.settings_handle` 读取 `workdir_skills_enabled`（handle 为 None 时默认 `False`，与 Settings 默认一致），传给 `AgentsConfigScreen`。
+   - `agents/config.py`：`AgentsConfigScreen.__init__` 新增 `skills_workspace_roots: list[str] | None = None`（仅 Skills 消费的加载器口径根，见假设 8）与 `workdir_skills_enabled: bool = False`；共享 `workspace_roots` 保持完整语义不变（ACP 面板 cwd 校验与草稿校验以其为完整工作区边界）；`_mount_skills_tab` 向面板传 `skills_workspace_roots` 与 `workdir_skills_enabled`。
+   - `main/config_actions.py`：`_open_agent_config_at_tab` 从 `self._services.settings_handle` 读取 `workdir_skills_enabled`（handle 为 None 时默认 `False`，与 Settings 默认一致）；共享 `workspace_roots` 原样传完整 `workspace.roots`，另按加载器口径计算 `skills_workspace_roots`（已注册工作区传 `roots[1:]`，未注册传空）一并传入。
 3. **i18n 同步**：上游面板新增/删除/修改 `msg()` 后按 AGENTS.md i18n 流程跑 `scripts/i18n.py extract → update → 翻译 zh po → check`，同步 `tests/foundation/i18n/_profile_config_catalog_oracle_ids.py` 的固定 id 集合。
 
 > 用户手册（`aixcoding/manual/`）由另一位同事负责，不在本批范围。
@@ -57,16 +57,16 @@ chrys.service.aixcoding.skill_paths（定制服务层，新增 SkillRootEntry �
 | 文件                                                            | 改什么                                                                                                                                                                                                                      | 预估行数        | 标记注释位置                                                                                     |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- | ------------------------------------------------------------------------------------------ |
 | `src/chrys/app/tui/screens/agents/panels/skills.py`           | 删除两个 `.agents` 勾选框及其 tooltip/路径 Label/CSS/旧 msg 常量；新增只读自动根区（标题、说明、行列表，渲染 `skill_root_entries` 结果）；新增来源/状态/门控 msg 常量；构造参数增 `workspace_roots`/`workdir_skills_enabled`；`get_config()` 保留四个自动加载开关；`_AUTO_LOAD_COVERED` 文案更新 | 约 +160/−90  | 改动处 `# AIxCoding skills: ...` 单行标记（3 个语义点：自动根区、get_config 保留开关、预览文案）                       |
-| `src/chrys/app/tui/screens/agents/config.py`                  | `AgentsConfigScreen.__init__` 新增 `workdir_skills_enabled: bool = False`；`_mount_skills_tab` 传 `workspace_roots` 与 `workdir_skills_enabled` 给 `SkillsConfigPanel`                                                         | 约 +6/−2     | `# AIxCoding skills: auto-root context wiring (src/chrys/service/aixcoding/skill_paths)`   |
-| `src/chrys/app/tui/screens/main/config_actions.py`            | `_open_agent_config_at_tab` 读取 `settings_handle.settings.workdir_skills_enabled`（None 安全）并传 `AgentsConfigScreen`                                                                                                         | 约 +5/−0     | `# AIxCoding skills: workdir skills gate wiring (src/chrys/service/aixcoding/skill_paths)` |
+| `src/chrys/app/tui/screens/agents/config.py`                  | `AgentsConfigScreen.__init__` 新增 `skills_workspace_roots: list[str] | None = None`（Skills 专用根，共享 `workspace_roots` 语义不变——ACP 面板 cwd 校验与草稿校验消费完整边界）与 `workdir_skills_enabled: bool = False`；`_mount_skills_tab` 传 `skills_workspace_roots` 与 `workdir_skills_enabled` 给 `SkillsConfigPanel` | 约 +18/−2    | `# AIxCoding skills: auto-root context wiring`（挂载处）+ `# AIxCoding skills: separate skills-only roots`（构造存储处） |
+| `src/chrys/app/tui/screens/main/config_actions.py`            | `_open_agent_config_at_tab` 读取 `settings_handle.settings.workdir_skills_enabled`（None 安全）；共享 `workspace_roots` 原样传完整 `workspace.roots`，另计算 Skills 专用根（已注册工作区 `roots[1:]`，未注册空）并传 `AgentsConfigScreen`                                                                                  | 约 +12/−1    | `# AIxCoding skills: workdir skills gate wiring (src/chrys/service/aixcoding/skill_paths)`（相邻同特性共用） |
 | `locales/chrys.pot`                                           | i18n extract/update：删 4 个旧 id（`load_user_folder`、`load_user_folder_tooltip`、`load_working_folder`、`load_working_folder_tooltip`），增新 id，更新 `auto_load_covered`                                                            | 生成产物（机械）    | 已在 `_common.MARKER_EXEMPTIONS`（生成产物）                                                       |
 | `locales/zh-Hans/LC_MESSAGES/chrys.po`                        | 新条目中文翻译；删旧条目；更新 `auto_load_covered` 中文                                                                                                                                                                                   | 生成/登记产物（机械） | 已在 `_common.MARKER_EXEMPTIONS`（登记产物）                                                       |
 | `tests/foundation/i18n/_profile_config_catalog_oracle_ids.py` | 固定 id 集合同步（删旧增新）                                                                                                                                                                                                         | 约 +20/−4    | `# AIxCoding skills: catalog ids`                                                          |
-| `tests/app/tui/screens/test_skills_config.py`                 | 断言两个勾选框不存在；自动根列表行（来源/路径/状态/次序）断言；`get_config()` 保留四个开关（含 `false`）回归；`workspace_roots`/`workdir_skills_enabled` 传参行为                                                                                                      | 约 +120/−10  | `# AIxCoding skills: panel auto-root coverage`                                             |
+| `docs/{en,zh-Hans}/guides/extensions/skills.md`、`docs/{en,zh-Hans}/reference/settings.md` | 操作说明同步：指南第 2 步改为查看"Auto-loaded Directories / 自动加载目录"只读列表并指向 profile YAML 开关；settings 参考 `workdir.skills_enabled` 行不再引用已移除勾选框，改为指向 `auto_load_cwd_agents_skills` | 4 文件约 +14/−8 | `<!-- AIxCoding skills: ... -->`（HTML 注释，4 处） |
 | `tests/app/tui/screens/test_agent_config.py`                  | 如需要：验证只读模式与新只读区共存（现有 `test_agent_config_read_only_hides_mutations_and_disables_controls` 断言 `#sk-add-btn`/`#sk-ext-py`，预计不变；仅当实现触及则改）                                                                                    | 约 +0–15     | `# AIxCoding skills: ...`（若改）                                                              |
 | `tests/app/tui/screens/main/test_config_actions.py`           | 新增转发断言：`settings_handle` 的 `workdir_skills_enabled=True` 传到 `AgentsConfigScreen`                                                                                                                                         | 约 +25       | `# AIxCoding skills: ...`（若改）                                                              |
 
-R1 自查（必答）：业务逻辑（根枚举、次序、门控、状态判定）全部外置到定制模块 `src/chrys/service/aixcoding/skill_paths.py`；上游只留无法避免的接线——面板渲染（面板本身是上游文件）、两个构造参数透传（`config.py` 1 处、`config_actions.py` 1 处）。`adapter.py` 与 `schema.py` 零改动（开关契约与扫描逻辑均不变）。上游扩展点本身在面板内部（compose/get_config），跟随其结构落点，不强行集中。
+R1 自查（必答）：业务逻辑（根枚举、次序、门控、状态判定）全部外置到定制模块 `src/chrys/service/aixcoding/skill_paths.py`；上游只留无法避免的接线——面板渲染（面板本身是上游文件）、构造参数透传（`config.py` 参数与存储 + `_mount_skills_tab` 1 处、`config_actions.py` 1 处）。`adapter.py` 与 `schema.py` 零改动（开关契约与扫描逻辑均不变）。上游测试文件零改动（面板行为回归全部落在 `aixcoding/tests/tui/`，含本地化 harness 副本）；展示组件/标签映射外置到 `src/chrys/app/aixcoding/` 属后续批次评估项——本批不重构已签认的 3 个 marker 语义点。上游扩展点本身在面板内部（compose/get_config），跟随其结构落点，不强行集中。
 
 ## 对上游隐式行为的假设
 
@@ -77,7 +77,7 @@ R1 自查（必答）：业务逻辑（根枚举、次序、门控、状态判�
 5. `MainScreenServices.settings_handle` 可为 `None`（单测/未注入场景）；为 `None` 时按 `workdir.skills_enabled` 默认值 `False` 处理。
 6. `workdir.skills_enabled` 为用户级设置（`Apply.RELOAD`，默认 `False`）；在打开配置弹窗时读取一次即可，弹窗期间改设置不在本批范围。
 7. 删除/新增 `msg()` 必须同步 pot/po/oracle；`scripts/i18n.py check` 之后工作区不再变化。
-8. 工作区文件夹根（`workspace_roots`）由 `config_actions._open_agent_config_at_tab` 按加载器口径传入：仅已注册工作区传其 `working_dirs`（`roots[1:]`，`roots[0]` 是主目录，已由 AGENTS_CWD 根覆盖），未注册（Unspecified）工作区传空——加载器的 `runtime.workspace_folders` 对未注册工作区恒为空；`AgentsConfigScreen` 既有"空时以 `workspace_cwd` 补齐"的回退保留，补出的主目录根会被 AGENTS_CWD 根按 identity 去重吸收。
+8. 工作区根分两组传递：共享 `workspace_roots` 保持 `AgentsConfigScreen` 既有完整语义（`workspace.roots` 全量，ACP 面板 cwd 校验 `panels/acp.py::_validate_cwd` 与草稿校验 `agent_draft_store.validate_acp_draft` 以其为完整工作区边界，主目录必须在内）；Skills 专用 `skills_workspace_roots` 由 `config_actions._open_agent_config_at_tab` 按加载器口径单独计算——仅已注册工作区传其 `working_dirs`（`roots[1:]`，`roots[0]` 是主目录，已由 AGENTS_CWD 根覆盖），未注册（Unspecified）工作区传空（加载器的 `runtime.workspace_folders` 对未注册工作区恒为空）。`AgentsConfigScreen` 既有"共享列表空时以 `workspace_cwd` 补齐"的回退保留不变，只作用于共享组。
 
 
 ## 定制点登记预告
@@ -88,9 +88,13 @@ R1 自查（必答）：业务逻辑（根枚举、次序、门控、状态判�
 | skills-config-dirs:panel-preserve-flags | src/chrys/app/tui/screens/agents/panels/skills.py | AIxCoding skills: preserve auto-load flags | 1 | `SkillsConfigPanel.get_config` | 低：上游重写 get_config 时单块漂移 | 〔上游等价〕上游 get_config 原生保留未展示的自动加载开关 |
 | skills-config-dirs:panel-preview-note | src/chrys/app/tui/screens/agents/panels/skills.py | AIxCoding skills: working-folder preview note | 1 | `SkillDirCard._preview_extra_note` | 低：单句文案 | 〔上游等价〕上游卡片提示不再引用已删除的勾选框 |
 | skills-config-dirs:agents-config-wiring | src/chrys/app/tui/screens/agents/config.py | AIxCoding skills: auto-root context wiring | 1 | `AgentsConfigScreen._mount_skills_tab` | 低：上游改面板构造签名时跟随 | 〔上游等价〕上游面板原生接收工作区根与工作目录技能门状态 |
+| skills-config-dirs:agents-config-roots-split | src/chrys/app/tui/screens/agents/config.py | AIxCoding skills: separate skills-only roots | 1 | `AgentsConfigScreen.__init__`（共享 `workspace_roots` 完整边界 vs Skills 加载器口径根的分组存储） | 低：上游改构造签名时跟随 | 〔上游等价〕上游面板原生区分共享边界与加载器口径根 |
 | skills-config-dirs:config-actions-gate | src/chrys/app/tui/screens/main/config_actions.py | AIxCoding skills: workdir skills gate wiring | 1 | `MainScreenServices.settings_handle` | 低：上游改配置弹窗打开路径时跟随 | 〔上游等价〕上游原生传递全局工作目录技能门状态 |
-| skills-config-dirs:test-panel-auto-roots | tests/app/tui/screens/test_skills_config.py | AIxCoding skills: panel auto-root coverage | 1 | 纯注释 marker（覆盖定制面板行为） | 低：随 `panel-auto-roots` | 随 `panel-auto-roots` |
 | skills-config-dirs:i18n-oracle-ids | tests/foundation/i18n/_profile_config_catalog_oracle_ids.py | AIxCoding skills: catalog ids | 1 | 纯注释 marker（i18n id 固定集） | 低：随面板 msg 变更 | 随 `panel-auto-roots` |
+| skills-config-dirs:docs-guide-en | docs/en/guides/extensions/skills.md | AIxCoding skills: auto-root list replaces checkboxes | 1 | 纯注释 marker（用户指南第 2 步改为只读列表 + YAML 开关） | 低：纯文档 | 随 `panel-auto-roots` |
+| skills-config-dirs:docs-guide-zh | docs/zh-Hans/guides/extensions/skills.md | AIxCoding skills: 自动加载目录列表取代勾选框 | 1 | 纯注释 marker（随 guide-en） | 低：纯文档 | 随 `panel-auto-roots` |
+| skills-config-dirs:docs-settings-en | docs/en/reference/settings.md | AIxCoding skills: workdir.skills_enabled row names the agent's auto_load_cwd_agents_skills | 1 | 纯注释 marker（表格后就近放置） | 低：纯文档 | 随 `panel-auto-roots` |
+| skills-config-dirs:docs-settings-zh | docs/zh-Hans/reference/settings.md | AIxCoding skills: workdir.skills_enabled 行改为指向智能体的 auto_load_cwd_agents_skills | 1 | 纯注释 marker（随 settings-en） | 低：纯文档 | 随 `panel-auto-roots` |
 
 ## 风险与最坏情况
 
