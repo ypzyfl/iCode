@@ -739,5 +739,129 @@ Fork verify Summary: PASSED (exit 0)
 
 ### 待办
 
-- 推送待责任人指示。PR #198 已关闭：推送后新开 PR，或把旧名分支重新指到 `7d907803` 后重开 #198——两条路由责任人决定（重开的话，后续修复要推到旧名分支）。
+- 推送待责任人指示。PR #198 已关闭：责任人 2026-12-24 决定推送后**新开 PR**（描述由开发 AI 起草），不开旧 PR。
 - 桌面 PDF 待替换；评审人复审。
+
+## 2026-12-24 会话章跳转修复、PDF 替换与链接摸底
+
+### 会话章跳转修复（责任人指出）
+
+会话章第 8 节"点击"会话：…"区域可打开"会话标题"窗口，在其中[复制会话 ID 或打开会话文件夹](#2-修改会话标题)。"的链接文字说的是复制 ID / 打开文件夹，指向却是"修改会话标题"一节，跳转错位。责任人指示整句删掉；前一句"当前会话 ID 显示在……；历史会话 ID 显示在……"保留。改前备份 `%TEMP%\manual-backup\AIxCoding-CLI用户手册.before-session-link-fix.md`。
+
+```
+before f843db05ad3a3a85 | after 77338a45b02a89c2 | lines 4420 -> 4420
+```
+
+zh 页面重新生成（仅会话页变化）；en 会话页删同一句（"…where you can [copy the session ID or open its folder](#2-change-the-session-title)."）。en 页删句时把该行行尾的回车一并删掉了（CRLF 文件里出现一个 LF 行），已补回，行尾恢复一致（CR 155 / LF 155）。diff：两个会话页各 1 行。
+
+### PDF / HTML 替换
+
+责任人关闭了占用 PDF 的程序。重出后两份文件都成功原地替换：
+
+```
+pypdf: pages 93 | bookmarks 35 | links {'in-document': 159} | PageMode /UseOutlines
+TOC page = page 3 | chapters in the manual 23 | missing from the TOC: [] | deleted chapters still listed: []
+  AIxCoding-CLI用户手册.md    349616 bytes 77338a45b02a89c2
+  AIxCoding-CLI用户手册.html  397399 bytes 4541f51c41947582
+  AIxCoding-CLI用户手册.pdf  2786668 bytes 7270091cc6710e69
+```
+
+PDF 全文抽查："复制会话 ID 或打开会话文件夹" 0 次；"如果系统阻止安装或无法验证发布者，请暂停安装" 2 次；"目录技能优先于同名的内嵌技能" 1 次；"版本 v0.38.3" 1 次；"评审对象" 0 次。上一轮被占用时留下的 `AIxCoding-CLI用户手册-new.pdf` 由本次构建收走，桌面无残留。
+
+### 门禁（全部通过）
+
+```
+$ audit_manual.py --root C:/work/iCode --pdf <定稿>        === 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===
+$ check_links.py <定稿 + 46 页>                             结论: PASS
+$ parity.py aixcoding/manual                                pages 23 | mismatching pages: 3（既有，无新增）
+$ loader_check.py aixcoding/manual                          pages checked 46 | problems 0
+$ uv run python aixcoding/tools/check_docs.py --closure     check_docs: OK
+$ uv run python aixcoding/tools/gen_customizations.py --strict   check OK — 164 registration row(s) / 251 marker(s) … 0 warning(s)
+$ uv run pytest tests/foundation/test_documentation.py -n0  11 passed in 0.72s
+```
+
+### 链接摸底（责任人第 6 条指示的范围分析，未改）
+
+定稿的文内链接共 153 个：88 个带"阅读 / 参阅 / 见"字样，65 个不带。不带字样的 65 个里，32 个是卷首章节目录列表（链接文字即章名），27 个在正文，6 个在表格。65 个逐个比对链接文字与目标标题：57 个文字本身就能看出指向（如"[配置记忆](#配置记忆)"），8 个看不出或对不上：
+
+| 行 | 链接文字 | 指向 |
+| --- | --- | --- |
+| 261 | 安装新版本 | 1. 安装 AIxCoding-CLI |
+| 535 | 配置可用模型 | 配置模型 |
+| 1257 | 修改该智能体的模型设置 | 设置智能体使用的模型 |
+| 1734 ×2 | 模型配置 | 配置模型 |
+| 1756 | 记忆文件 | 配置记忆 |
+| 2771 | 默认合并规则 | 输入调度与输出收集 |
+| 3446 | 后台命令 | 5. 在后台继续运行的命令 |
+
+加注范围待责任人选择（见 plan.md）。smart 测试结果待补。
+
+## 2026-12-24 链接加注（责任人第 6 条指示，"只加 8 处"）
+
+责任人在三个选项中选择"只加 8 处"：只给链接文字看不出指向的 8 处裸链接加注，其余 57 处文字自明的裸链接与卷首目录列表不动。加注格式：链接后附"（参阅"目标标题"）"，目标标题不带序号前缀。
+
+### 定稿 md
+
+改前备份 `%TEMP%\manual-backup\AIxCoding-CLI用户手册.before-annotate.20261224-104100.md`。脚本 `annotate_links.py`（每处按行前缀 + 链接文字定位，计数断言）：
+
+| 定稿行 | 链接文字 | 加注 |
+| --- | --- | --- |
+| 261 | 安装新版本 | （参阅"安装 AIxCoding-CLI"） |
+| 535 | 配置可用模型 | （参阅"配置模型"） |
+| 1257 | 修改该智能体的模型设置 | （参阅"设置智能体使用的模型"） |
+| 1734 ×2 | 模型配置 | （参阅"配置模型"） |
+| 1756 | 记忆文件 | （参阅"配置记忆"） |
+| 2771 | 默认合并规则 | （参阅"输入调度与输出收集"） |
+| 3446 | 后台命令 | （参阅"在后台继续运行的命令"） |
+
+```
+before 77338a45b02a89c2 | after 8be8eb2cc20d113c | bytes 349616 -> 349915 | lines 4420 -> 4420 | sites 7（8 个链接）
+```
+
+zh 页面重新生成：`pages: 23 | changed 6 | unchanged 17 | cross-page links 87 | broken 0`。
+
+### en 同步
+
+`annotate_links_en.py`：6 处有对应英文裸链接的加 `(see "…")`（login、running/workflows、models、compaction 记忆句、reference/workflows、tui-slash-commands），每页行尾保持原样（CR = LF，无重复回车）。
+
+**有意不加的一处**：zh 压缩页"模型服务仍可能报告上下文窗口已满"一句里的两个 `[模型配置]` 链接，en 对应句（en compaction.md:13）本来就是纯文字、没有链接（本批次之前就存在的 zh / en 链接差异，同行评审人统计的 en 113 vs zh 87 文内链接数差即含此类）。en 句子无链接可注，按"裸链接才加注"的规则不加；未给 en 补造链接。
+
+### PDF / HTML 重出
+
+```
+pypdf: pages 93 | bookmarks 35 | links {'in-document': 159} | PageMode /UseOutlines
+  AIxCoding-CLI用户手册.md    349915 bytes 8be8eb2cc20d113c
+  AIxCoding-CLI用户手册.html  397698 bytes 3e3a26faf8b2d411
+  AIxCoding-CLI用户手册.pdf  2786821 bytes d8151a0632619c4e
+```
+
+pypdf 全文抽查："（参阅"配置模型"）" 3 次（第 15、37 页）、"（参阅"输入调度与输出收集"）" 1 次（第 58 页）、"（参阅"在后台继续运行的命令"）" 1 次（第 71 页）、"复制会话 ID 或打开会话文件夹" 0 次、"版本 v0.38.3" 1 次。
+
+### 门禁（全部通过）
+
+```
+$ audit_manual.py --root C:/work/iCode --pdf <定稿>        === 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===
+$ check_links.py <定稿 + 46 页>                             结论: PASS
+$ parity.py aixcoding/manual                                pages 23 | mismatching pages: 3（既有，无新增）
+$ loader_check.py aixcoding/manual                          pages checked 46 | problems 0
+$ uv run python aixcoding/tools/check_docs.py --closure     check_docs: OK
+$ uv run python aixcoding/tools/gen_customizations.py --strict   check OK — 164 registration row(s) / 251 marker(s) … 0 warning(s)
+$ uv run pytest tests/foundation/test_documentation.py -n0  11 passed in 2.49s
+```
+
+smart 测试第一次运行失败 1 例后重跑通过（详见下节）。
+
+### smart 测试：一次失败与重跑（如实记录）
+
+加注轮的 smart 测试第一次运行：**1 failed, 1831 passed, 58 skipped**（xdist gw1）。失败用例 `aixcoding/tests/catalog/test_catalog_sync.py::test_unverified_login_blocks_startup_with_two_warnings`，断言 detail 日志 2 条、实得 3 条。本批次零代码改动（`src/`、`tests/` 未动），该用例与手册内容无关，且同一 `--paths` 选择在此前五轮已连续 5 次全过（1832 passed）。
+
+复跑（同一工作区、同一提交前状态）：
+
+```
+$ uv run pytest <该用例> -n0                       1 passed in 0.34s
+$ uv run pytest aixcoding/tests/catalog/test_catalog_sync.py -n0   98 passed
+$ uv run pytest <该用例>（-n8，同失败运行的并发方式）   1 passed in 9.06s
+$ verify.py --smart --paths（全量选择重跑）          1832 passed, 58 skipped, 3 warnings in 167.24s — Fork verify Summary: PASSED (exit 0)
+```
+
+判断：偶发（全量 xdist 运行下的顺序 / 环境依赖），与文档改动无关；未改该测试（不在本批次范围）。若再现在同用例上出现，建议责任人另立批次排查（与 test_binary_cd 的 PATH 敏感同列"测试偶发 / 环境敏感"清单）。

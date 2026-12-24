@@ -378,7 +378,7 @@ join(
 
 Every node in `sources` and `dst` must be created by the instance on which `join()` is called.
 
-Without `combine`, the [default merge rules](#input-scheduling-and-output-collection) apply.
+Without `combine`, the [default merge rules](#input-scheduling-and-output-collection)(see “Input scheduling and output collection”) apply.
 
 If supplied, `combine` must be a synchronous single-argument function taking `list[SourceValue]` and returning a string or `WorkflowValue`. The list follows the declaration order of `sources`, not completion order. Skipped sources or sources not selected by a condition do not appear in it.
 
