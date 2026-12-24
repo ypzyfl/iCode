@@ -24,16 +24,19 @@ The CLI ships installers for the platforms below. Before installing, download th
 
 ### Windows
 
-1. Double-click the downloaded installer. If Windows shows "Smart App Control blocked an app that may be unsafe", first turn off Smart App Control: open Settings → Privacy & security → Windows Security → App & browser control → Smart App Control settings, choose Off, then run the installer again.
+1. Double-click the downloaded installer.
 2. In the setup wizard, choose the installation location and click Install to start the installation.
 3. On the final page you can select "Run AIxCoding" and "Create a desktop shortcut"; click "Finish" to close the installer.
 4. If you did not select "Run AIxCoding", open a new terminal.
 
+If the system blocks installation or cannot verify the publisher, stop. Verify the package signature through an approved release channel or compare its SHA-256 digest with a value obtained independently. Contact internal support if you cannot verify the source or the system still blocks installation.
+
 ### macOS
 
 1. Double-click the downloaded `.pkg` package to open the Install AIxCoding-CLI wizard, which walks through the Introduction, Destination Select and Installation Type pages.
-2. If macOS says the package was "Not Opened" (Apple cannot verify the software), open System Settings → Privacy & Security, allow the package to open under Security, then open the package again.
-3. On the Installation Type page click Install, and click Close once the installer reports that the installation succeeded.
+2. On the Installation Type page click Install, and click Close once the installer reports that the installation succeeded.
+
+If the system blocks installation or cannot verify the publisher, stop. Verify the package signature through an approved release channel or compare its SHA-256 digest with a value obtained independently. Contact internal support if you cannot verify the source or the system still blocks installation.
 
 ### Verify the installation
 

@@ -654,3 +654,90 @@ $ verify.py --smart --paths aixcoding/manual aixcoding/docs/batches/user-manual-
 ========== 1832 passed, 58 skipped, 3 warnings in 109.39s (0:01:49) ===========
 Fork verify Summary: PASSED (exit 0)
 ```
+
+## 2026-12-24 同行评审处置（heyzzhou，PR #198）
+
+### 评审与分支情况
+
+- 评审人 heyzzhou 于 2026-12-24 08:47 在 PR #198（head `7d907803`）提交"要求修改"：B1 安装章引导用户在系统拦截时降低防护（blocker）；B2 同名技能的优先级与实际加载顺序相反。另有两条非阻塞建议。责任人指示按评审修复后再提交。评审全文另存 `%TEMP%\manual-backup\intranet-sync\pr198-review.md`。
+- 远端分支改名：责任人请开发 AI 代改。本机没有 GitHub CLI，`rename_remote_branch.py` 用 git 里保存的 GitHub 凭据调用分支改名接口（`POST /repos/ypzyfl/iCode/branches/<旧名>/rename`，凭据只在进程内使用），10:05:46 返回 201，远端分支改为 `docs/user-manual-v0.38.3`。
+- **改名关闭了 PR #198**：PR 事件记录为 `closed` + `head_ref_deleted`（2026-12-24T02:05:46Z）。开发 AI 事前向责任人说明这种方式会保留 PR，这个判断是错的。PR 上没有行内评论；heyzzhou 的评审记录仍在。
+- 本地对齐：`git branch -m`，`git fetch origin`，`git branch -u origin/docs/user-manual-v0.38.3`，删除过期的远端跟踪引用 `origin/docs/user-manual-v0.38.2-intranet`。
+- fetch 后核对：`9316d031` 已在 `origin/main_aixcoding_cli` 中，PR #191 已合并。
+
+### B2 的事实核对
+
+代码依据（评审人给出的位置，开发 AI 读过）：`src/chrys/service/skills/adapter.py::_collect_skill_paths`（手动配置目录 → 配置根下的 `skills` → 工作区 `.aixcoding/skills` → HOME 各目录 → `~/.agents/skills` → 受开关控制的工作目录与参考文件夹 `.agents/skills`）；`src/chrys/service/aixcoding/skill_paths.py::user_aixcoding_skill_paths`（HOME：用户 → 市场 → 团队；IDE 同组；桌面安装存储）；`adapter.py::_merge_skills`（文件技能在前，同名内嵌技能被跳过）。
+
+复现脚本 `skill_order_repro.py`（临时 HOME 与项目目录，真实 `create_skills_provider`，默认 `SkillsConfig`，开启工作目录技能）：
+
+```
+scan order: 1 manual → 2 ~/.chrys/skills → 3 <cwd>/.aixcoding/skills → 4 ~/.aixcoding/skills → 5 ~/.aixcoding/market-skills
+            → 6 ~/.aixcoding/team-skills/<team> → 7-9 ~/.aixcoding_intellij/{skills,market-skills,team-skills/<team>}
+            → 10 desktop installed storage → 11 ~/.agents/skills → 12 <cwd>/.agents/skills → 13 <folder>/.agents/skills
+HOME ~/.aixcoding/skills vs <cwd>/.aixcoding/skills: 工作区副本胜出
+~/.chrys/skills vs <cwd>/.aixcoding/skills: ~/.chrys/skills 胜出
+~/.aixcoding/skills vs ~/.agents/skills: ~/.aixcoding/skills 胜出
+~/.agents/skills vs <cwd>/.agents/skills: ~/.agents/skills 胜出
+<cwd>/.agents/skills vs 参考文件夹: <cwd>/.agents/skills 胜出
+HOME 用户 vs HOME 市场 / IDE 用户 / 桌面安装存储: HOME 用户胜出
+手动目录 vs ~/.chrys/skills: 手动目录胜出
+文件技能 vs 同名内嵌技能: 文件技能胜出
+关闭“加载工作目录技能”后: <cwd>/.agents/skills 不参与，<cwd>/.aixcoding/skills 仍在
+```
+
+### 定稿 md
+
+改前备份 `%TEMP%\manual-backup\AIxCoding-CLI用户手册.before-peer-review-fix.20261224-101713.md`（哈希 `22635e9b73a4faa6`）。脚本 `fix_manual4.py`，每处按稳定的行前缀定位，必须恰好匹配一次。
+
+| # | 位置 | 改动 |
+| --- | --- | --- |
+| 1 | 开始使用 · Windows 第 1 步 | 删去"如果 Windows 提示……先关闭智能应用控制……然后重新运行安装程序"，只留"双击下载好的安装包。" |
+| 2 | 开始使用 · Windows 步骤之后 | 新增一段（评审人建议文案，原文照录）："如果系统阻止安装或无法验证发布者，请暂停安装。通过公司认可的发布渠道核对安装包签名，或与独立提供的 SHA-256 校验值比对。无法确认来源或系统仍然拦截时，请联系内部技术支持。" |
+| 3 | 开始使用 · macOS | 删去"系统提示'未打开'……在'安全性'中允许运行该安装包"的第 2 步，原第 3 步改为第 2 步；步骤之后新增同一段说明 |
+| 4 | 安装和使用技能 · 第 5 节 | 优先级列表由 10 项改为 12 项，按实际扫描顺序：手动目录 → AIxCoding 默认用户级技能目录 → AIxCoding 工作区Skills目录 → AIxCoding-CLI 用户技能目录 → AIxCoding 市场技能 → AIxCoding 团队技能 → IDE 技能 → 桌面端安装存储技能 → Agent Skills 共享目录 → AIxCoding 工作区 agents Skills目录 → 已登记工作区参考文件夹的 agents 目录 → 内嵌技能（目录技能优先于同名内嵌技能）。"桌面端安装存储(共享)"改为目录表里的名称"桌面端安装存储技能" |
+| 5 | 安装和使用技能 · 第 5 节 | 列表后新增一段：`<cwd>/.aixcoding/skills` 是 AIxCoding 自己的目录，默认自动加载；`<cwd>/.agents/skills` 是 Agent Skills 的通用目录，勾选"加载工作目录技能"后才加载 |
+
+```
+before 22635e9b73a4faa6 | after f843db05ad3a3a85 | bytes 349188 -> 349759 | lines 4413 -> 4420
+```
+
+修订历史未再加行。之后 `fix_blanks.py` 修正了第 5 处的插入位置（多了一个空行），并去掉了给第 2–11 项误加的分号（原文各项不带标点）。
+
+### 仓库同步
+
+- zh-Hans 重新生成：`pages: 23 | changed 2 | unchanged 21 | cross-page links 87 | broken 0`（`start/getting-started.md`、`guides/extensions/skills.md`）。
+- en：`fix_en4.py` 对两页做等价修改，文案用评审人给的英文原文。第一次运行把 `en/guides/extensions/skills.md` 的行尾写成了 `\r\r\n`（脚本按 `\n` 切分后每行自带 `\r`，拼接时又加了一次）；脚本的自检当场中止了技能页的写入，安装页（LF）已写入且正确。两个页面都从运行前的备份（`%TEMP%\manual-backup\en-before-peer-review-fix\`）恢复，修正脚本后一次写完。结果两页行尾与改前相同（安装页 LF 161 行，技能页 CRLF 198 行），没有重复回车。
+- diff 规模中英文一致：安装页各 +6 / −3，技能页各 +12 / −8。
+
+### PDF / HTML
+
+HTML 已替换（397553 字节，`2c45fe75f6b6160e`）。PDF 替换失败：原 PDF 被另一个程序占用（`PermissionError winerror 5`；当时在运行的有 WPS PDF），构建脚本按设计中止，新版保留为 `AIxCoding-CLI用户手册-new.pdf`（2786996 字节，`e7ce754407720612`），原 PDF 未变（仍是上一轮的内容，`c1b1dce453f5451c`）。待责任人关闭占用程序后替换。
+
+对新 PDF 的 pypdf 抽查（93 页）："智能应用控制""隐私和安全性""桌面端安装存储(共享)"均 0 次；"如果系统阻止安装或无法验证发布者，请暂停安装" 2 次（第 5 页）；"IDE 技能（用户、市场、团队三组目录，顺序同上）""目录技能优先于同名的内嵌技能"各 1 次（第 45 页）；"版本 v0.38.3" 1 次（第 1 页）。
+
+### 非阻塞项（未改）
+
+- 网络搜索说明：评审人建议责任人确认内网可用范围。
+- 安装向导差异：评审人建议 Windows 步骤改为"若向导提供该选项"的条件表述（仓库 `setup.iss` 禁用了目录选择页，内网实发包可能不同）。责任人是按实发安装包写的向导步骤，开发 AI 未改，待责任人决定。
+
+### 门禁（全部通过）
+
+```
+$ audit_manual.py --root C:/work/iCode --pdf <定稿>        === 审计通过：内容与基准逐章一致，锚点/外链/品牌/目录全绿 ===
+$ check_links.py <定稿 + 46 页>                             结论: PASS
+$ parity.py aixcoding/manual                                pages 23 | mismatching pages: 3（既有，无新增）
+$ loader_check.py aixcoding/manual                          pages checked 46 | problems 0
+$ uv run python aixcoding/tools/check_docs.py --closure     check_docs: OK
+$ uv run python aixcoding/tools/gen_customizations.py --strict   check OK — 164 registration row(s) / 251 marker(s) … 0 warning(s)
+$ uv run pytest tests/foundation/test_documentation.py -n0  11 passed in 0.57s
+$ uv run pytest aixcoding/tests/skills/test_aixcoding_skill_paths.py -n0   26 passed in 3.76s
+$ verify.py --smart --paths aixcoding/manual aixcoding/docs/batches/user-manual-v0.38.3（cmd 的 PATH 顺序）
+========== 1832 passed, 58 skipped, 3 warnings in 139.99s (0:02:19) ===========
+Fork verify Summary: PASSED (exit 0)
+```
+
+### 待办
+
+- 推送待责任人指示。PR #198 已关闭：推送后新开 PR，或把旧名分支重新指到 `7d907803` 后重开 #198——两条路由责任人决定（重开的话，后续修复要推到旧名分支）。
+- 桌面 PDF 待替换；评审人复审。

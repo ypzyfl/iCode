@@ -110,14 +110,18 @@ AIxCoding-CLI 用户技能目录始终自动加载。Agent Skills 共享目录�
 
 1. 智能体“技能”标签页中手动添加的目录，越靠上优先级越高（新添加的目录位于列表顶部）；
 2. AIxCoding 默认用户级技能目录
-3. AIxCoding-CLI 用户技能目录
-4. AIxCoding 市场技能
-5. AIxCoding 团队技能
-6. 桌面端安装存储(共享)
-7. Agent Skills 共享目录
-8. AIxCoding 工作区Skills目录
-9. AIxCoding 工作区 agents Skills目录
-10. 已登记工作区参考文件夹的 agents 目录
+3. AIxCoding 工作区Skills目录
+4. AIxCoding-CLI 用户技能目录
+5. AIxCoding 市场技能
+6. AIxCoding 团队技能
+7. IDE 技能（用户、市场、团队三组目录，顺序同上）
+8. 桌面端安装存储技能
+9. Agent Skills 共享目录
+10. AIxCoding 工作区 agents Skills目录（勾选“加载工作目录技能”后参与）
+11. 已登记工作区参考文件夹的 agents 目录（按工作区中的文件夹顺序，同样受“加载工作目录技能”控制）
+12. 智能体配置文件中的内嵌技能，按其定义顺序。目录技能优先于同名的内嵌技能。
+
+AIxCoding 工作区Skills目录（`<cwd>/.aixcoding/skills`）是 AIxCoding 自己的目录，默认自动加载；AIxCoding 工作区 agents Skills目录（`<cwd>/.agents/skills`）是 Agent Skills 的通用目录，勾选“加载工作目录技能”后才加载。
 
 如果同一个安装位置或自定义目录中存在多个同名技能，其发现顺序不确定。为确保加载指定版本，请仅保留其中一个。
 

@@ -110,14 +110,18 @@ If multiple skills have the same name, AIxCoding-CLI loads only the one with the
 
 1. Directories added manually in the agent's "Skills" tab, with those higher in the list taking priority (new directories are added at the top).
 2. AIxCoding default user-level skills directory
-3. AIxCoding-CLI user skills directory
-4. AIxCoding marketplace skills
-5. AIxCoding team skills
-6. Desktop installation storage (shared)
-7. Agent Skills shared directory
-8. AIxCoding workspace Skills directory
-9. AIxCoding workspace agents Skills directory
-10. agents directory of a registered workspace reference folder
+3. AIxCoding workspace Skills directory
+4. AIxCoding-CLI user skills directory
+5. AIxCoding marketplace skills
+6. AIxCoding team skills
+7. IDE skills (the same three kinds of directory: user, marketplace and team)
+8. Desktop installation storage skills
+9. Agent Skills shared directory
+10. AIxCoding workspace agents Skills directory (included only after “Load working directory skills” is turned on)
+11. agents directory of a registered workspace reference folder (in workspace folder order, under the same switch)
+12. Inline skills in the agent profile, in definition order; directory skills take priority over inline skills with the same name
+
+Note the difference: the AIxCoding workspace Skills directory (`<cwd>/.aixcoding/skills`) is AIxCoding’s own directory and is loaded automatically by default; the AIxCoding workspace agents Skills directory (`<cwd>/.agents/skills`) is the standard Agent Skills location and is loaded only after you turn on “Load working directory skills”.
 
 If multiple skills with the same name exist within one installation location or custom directory, their discovery order is unspecified. To ensure that a particular version loads, keep only that version.
 
