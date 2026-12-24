@@ -25,11 +25,17 @@
   - `WireRecipe(stall_timeout_seconds=effective(300.0), ...).build()` 与 `AttemptRunner`
     的 `stream_timeout=lambda: effective(300.0)` 取值为 600.0（锚工作流节点消费点）。
   - 说明：接线块本身（上游 4 处调用是否被保留）由 marker 登记 + `gen_customizations.py --strict`
-    对账保障；接线块运行时抛异常回退由 `except Exception` 写 detail 日志可查（见下）；行为测试
-    负责证明上游符号仍接受并传播 600 这一取值，不覆盖接线块存在性。
+    对账保障；接线块运行时抛异常回退由 `except Exception` 写 detail 日志可查（见下）；行为锚定测试
+    负责证明上游符号仍接受并传播 600 这一取值，接线块存在性与回退可独立发现性另由真实构建入口
+    回归测试覆盖（见下）。
 - 降级路径：模拟定制模块 import 失败（`sys.modules` 置 `None` 或 monkeypatch 抛错）验证接线块
   回退 profile 原值、请求构建不中断、并写 `aixcoding.detail.stream_stall` 级别 5 日志（含堆栈）；
   环境变量非法值验证回退 + detail 日志记录、主日志卷无输出。
+- 真实构建入口回归测试（2026-12-24 评审 B2 补测）：主 Agent `build_agent` / 子 Agent 注册 + invoke /
+  工作流 `build_kernel_node` 三条生产路径 × 四情形（默认 300→600、显式 120 保留、env 777 覆盖、
+  模块导入失败回退 + detail 日志），共享 harness `_entry_harness.py`（pytest 不收集）；从真实构建
+  入口捕获下游构造实参，测试自身不调用映射函数；接线回退由逐处变异副本验证可独立发现
+  （变异记录见 verification.md）。
 
 ## 覆盖矩阵
 
@@ -38,11 +44,15 @@
 | 默认 300 → 看门狗与流式 HTTP `read` 超时均为 600 | `aixcoding/tests/stream_stall/test_effective_timeout.py::test_legacy_default_maps_to_600`；`test_upstream_anchors.py::test_client_read_timeout_is_600_for_default_profile`、`::test_turn_bindings_keeps_mapped_timeout`、`::test_sub_agent_policy_keeps_mapped_timeout`、`::test_wire_recipe_keeps_mapped_timeout` | 单元 + 行为锚定 |
 | 显式非 300 值保持（120/900） | `test_effective_timeout.py::test_explicit_values_are_preserved`；`test_upstream_anchors.py::test_explicit_read_timeout_is_preserved` | 单元 + 行为锚定 |
 | 环境变量覆盖优先且两处同时生效 | `test_effective_timeout.py::test_env_override_wins`（参数化覆盖 60/300/900）；`test_upstream_anchors.py::test_env_override_reaches_client_read_timeout` | 单元 + 行为锚定 |
-| 非法环境变量被忽略并记 detail 日志 | `test_effective_timeout.py::test_invalid_env_is_ignored_and_logged_to_detail`（参数化：`abc`、`0`、`-5`、`nan`、`inf`、`-inf`）与 `::test_blank_env_is_treated_as_unset`（空串/空白） | 单元 |
+| 非法环境变量被忽略并记 detail 日志 | `test_effective_timeout.py::test_invalid_env_is_ignored_and_logged_to_detail`（参数化：`abc`、`0`、`-5`、`nan`、`inf`、`-inf`）与 `::test_blank_env_is_invalid_and_logged_to_detail`（空串/空白） | 单元 |
 | 模块导入失败降级为原值且可查 | `test_wiring_fallback.py::test_missing_module_falls_back_to_profile_value`（经 `create_client` 验证接线块回退，并断言写 `aixcoding.detail.stream_stall` 级别 5 日志、主卷无输出） | 单元 |
 | 上游默认值不变（300.0）、既有上游测试不改 | `test_upstream_anchors.py::test_model_profile_default_is_still_300` | 行为锚定 |
 | `connect`/`write`/`pool` 保持原值；流式 side call 300 秒进展超时不受影响 | `test_upstream_anchors.py::test_client_read_timeout_is_600_for_default_profile`（`write`/`pool`/`connect` 断言）；流式 side call 未接线（`one_shot.py::_await_with_timeout` 仍取 profile 原值），由 R2 清单范围约束 | 行为锚定 |
 | 非流式 `get_final_response` 忽略 `timeout`、唯一兜底为 client `read` 超时（默认 300→600）事实锁定 | `test_upstream_anchors.py::test_non_streaming_side_call_ignores_timeout_and_relies_on_client_read` | 行为锚定 |
+| 真实构建入口回归（B2）：默认 300 → 主 Agent / 子 Agent / 工作流三条生产路径均映射 600 | `test_main_agent_wiring.py::test_main_agent_build_maps_default_profile_to_600`（真调 `builder.build_agent`，断言真实 `bindings._stream_attempt_timeout`、`_attempts._stream_timeout()`、`_build_wire_retry_policy().stall_timeout_seconds`）；`test_sub_agent_wiring.py::test_sub_agent_registration_maps_default_profile_to_600`（注册 + invoke，捕获 `_make_tool`、`KernelSubAgentPolicy.__init__`、`WireRecipe.__init__` 实参）；`test_workflow_node_wiring.py::test_workflow_node_build_maps_default_profile_to_600`（真调 `build_kernel_node`，断言 `run_kwargs["client_kwargs"]["wire_retry_policy"].stall_timeout_seconds` 与 `backend._attempts._stream_timeout()`） | 真实构建入口回归 |
+| 真实构建入口回归（B2）：显式 120 三条生产路径保留 | `test_main_agent_wiring.py::test_main_agent_build_preserves_explicit_read_timeout`、`test_sub_agent_wiring.py::test_sub_agent_registration_preserves_explicit_read_timeout`、`test_workflow_node_wiring.py::test_workflow_node_build_preserves_explicit_read_timeout` | 真实构建入口回归 |
+| 真实构建入口回归（B2）：env 777 三条生产路径覆盖 | `test_main_agent_wiring.py::test_main_agent_build_applies_env_override`、`test_sub_agent_wiring.py::test_sub_agent_registration_applies_env_override`、`test_workflow_node_wiring.py::test_workflow_node_build_applies_env_override` | 真实构建入口回归 |
+| 真实构建入口回归（B2）：模块导入失败回退 profile 原值 + detail 日志 | `test_main_agent_wiring.py::test_main_agent_build_falls_back_to_profile_when_module_missing`、`test_sub_agent_wiring.py::test_sub_agent_registration_falls_back_to_profile_when_module_missing`、`test_workflow_node_wiring.py::test_workflow_node_build_falls_back_to_profile_when_module_missing` | 真实构建入口回归 |
 
 ## 异常与降级路径
 

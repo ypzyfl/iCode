@@ -4,10 +4,12 @@
 - 状态：已确认
 - 确认日期：2026-12-23
 - 确认意见：无特殊意见
-- 评审 AI：Step-5（WorkBuddy 独立评审会话）
-- 开发 AI：WorkBuddy（DeepSeek-Pro）
+- 评审 AI：Kimi-K3.2-Flash
+- 开发 AI：DeepSeek-V4.1-Flash
 
 > 记录档：签认一次，后续追加评审记录不触发重签。
+>
+> 留痕：2026-12-24 同行评审（D1）核实，本文件头部「评审 AI / 开发 AI」两行原始记录有误——原记评审 AI Step-5（WorkBuddy 独立评审会话）、开发 AI WorkBuddy（DeepSeek-Pro）——实际为评审 AI Kimi-K3.2-Flash、开发 AI DeepSeek-V4.1-Flash（与 plan.md、PR 描述一致），已经责任人李海潮确认订正。
 
 ## 2026-12-23 评审结论：通过
 

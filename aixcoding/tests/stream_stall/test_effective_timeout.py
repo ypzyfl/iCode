@@ -50,6 +50,7 @@ def test_invalid_env_is_ignored_and_logged_to_detail(
         assert effective_stall_timeout(300.0) == 600.0
     detail_records = [record for record in caplog.records if record.name == _DETAIL_LOGGER]
     assert detail_records, f"invalid override {raw!r} must be traceable in the detail log"
+    assert all(record.levelno == 5 for record in detail_records)
     main_volume = [
         record
         for record in caplog.records
@@ -59,11 +60,36 @@ def test_invalid_env_is_ignored_and_logged_to_detail(
 
 
 @pytest.mark.parametrize("raw", ["", "   "])
-def test_blank_env_is_treated_as_unset(
+def test_blank_env_is_invalid_and_logged_to_detail(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, raw: str
 ) -> None:
     monkeypatch.setenv(stream_stall.ENV_OVERRIDE, raw)
     with caplog.at_level(5, logger=_DETAIL_LOGGER):
         assert effective_stall_timeout(300.0) == 600.0
-    assert not [record for record in caplog.records if record.name == _DETAIL_LOGGER]
+    detail_records = [record for record in caplog.records if record.name == _DETAIL_LOGGER]
+    assert detail_records, f"blank override {raw!r} must be traceable in the detail log"
+    assert all(record.levelno == 5 for record in detail_records)
+    main_volume = [
+        record
+        for record in caplog.records
+        if record.name.startswith("aixcoding.") and not record.name.startswith("aixcoding.detail")
+    ]
+    assert not main_volume, "technical events must not reach the main aixcoding log volume"
     assert logging.getLogger(_DETAIL_LOGGER).level in (logging.NOTSET, 5, logging.DEBUG)
+
+
+@pytest.mark.parametrize("raw", ["", "   "])
+def test_blank_env_keeps_explicit_profile_value(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv(stream_stall.ENV_OVERRIDE, raw)
+    with caplog.at_level(5, logger=_DETAIL_LOGGER):
+        assert effective_stall_timeout(120.0) == 120.0
+    assert [record for record in caplog.records if record.name == _DETAIL_LOGGER]
+
+
+def test_unset_env_is_silent(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(stream_stall.ENV_OVERRIDE, raising=False)
+    with caplog.at_level(5, logger=_DETAIL_LOGGER):
+        assert effective_stall_timeout(300.0) == 600.0
+    assert not [record for record in caplog.records if record.name == _DETAIL_LOGGER]

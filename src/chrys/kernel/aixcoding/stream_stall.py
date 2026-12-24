@@ -41,7 +41,9 @@ def effective_stall_timeout(value: float | None) -> float | None:
     ``None`` stays ``None`` (upstream "not supplied" semantics).  A valid
     positive ``AIXCODING_STREAM_STALL_TIMEOUT`` wins over *value*; otherwise
     the legacy 300s default becomes 600s and every other explicit value is
-    returned unchanged.
+    returned unchanged.  An unset override is silent; an override that is set
+    but invalid (blank/whitespace included) is logged to the detail volume
+    and the normal mapping rule applies.
     """
     if value is None:
         return None
@@ -55,13 +57,15 @@ def effective_stall_timeout(value: float | None) -> float | None:
 
 def _env_override() -> float | None:
     raw = os.environ.get(ENV_OVERRIDE)
-    if raw is None or not raw.strip():
+    if raw is None:
         return None
+    # float() rejects blank/whitespace-only values, so a set-but-blank
+    # override shares the invalid path below instead of passing silently.
     try:
         parsed = float(raw)
     except ValueError:
         parsed = math.nan
     if not math.isfinite(parsed) or parsed <= 0:
-        _detail_log.log(_DETAIL_LEVEL, "Ignoring invalid %s=%r; using the profile read timeout", ENV_OVERRIDE, raw)
+        _detail_log.log(_DETAIL_LEVEL, "Ignoring invalid %s=%r; applying the normal mapping rule", ENV_OVERRIDE, raw)
         return None
     return parsed

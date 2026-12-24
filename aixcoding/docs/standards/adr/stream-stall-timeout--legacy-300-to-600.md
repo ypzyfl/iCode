@@ -36,8 +36,9 @@ AttemptRunner 两层）和流式 HTTP 客户端的 socket 读超时。服务端�
   profile 加载点是"改变默认值"的方案（已否决），跟随上游结构分散接线优于强行集中。
 - **模块放 kernel 档**：纯标准库零依赖，按 R9 落最低档 `kernel/aixcoding/`，调用方在  
   service/orchestration 向下引用合法。
-- **环境变量覆盖**：便于现场灰度与即时回退（设 `AIXCODING_STREAM_STALL_TIMEOUT=300` 等价于关闭映射），  
-  无需改 profile 或发版。
+- **环境变量覆盖**：便于现场灰度与回退。设 `AIXCODING_STREAM_STALL_TIMEOUT=300` 时，该覆盖优先于  
+  所有非空 profile 值（含显式配置的 120/900），把新建对象的等待窗口统一设为 300 秒，等价于关闭映射；  
+  已构建的 client 与绑定不受影响，需重新构建或重启进程后生效。无需改 profile 或发版。
 
 ## 后果
 

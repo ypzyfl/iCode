@@ -12,11 +12,13 @@
 
 - `value is None` → 原样返回 `None`（保持上游"未提供"语义）；
 - 环境变量 `AIXCODING_STREAM_STALL_TIMEOUT` 为合法正有限数 → 返回该值（优先于 profile）；
+- 环境变量已设置但值非法（非数字、≤0、NaN/Inf、空串/纯空白）→ 写 `aixcoding.detail.stream_stall`  
+  级别 5 日志并忽略，按正常规则继续计算；未设置 → 静默；
 - `value == 300.0`（旧默认）→ 返回 `600.0`；
 - 其他值（如 120、900）原样返回。
 
-在上游把 profile 超时映射到消费端的 4 个位置接线，每处 6–8 行（函数内 lazy import + 全吞错 +  
-`AIxCoding` 标记）：
+在上游把 profile 超时映射到消费端的 4 个位置接线，每处约 11–12 行（行数以下方 R2 表实测为准；  
+函数内 lazy import + 全吞错 + `AIxCoding` 标记）：
 
 ```
 ModelProfile.http_read_timeout (默认 300.0)
@@ -56,7 +58,7 @@ ModelProfile.http_read_timeout (默认 300.0)
 | A 改 loader/schema 默认值为 600（原 C-1） | 1 行，全局生效                                   | 上游 `tests/service/profiles/models/test_loader.py:64` 断言默认 300 会红，需改上游测试；显式写 300 的用户不受益；side call 总超时也被抬高；目录同步 profile 经 loader 默认值一并变化，影响面不可控 | 2 文件 2 行 + 上游测试改动     | 否决 |
 | B 只改 3 处看门狗映射（原 C-2 初版）           | 只动看门狗，语义集中                                 | httpx `read` 超时仍 300，300 秒先抛 `ReadTimeout`，有效等待窗口没变，目标达不到                                                                                     | 3 文件                  | 否决 |
 | C 只在 `WireRetryPolicyAdapter` 改   | 1 处                                        | 只覆盖内层 kernel 看门狗，外层 `AttemptRunner.stream_timeout` 仍 300 且更早触发                                                                                | 1 文件                  | 否决 |
-| D 4 处映射 + 定制纯函数（采纳）               | 有效窗口真正到 600；不改上游默认值与测试；显式值保留；env 可灰度、可即时回退 | 4 处接线（上游 profile→消费端的映射点本身分散）                                                                                                                 | 4 文件约 +45/−5 + 1 个新模块 | 采纳 |
+| D 4 处映射 + 定制纯函数（采纳）               | 有效窗口真正到 600；不改上游默认值与测试；显式值保留；env 可灰度回退（优先于所有非空 profile 值、仅对新建对象生效，需重建或重启） | 4 处接线（上游 profile→消费端的映射点本身分散）                                                                                                                 | 4 文件约 +45/−5 + 1 个新模块 | 采纳 |
 
 ## 上游改动清单（R2；无上游改动则删除本节）
 
@@ -122,11 +124,13 @@ R1 自查（必答）：业务逻辑（300→600 规则、环境变量解析与�
 - 最坏情况：某个接线点在上游升级后失效（导入/调用抛异常）→ 被接线块 `except Exception` 捕获，该路径
   退回 300 秒并写 `aixcoding.detail.stream_stall`（级别 5，含堆栈）日志可查，其余路径不受影响。
   接线块存在性由 marker 登记 + `gen_customizations.py --strict` 对账保障；行为锚定测试锚定上游消费
-  符号的参数传播语义（不覆盖接线块本身是否存在），升级时按 4 个 anchor 逐项人工核对。
+  符号的参数传播语义，真实构建入口回归测试（2026-12-24 评审 B2 补测）验证生产入口的
+  profile 选择→映射→传参链路，接线回退会令对应路径测试失败；升级时仍按 4 个 anchor 逐项核对。
 - 环境变量误配：非法值被忽略并写 detail 日志，回退正常映射，不影响请求。
 - 回滚：删除 4 处接线块（各 10–13 行）与 `src/chrys/kernel/aixcoding/stream_stall.py`，并把 4 行登记移入  
-  退役记录；不需要改 profile 或上游默认值。也可先用 `AIXCODING_STREAM_STALL_TIMEOUT=300` 立即  
-  退回 300 秒行为（等价于关闭映射），再走代码回滚。
+  退役记录；不需要改 profile 或上游默认值。也可先设置 `AIXCODING_STREAM_STALL_TIMEOUT=300` 灰度回退：  
+  该覆盖优先于所有非空 profile 值（含显式配置的 120/900），把**新建对象**的等待窗口统一设为 300 秒  
+  （等价于关闭映射）；已构建的 client 与绑定不受影响，需重新构建或重启进程后生效，再走代码回滚。
 
 ## ADR 判定
 
@@ -137,3 +141,11 @@ R1 自查（必答）：业务逻辑（300→600 规则、环境变量解析与�
 - ④ 依赖上游非公开接口或行为（profile→看门狗/httpx 的内部映射点，已登记 anchor）→ 是。
 
 任一"是" → 出全局 ADR：`standards/adr/stream-stall-timeout--legacy-300-to-600.md`。
+
+## 修订记录
+
+- 2026-12-24：按同行评审（Request Changes，快照 4d72d001）修订——S2 回滚口径限定适用范围（env 覆盖  
+  优先于所有非空 profile 值、仅对新建对象生效，需重新构建或重启进程后生效）；第 18 行行数口径对齐  
+  下方 R2 表实测（约 11–12 行）；方案概述补环境变量非法值规则（对应评审 B1）；风险节补真实构建入口  
+  回归测试描述（对应评审 B2）；self-review.md 型号记录按 D1 核实订正（评审 AI Kimi-K3.2-Flash、  
+  开发 AI DeepSeek-V4.1-Flash）。

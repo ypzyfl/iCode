@@ -133,3 +133,98 @@ uv run python aixcoding/tools/verify.py --smart --paths src/chrys/kernel/aixcodi
 - custom：`49 failed, 1834 passed, 58 skipped`。49 条仍全部为环境相关既有失败（macOS 打包工具 / 内网安装脚本 / 原生二进制产物）；
   本批次 `aixcoding/tests/stream_stall/` 全部通过。
 - upstream 失败导致该入口未运行 architecture 套件，已单独运行 `test_layering.py`（223 passed，见上）。
+
+## 2026-12-24 评审修复轮
+
+同行评审（Request Changes，快照 4d72d001）的 B1/B2 修复与文档波次。改动内容（验证输出见下）：
+
+- **B1**（环境变量空串/空白语义订正）：`stream_stall.py` 仅 `raw is None` 静默，空串/纯空白改走
+  非法路径，写 `aixcoding.detail.stream_stall` 级别 5 日志，措辞
+  `Ignoring invalid %s=%r; applying the normal mapping rule`，docstring 补语义；
+  `test_effective_timeout.py` 空白用例改为断言记日志 + 按正常规则回退，新增「空白 + 显式 120 保留」
+  「未设置 → 静默」两条，非法值用例补 `levelno == 5` 断言；`test-plan.md` 引用同步改名
+  （`test_blank_env_is_invalid_and_logged_to_detail`）；`requirements.md` 验收口径核对一致，未改。
+- **B2**（真实构建入口回归测试）：新增 4 文件 12 测试（`_entry_harness.py` 共享 harness，pytest 不
+  收集；`test_main_agent_wiring.py`、`test_sub_agent_wiring.py`、`test_workflow_node_wiring.py` 各
+  4 条）。三条生产路径的捕获边界：主 Agent 为真实 `AgentBuildResult.bindings` 的
+  `_stream_attempt_timeout`、`_attempts._stream_timeout()`、`_build_wire_retry_policy().stall_timeout_seconds`；
+  子 Agent 为 `SubAgentTools._prepare` 传 `_make_tool` 的实参间谍 + 真实 invoke 中捕获
+  `KernelSubAgentPolicy.__init__` 与 `WireRecipe.__init__` 实参；工作流为真实 `KernelNodeParts` 的
+  `run_kwargs["client_kwargs"]["wire_retry_policy"].stall_timeout_seconds` 与
+  `backend._attempts._stream_timeout()`。测试自身零调用 `effective_stall_timeout`。
+- **文档波次**：S2 回滚口径三处（design 备选表方案 D 优点格与风险节回滚条、requirements 用户场景 3、
+  ADR 理由·环境变量覆盖——该覆盖优先于所有非空 profile 值、仅对新建对象生效、需重新构建或重启
+  进程后生效）；design 行数口径对齐 R2 表（约 11–12 行）、方案概述补 B1 环境变量非法值规则、
+  风险节补真实构建入口回归描述、文末追加修订记录；self-review.md 型号记录订正（评审 AI
+  Kimi-K3.2-Flash、开发 AI DeepSeek-V4.1-Flash）并追加 D1 留痕（责任人李海潮 2026-12-24 确认）。
+
+命令：
+
+```
+uv run pytest aixcoding/tests/stream_stall -q
+```
+
+结果：`42 passed in 6.98s`（单元、行为锚定与 12 条真实构建入口回归全部通过）。
+
+命令：
+
+```
+uv run ruff check src/chrys/kernel/aixcoding/stream_stall.py aixcoding/tests/stream_stall/test_effective_timeout.py aixcoding/tests/stream_stall/_entry_harness.py aixcoding/tests/stream_stall/test_main_agent_wiring.py aixcoding/tests/stream_stall/test_sub_agent_wiring.py aixcoding/tests/stream_stall/test_workflow_node_wiring.py
+uv run ruff format --check <同上>
+```
+
+结果：均通过（B1/B2 改动的 6 个 py 文件，无告警）。
+
+命令：
+
+```
+uv run ty check --error-on-warning --python-platform {win32,linux,darwin} src/chrys
+```
+
+结果：三平台均 `All checks passed!`。
+
+命令：
+
+```
+uv run python aixcoding/tools/gen_customizations.py --strict
+```
+
+结果：`check OK`（168 登记 / 255 marker / 0 warning）。
+
+命令：
+
+```
+uv run python aixcoding/tools/check_docs.py
+uv run python aixcoding/tools/check_docs.py --closure
+```
+
+结果：均 `check_docs: OK`（41 ADR / 66 design / 65 self-review）。
+
+变异验证（Base = `94acea8b`，仓库外副本，`PYTHONPATH` 指向副本源码，逐处独立变异接线块为回退形态）：
+
+- `builder.py` → 相对 Base 失败 3 例（main_agent default / env / module_missing）；
+- `sub_agents/tools.py` → 失败 2 例（sub_agent default / env）；
+- `agent_node_build.py` → 失败 3 例（workflow default / env / module_missing）；
+- 各次变异下既有测试全绿，无连带误报。
+- 已知弱点（如实记录）：子 Agent「导入失败」子用例在同进程被主 Agent 守卫写入的同名 detail 记录
+  满足，变异下不红；该路径的回归由 sub_agent default + env 两用例独立发现。
+
+命令：
+
+```
+uv run python scripts/chrys_test.py --smart --paths src/chrys/kernel/aixcoding/stream_stall.py aixcoding/tests/stream_stall/test_effective_timeout.py aixcoding/tests/stream_stall/_entry_harness.py aixcoding/tests/stream_stall/test_main_agent_wiring.py aixcoding/tests/stream_stall/test_sub_agent_wiring.py aixcoding/tests/stream_stall/test_workflow_node_wiring.py
+```
+
+结果：`1 failed / 6561 passed / 131 skipped`（19m25s）。唯一失败
+`tests/orchestration/workflows/test_package_trust.py::test_previews_and_runs_keep_bytecode_only_in_the_private_cache_of_the_config_dir`
+（断言 `rglob('helpers.*.pyc')` 为空）——与上一轮记录、评审第 8 节「干净 HEAD 副本同样复现」为同一
+环境既有问题（Windows 字节码缓存），与本批改动无关。因该失败 architecture 子套件未随入口运行，
+已单独补跑 `test_layering.py`（见下）。
+
+命令：
+
+```
+uv run pytest tests/architecture/test_layering.py -q
+```
+
+结果：`223 passed in 24.81s`（本 Worker 于 2026-12-24 实跑补录）。
