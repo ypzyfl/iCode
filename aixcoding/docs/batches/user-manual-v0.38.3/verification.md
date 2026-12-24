@@ -739,8 +739,7 @@ Fork verify Summary: PASSED (exit 0)
 
 ### 待办
 
-- 推送待责任人指示。PR #198 已关闭：责任人 2026-12-24 决定推送后**新开 PR**（描述由开发 AI 起草），不开旧 PR。
-- 桌面 PDF 待替换；评审人复审。
+- 推送与 PR：2026-12-24 责任人指示推送，`7d907803..57ad1465` 推送成功，远端分支头与本地一致（`57ad1465`）。责任人已建 **PR #199**（`docs/user-manual-v0.38.3` → `main_aixcoding_cli`）。开发 AI 核对：6 个提交 / 69 个文件，diff 全部落在 `aixcoding/manual/` 与批次目录内，无多余文件，旧批次路径 `user-manual-v0.38.2-intranet` 显示为改名。评审人 ypzyfl、heyzzzhou 已在 #199 上，待复审。
 
 ## 2026-12-24 会话章跳转修复、PDF 替换与链接摸底
 
