@@ -10,57 +10,61 @@
    `Streaming response produced no progress for 300s`；
 2. 流式 HTTP 客户端的 socket 读超时（`httpx.Timeout(read=profile.http_read_timeout)`）。
 
-服务端（网关）超时是 600 秒。两边同为 300 时客户端先触发并取消连接，服务端超时错误送不回来；
-即使把客户端看门狗抬到 600，若 HTTP 读超时仍是 300，300 秒时 httpx 会先抛 `ReadTimeout`，
-有效等待窗口仍然只有 300 秒。需求是把默认配置下的客户端等待窗口真正提升到 600 秒，
-同时保留用户显式配置的非默认值，并留一个环境变量开关便于灰度。
+服务端（网关）超时是 600 秒。两边同为 300 时客户端先触发并取消连接，服务端超时错误送不回来。
+需求是把默认配置下的客户端等待窗口提升到 600 秒，同时保留用户显式配置的非默认值。
+
+默认值此前在两处各存一份：`schema.py` 的 dataclass 字段默认值与 `loader.py` 手写字面量
+`300.0`，此外 TUI 模型配置表单在输入框留空时还有一份 `"300.0"` 兜底。要改默认值须三处一致，
+否则 YAML 缺省加载或 TUI 保存会悄悄改回 300。本批次同时把默认值收敛为 `schema.py` 单点，
+loader 与 TUI 表单直接引用它，后续调整只改 schema 一处。
 
 ## 目标与非目标
 
-- 目标：profile 未显式配置（`http_read_timeout == 300.0`）时，主 Agent、子 Agent、工作流节点的
-  流式看门狗与流式 HTTP 读超时统一按 600 秒生效；显式配置的其他值保持原值；支持
-  `AIXCODING_STREAM_STALL_TIMEOUT` 环境变量覆盖。
+- 目标：profile 未显式配置 `http_read_timeout` 时，`ModelProfile.http_read_timeout` 为 600.0；
+  经 loader 缺省加载、经 TUI 表单留空保存得到的 profile 同样为 600.0；主 Agent、子 Agent、
+  工作流节点的流式看门狗与流式 HTTP 读超时随之按 600 秒生效；显式配置的其他值（如 120、900）
+  保持原值。
+- 目标：默认值只有 `schema.py` 一个来源——`loader.py` 与 `screen.py` 引用
+  `ModelProfile.http_read_timeout`，不再出现字面量 300。
 - 非目标：
   - 不改服务端/网关超时，不改重试次数、退避表与错误分类；
-  - 不改上游默认值（`ModelProfile.http_read_timeout` 默认仍是 300.0），不改 `tests/`；
-  - 不改 profile YAML 语义、TUI 展示与目录同步行为；
-  - 不调整流式 side call（compaction / last-words / side question / 审批 judge / 会话标题）在流式模式下
-    每次等待的 300 秒进展超时（`service/llm/one_shot.py::_await_with_timeout`）；
-  - 接受一处已知波及面（2026-12-23 自审拍板，见 design「为什么必须有第 4 处」）：`httpx.Timeout.read`
-    是 client 级共享参数，且 `get_final_response(stream=False)` 忽略其 `timeout` 参数
-    （`one_shot.py:82-83`），因此非流式请求（`profile.stream=False` 的 side call、阻塞兜底等）的
-    HTTP `read` 超时随主路径一并 300→600；
+  - 不引入环境变量覆盖、中间映射函数或新定制模块（原「消费端映射」方案已撤回，见 design 备选表）；
+  - 不改其他超时默认值（`http_connect_timeout` 10 秒、`http_max_retries` 2 次）；
+  - 不改 `write`/`pool`/`connect` 与 profile 值的既有关系（它们继续取 profile 值，值随默认值变化）；
   - 不处理 300→600 之外的超时策略（如按模型分档）。
 
 ## 用户场景
 
-1. 默认模型配置下，模型长时间思考/上游长时间无字节输出：客户端等到 600 秒才判定卡死，
-   期间服务端若先返回 600 秒超时错误，客户端能正常收到并按 `errorCode` 处理。
-2. 用户把某个模型的 `http_read_timeout` 显式设为 120：该模型仍按 120 秒超时，不被抬高。
-3. 现场灰度：不改配置，设置 `AIXCODING_STREAM_STALL_TIMEOUT=900` 后，新建对象（流式客户端与
-   看门狗绑定）的等待窗口统一为 900 秒，该覆盖优先于所有非空 profile 值（含显式配置的 120/900）；
-   去掉环境变量后，新建对象恢复默认映射；已构建的 client 与绑定不受影响，需重新构建或重启进程后生效。
+1. 默认模型配置下（YAML 未写 `http_read_timeout`），模型长时间思考/上游长时间无字节输出：
+   客户端等到 600 秒才判定卡死，期间服务端若先返回 600 秒超时错误，客户端能正常收到并按
+   `errorCode` 处理。
+2. 用户把某个模型的 `http_read_timeout` 显式设为 120：该模型仍按 120 秒超时，不被抬高；TUI
+   里该值原样回显、原样保存。
+3. 用户在 TUI 模型配置里清空「HTTP 读取超时（秒）」输入框后保存：得到 schema 默认值 600，
+   不再写回 300。
+4. 需要更快/更慢超时的用户直接在 profile 配置（或 TUI）里写目标值，不需要环境变量。
 
 ## 验收标准
 
-- [ ] 默认 profile（`http_read_timeout` 未配置，值 300.0）下，主 Agent、子 Agent、工作流节点的
-      流式看门狗超时与流式 HTTP 客户端 `read` 超时都按 600 秒生效。
-- [ ] 显式配置非 300 的值（如 120、900）时，上述路径保持该值不变。
-- [ ] 设置合法正数 `AIXCODING_STREAM_STALL_TIMEOUT` 时，看门狗与流式 HTTP `read` 超时同时取该值，
-      优先于 profile 值。
-- [ ] 非法环境变量值（非数字、≤0、NaN/Inf、空串）被忽略并回退正常映射，且记录到 detail 日志
-      （不写主日志卷）。
-- [ ] 定制模块导入失败时，各接线点降级为原 profile 值，不中断请求构建。
-- [ ] 上游默认值不变：`ModelProfile.http_read_timeout` 默认仍为 300.0，既有上游测试无需修改。
-- [ ] `connect`/`write`/`pool` 超时保持 profile 原值；流式 side call 每次等待的 300 秒进展超时不受影响。
-- [ ] 非流式 `get_final_response` 忽略 `timeout`、唯一超时兜底为 client `read` 超时（默认 300→600）
-      这一事实被测试锁定。
+- [ ] `ModelProfile.http_read_timeout` 默认值为 600.0；`ModelProfile(id=..., name=...)` 不传该字段时为 600.0。
+- [ ] YAML 未配置 `http_read_timeout` 时，`load_profile_from_yaml` 得到的值为 600.0，且 follow
+      `ModelProfile.http_read_timeout`（loader 不再硬编码字面量）。
+- [ ] YAML 显式配置 `http_read_timeout: 120.0` 时加载值仍为 120.0。
+- [ ] TUI 模型配置表单中「HTTP 读取超时（秒）」留空保存时，构造出的 profile 为 600.0（引用
+      `ModelProfile.http_read_timeout`，不再写死 300）。
+- [ ] 默认 profile 下 `create_client` 产出的 HTTP 客户端 `timeout.read`/`write`/`pool` 为 600.0，
+      `connect` 仍为 `http_connect_timeout`；显式 120 时三者保持 120.0。
+- [ ] 默认 profile 的超时传到主 Agent 绑定（`TurnBindings` 的 `_stream_attempt_timeout`、
+      `AttemptRunner` 的 `stream_timeout` 与 `WireRetryPolicy` 的 `stall_timeout_seconds`）均为 600.0。
+- [ ] `profile_to_dict` 对默认 profile 省略 `http_read_timeout`，对显式 300.0 写出 300.0。
+- [ ] 上游测试 `tests/service/profiles/models/test_loader.py::test_load_minimal_profile` 的默认值
+      断言同步为 600.0。
 
 ## 开放问题
 
 - 客户端与网关同为 600 秒时存在竞态（客户端看门狗略早计时，通常先触发），这是现状 300/300 的
   同构延续，不在本批次改变；若后续要求"服务端错误必达"，需另立批次把客户端值调大于服务端值。
-- 环境变量覆盖是全局开关（不分模型）；如需按模型覆盖，直接用 profile 配置即可。
-- 非流式请求（含 `stream=False` 的 side call）的 HTTP `read` 超时随 `create_client` 一并 300→600：
-  这是 client 级共享超时的必然波及面，方向上与「延长等待模型静默的窗口」一致、无数据风险，
-  2026-12-23 自审拍板接受（收窄实现需按请求区分超时，上游改动面显著变大，不采纳）。
+- 默认值改为 600 后，此前省略该字段保存的 profile 全部变为 600；此前显式写了 300 的 profile
+  保持 300（serializer 写出与默认值不等的字段）。需要全局更短超时只能逐 profile 配置或另行加开关。
+- 非流式请求（含 `stream=False` 的 side call）的 HTTP `read` 超时随 client 超时一并 300→600：
+  这是默认值共享的必然波及面，方向上与「延长等待模型静默的窗口」一致、无数据风险，接受。

@@ -228,3 +228,121 @@ uv run pytest tests/architecture/test_layering.py -q
 ```
 
 结果：`223 passed in 24.81s`（本 Worker 于 2026-12-24 实跑补录）。
+
+## 2026-12-24 方案简化（默认值单一来源）
+
+责任人拍板撤回旧「消费端 4 处映射 + 定制模块」方案；本方案改动：`schema.py` 默认 600；
+`loader.py`/`screen.py` 引用 `ModelProfile.http_read_timeout`；`test_loader.py` 断言同步 600.0；
+删除 `src/chrys/kernel/aixcoding/stream_stall.py` 与旧 `aixcoding/tests/stream_stall/`（6 个用例文件 +
+harness）；4 处上游接线（clients.py / builder.py / tools.py / agent_node_build.py）还原为上游原文；
+新增 `aixcoding/tests/stream_stall/test_default_timeout.py`（8 条行为锚定）。
+
+命令：
+
+```
+uv run ruff check src/chrys/service/profiles/models/schema.py src/chrys/service/profiles/models/loader.py src/chrys/app/tui/screens/models/screen.py tests/service/profiles/models/test_loader.py aixcoding/tests/stream_stall
+uv run ruff format --check <同上>
+```
+
+结果：`All checks passed!` / `5 files already formatted`。
+
+命令：
+
+```
+uv run ty check --error-on-warning --python-platform win32 src/chrys
+uv run ty check --error-on-warning --python-platform linux src/chrys
+uv run ty check --error-on-warning --python-platform darwin src/chrys
+```
+
+结果：三平台均 `All checks passed!`。
+
+命令：
+
+```
+uv run pytest aixcoding/tests/stream_stall -q
+```
+
+结果：`8 passed in 7.51s`。
+
+命令：
+
+```
+uv run pytest tests/service/profiles tests/app/tui/screens/test_model_config.py aixcoding/tests/stream_stall -q
+```
+
+结果：`734 passed, 4 skipped in 30.41s`。
+
+命令：
+
+```
+uv run pytest tests/architecture/test_layering.py -q
+```
+
+结果：`223 passed in 43.50s`。
+
+命令：
+
+```
+uv run pytest tests/orchestration/invoker/test_wire_retry_policy_adapter.py tests/service/llm/test_default_http_client_parity.py -q
+```
+
+结果：`26 passed in 13.13s`（排查消费端既有用例是否受默认值变化影响；两文件按 profile 字段取值或显式传
+300，不受影响）。
+
+命令：
+
+```
+uv run python aixcoding/tools/check_docs.py
+```
+
+结果：`check_docs: scanned 42 ADR(s), 66 design(s), 65 self-review(s) under aixcoding/docs` /
+`check_docs: OK`（exit 0）。
+
+命令：
+
+```
+uv run python aixcoding/tools/check_docs.py --closure
+```
+
+结果：`check_docs: FAILED with 6 error(s)`（exit 1）——全部为 `design.md` 与新 ADR
+`standards/adr/stream-stall-timeout--schema-default-600.md` 处于草案（待责任人重签），以及文档中对该
+ADR 的引用命中草案；**预期在责任人签认两文档后消除**。
+
+命令：
+
+```
+uv run python aixcoding/tools/gen_customizations.py --strict
+```
+
+结果：`check FAILED — 5 error(s), 0 warning(s)`——均为 `design.md` 签认为草案导致登记表被忽略、4 条
+marker 暂无登记（R2/R10 的代码先于已签设计拦截）；**预期在责任人签认后重跑通过**。
+
+命令：
+
+```
+uv run python aixcoding/tools/check_r3_markers.py --base bc8748e0
+```
+
+结果：本批 4 个上游改动文件均有 marker（未出现在违规列表）；工具报出的其余违规来自工作区未跟踪杂物
+（`$null`、`NUL`、`.workbuddy/memory/...`、`SKILL名称校验与来源优先级梳理.md`、`ci_tmp.json`、
+`mock_gateway.py`），非本批产物。
+
+命令（后台运行 24m24s）：
+
+```
+uv run python aixcoding/tools/verify.py --smart --paths src/chrys/service/profiles/models/schema.py src/chrys/service/profiles/models/loader.py src/chrys/app/tui/screens/models/screen.py tests/service/profiles/models/test_loader.py aixcoding/tests/stream_stall/test_default_timeout.py src/chrys/kernel/aixcoding/stream_stall.py aixcoding/tests/stream_stall/test_effective_timeout.py aixcoding/tests/stream_stall/test_main_agent_wiring.py aixcoding/tests/stream_stall/test_sub_agent_wiring.py aixcoding/tests/stream_stall/test_upstream_anchors.py aixcoding/tests/stream_stall/test_wiring_fallback.py aixcoding/tests/stream_stall/test_workflow_node_wiring.py aixcoding/tests/stream_stall/_entry_harness.py
+```
+
+结果：`Summary: FAILED (exit 1)` / `Fork verify Summary: FAILED (exit 1)`。
+
+- custom：`49 failed, 1814 passed, 58 skipped, 3 warnings`（87.40s）——49 条全部为环境既有失败
+  （`packaging/test_macos_pkg.py`、`internal_installer/test_install_internal_mirror_scripts.py`、
+  `telemetry/test_binary_cd.py`，与 2026-12-23 节及历史批次记录同源：macOS 打包/内网安装脚本/原生
+  二进制产物）；本批 `aixcoding/tests/stream_stall` 8 条通过。
+- upstream：`tests no result line (exit 1)`、`architecture not run: the suite above failed`。xdist 运行至
+  100% 后在套件收尾被环境文件删除守卫打断：
+  `[safe-delete][SAFE_DELETE_BULK_GUARD_ERROR] failed to read directory: ...\pytest-of-lhc12\garbage-...\test_workspace_symlink_cannot_0\workspace\link`
+  （同 `llm-status-code-adaptation/verification.md` 记录的沙箱环境限制，非本批回归），故未打印
+  upstream 结果行与失败明细；改以两轮定向回归取证：`tests/service/profiles` +
+  `tests/app/tui/screens/test_model_config.py` + `aixcoding/tests/stream_stall` → 734 passed, 4 skipped
+  （见上），`test_layering` → 223 passed（见上）。

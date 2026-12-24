@@ -54,3 +54,15 @@
   - S1｜`stream_stall.py` 非法环境变量只写级别 5 detail 日志、用户不易察觉未生效｜不修理由：验收第 4 条已明确  
     「不写主日志卷」，detail 日志已满足 §9 可追溯；若改为 WARNING 需同步改验收标准，收益不抵成本。
   - S2（措辞：side call 的 300s 非「总超时」而是每次等待的进展超时）｜已随 B1 修文档时一并修正，不留存。
+
+## 2026-12-24 方案简化记录（非评审结论）
+
+责任人拍板撤回原「消费端 4 处映射 + 定制模块 `stream_stall.py`」方案，改为「schema 默认值单一来源」
+方案（见 design.md 修订记录与 ADR-stream-stall-timeout--schema-default-600）。本节以上全部评审结论、
+blocker 处置与未修项仅对旧方案生效，随旧实现一并撤回，不再适用于当前代码。
+
+- 新方案实现：`schema.py` 默认 600 + `loader.py`/`screen.py` 引用 `ModelProfile.http_read_timeout` +
+  上游 `test_loader.py` 断言同步 600.0；旧 4 处接线、定制模块、旧定制测试目录已删除；新定制测试
+  `aixcoding/tests/stream_stall/test_default_timeout.py`（8 条行为锚定）。
+- 验证：见 verification.md「2026-12-24 方案简化（默认值单一来源）」节。
+- 新方案的双 AI 自审：待责任人安排（评审 AI 须与开发 AI 不同）；评审结论将在本节之后追加。

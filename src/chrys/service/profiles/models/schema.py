@@ -44,7 +44,8 @@ class ModelProfile:
     base_url: str = ""
     api_key: str = ""
     http_connect_timeout: float = 10.0  # Provider connection timeout in seconds
-    http_read_timeout: float = 300.0  # Provider read timeout in seconds
+    # AIxCoding stream-stall-timeout: legacy 300s default raised to 600s (single source of truth)
+    http_read_timeout: float = 600.0  # Provider read timeout in seconds
     http_max_retries: int = 2  # SDK-internal retries on top of the initial HTTP request
     verify_ssl: bool = True  # Set False to skip TLS certificate verification (insecure)
     bypass_proxy: bool = False  # Route this profile's LLM traffic around configured proxies

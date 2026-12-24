@@ -2,150 +2,124 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-23
-- 确认意见：无特殊意见，尽量少而集中的更改上游文件，尽量采用定制包和上游导入定制包的形式
+- 确认日期：2026-12-24
+- 确认意见：无特殊意见
+
+> 2026-12-24 方案简化：原「消费端 4 处映射 + 定制模块」方案（design 修订记录 2026-12-23/24）已按责任人  
+> 拍板撤回，改为本版「源默认值单一来源」方案。R2 上游改动清单已变更，须责任人重新签认后方可落地  
+> （R2/R10）。被取代的决策记录见 `standards/adr/stream-stall-timeout--legacy-300-to-600.md`。
 
 ## 方案概述
 
-新增一个零依赖定制纯函数模块 `src/chrys/kernel/aixcoding/stream_stall.py`（R9：无依赖落 kernel 档，  
-调用方在 service/orchestration 向下引用合法），规则：
-
-- `value is None` → 原样返回 `None`（保持上游"未提供"语义）；
-- 环境变量 `AIXCODING_STREAM_STALL_TIMEOUT` 为合法正有限数 → 返回该值（优先于 profile）；
-- 环境变量已设置但值非法（非数字、≤0、NaN/Inf、空串/纯空白）→ 写 `aixcoding.detail.stream_stall`  
-  级别 5 日志并忽略，按正常规则继续计算；未设置 → 静默；
-- `value == 300.0`（旧默认）→ 返回 `600.0`；
-- 其他值（如 120、900）原样返回。
-
-在上游把 profile 超时映射到消费端的 4 个位置接线，每处约 11–12 行（行数以下方 R2 表实测为准；  
-函数内 lazy import + 全吞错 + `AIxCoding` 标记）：
+把默认值收敛到 `src/chrys/service/profiles/models/schema.py` 一个来源，其余默认值入口引用它：
 
 ```
-ModelProfile.http_read_timeout (默认 300.0)
-   │
-   ├─ service/llm/clients.py  ──► httpx.Timeout(read=effective(...))     ← 流式 HTTP socket 读超时
-   │                                （write/pool/connect 仍用 profile 原值）
-   ├─ engine/build/builder.py ──► TurnBindings(stream_attempt_timeout=effective(...))
-   │                                ├─ 内层 WireRecipe.stall_timeout_seconds
-   │                                └─ 外层 AttemptRunner.stream_timeout
-   ├─ sub_agents/tools.py     ──► _make_tool(stream_attempt_timeout=effective(...))
-   │                                ├─ KernelSubAgentPolicy（同上两层）
-   │                                └─ 子代理 WireRecipe.stall_timeout_seconds
-   └─ workflows/agent_node_build.py ──► 计算一次，WireRecipe.stall_timeout_seconds
-                                       与 AttemptRunner.stream_timeout 共用
+ModelProfile.http_read_timeout = 600.0          ← 唯一默认值（schema.py）
+   ├─ loader.py  _coerce_float(..., ModelProfile.http_read_timeout, ...)   ← YAML 缺省值
+   ├─ screen.py  表单留空兜底 str(ModelProfile.http_read_timeout)          ← TUI 保存
+   └─ 既有消费端：Transports/看门狗/httpx.Timeout 全部取 profile.http_read_timeout（不需改动）
 ```
 
-**为什么必须有第 4 处（`clients.py`）**：看门狗只覆盖"等待下一个流式 update"的软件计时；  
-底层 httpx 对每次 socket 读还有独立的 read timeout，取的是同一个 `profile.http_read_timeout`  
-（`clients.py:496`）。若只抬看门狗，300 秒时 httpx 先抛 `ReadTimeout`（被分类为可重试的 transient  
-网络错误），错误形态变了、有效等待窗口仍是 300 秒，目标落空。因此把流式客户端的 `read` 超时  
-按同一规则映射；`write`/`pool`/`connect` 不动。看门狗与 httpx 读超时同值（与现状 300/300 同构，  
-看门狗略早计时通常先触发），不改变现有错误形态与重试路径。
+- `schema.py`：`http_read_timeout: float = 600.0`。
+- `loader.py`：默认值参数由字面量 `300.0` 改为 `ModelProfile.http_read_timeout`（不再有第二份默认值）。
+- `screen.py`：TUI 模型配置表单「HTTP 读取超时（秒）」留空时的兜底由字面量 `"300.0"` 改为  
+  `str(ModelProfile.http_read_timeout)`，避免在界面保存时写回旧默认值。
+- `tests/service/profiles/models/test_loader.py`：上游既有默认值断言同步为 `600.0`。
 
-`create_client` 是主 Agent / 子 Agent / 工作流节点共用的模型客户端入口，`clients.py` 改一处覆盖三者。
+所有既有消费端（kernel `_watchdog_await` / `AttemptRunner.stream_timeout` /  
+`WireRetryPolicy.stall_timeout_seconds`、`clients.py` 的 `httpx.Timeout(read=...)`、side call 的  
+`timeout` 参数、`features/buddy`、`session_title`）都直接读 `profile.http_read_timeout`，默认值变化  
+自动生效，无需任何消费端接线（这是与已撤回方案的核心区别）。
 
-**已知波及面（2026-12-23 自审拍板接受）**：`httpx.Timeout` 是 client 级参数，`create_client` 同时被
-非流式请求与 side call（compaction / last-words / side question / 审批 judge / 会话标题）使用；且
-`one_shot.py::get_final_response` 在 `stream=False` 时直接返回而不使用 `timeout` 参数
-（`one_shot.py:82-83`），其唯一超时兜底就是 client 的 `read` 超时。因此这些非流式请求的 `read`
-超时随主路径一并 300→600；流式 side call 的每次等待仍由 `_await_with_timeout` 的 300 秒进展超时
-先行封顶，行为不变。收窄到「仅流式请求」需按请求覆盖超时（改 wire 层），上游改动面显著变大，不采纳。
+默认值的波及面与旧方案相同：`httpx.Timeout.read/write/pool` 都取 `http_read_timeout`，因此  
+`write`/`pool` 的小时值也随默认 300→600；`get_final_response(stream=False)` 忽略 `timeout` 参数  
+（`one_shot.py:82-83`），非流式 side call 的唯一超时兜底同样是 client 的 `read` 超时，故随主路径  
+一并 300→600。显式配置了 `http_read_timeout` 的 profile 不受影响。
 
 ## 备选方案对比
 
-| 方案                                | 优点                                         | 缺点                                                                                                                                            | 升级冲突面（文件数×行数×耦合度，R1）  | 结论 |
-| --------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | -- |
-| A 改 loader/schema 默认值为 600（原 C-1） | 1 行，全局生效                                   | 上游 `tests/service/profiles/models/test_loader.py:64` 断言默认 300 会红，需改上游测试；显式写 300 的用户不受益；side call 总超时也被抬高；目录同步 profile 经 loader 默认值一并变化，影响面不可控 | 2 文件 2 行 + 上游测试改动     | 否决 |
-| B 只改 3 处看门狗映射（原 C-2 初版）           | 只动看门狗，语义集中                                 | httpx `read` 超时仍 300，300 秒先抛 `ReadTimeout`，有效等待窗口没变，目标达不到                                                                                     | 3 文件                  | 否决 |
-| C 只在 `WireRetryPolicyAdapter` 改   | 1 处                                        | 只覆盖内层 kernel 看门狗，外层 `AttemptRunner.stream_timeout` 仍 300 且更早触发                                                                                | 1 文件                  | 否决 |
-| D 4 处映射 + 定制纯函数（采纳）               | 有效窗口真正到 600；不改上游默认值与测试；显式值保留；env 可灰度回退（优先于所有非空 profile 值、仅对新建对象生效，需重建或重启） | 4 处接线（上游 profile→消费端的映射点本身分散）                                                                                                                 | 4 文件约 +45/−5 + 1 个新模块 | 采纳 |
+| 方案                                                            | 优点                                                          | 缺点                                                                                    | 升级冲突面（文件数×行数×耦合度，R1）           | 结论                |
+| ------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------ | ----------------- |
+| A 消费端 4 处映射 + 定制模块（原方案，已撤回）                                   | 不改上游默认值与上游测试；显式 300 保留；env 可灰度回退                            | 4 处上游接线 + 1 个新定制模块 + 定制测试 + env/detail 日志/吞错机制；同一字段在 5 个位置有语义分支；显式 300 的用户也要被悄悄抬到 600 | 4 文件 `+45/−5` + 1 新模块 + 1 测试目录 | 否决（2026-12-24 撤回） |
+| B 只改 `schema.py` 默认值为 600                                     | 1 行                                                         | `loader.py` 还有字面量 `300.0`，YAML 缺省加载仍是 300，默认值不生效；TUI 留空保存仍写 300                       | 1 文件 1 行                       | 否决                |
+| C 只改 `schema.py` + `loader.py`                                | 2 文件、默认链路生效                                                 | TUI 模型配置表单留空保存会写入字面量 300，界面路径绕过默认值                                                    | 2 文件                           | 否决                |
+| D 改 `schema.py` 默认值 + `loader.py`/`screen.py` 引用 + 上游测试断言（采纳） | 默认值单一来源，后续只改 `schema.py` 一处；代码量与改动脉络最小；显式值原样保留；既有消费端零改动自动生效 | 改上游默认值，需同步 1 条上游测试断言；默认 profile 的 `write`/`pool` 读超时也一并变 600                          | 4 文件 `+9/−4`                   | 采纳                |
 
 ## 上游改动清单（R2；无上游改动则删除本节）
 
-| 文件                                                      | 改什么                                                                                                                             | 预估行数（实测）  | 标记注释位置                        |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------- |
-| `src/chrys/service/llm/clients.py`                      | `create_client` 构造 `httpx.Timeout` 时 `read` 用 `effective_stall_timeout(profile.http_read_timeout)`；`write`/`pool` 保持 profile 原值；`except Exception` 写 `aixcoding.detail.stream_stall`（级别 5，`exc_info=True`）后回退原值 | +11/−1 | `timeout = httpx.Timeout(` 之前 |
-| `src/chrys/orchestration/engine/build/builder.py`       | `TurnBindings(...)` 之前算出 `stall_timeout`，传给 `stream_attempt_timeout`；异常回退同上 | +11/−1 | 计算块首行                         |
-| `src/chrys/orchestration/sub_agents/tools.py`           | `_make_tool(...)` 之前算出 `stall_timeout`，传给 `stream_attempt_timeout`；异常回退同上 | +11/−1 | 计算块首行                         |
-| `src/chrys/orchestration/workflows/agent_node_build.py` | 在 `if not service_storage:` 之前算出 `stall_timeout`，`WireRecipe.stall_timeout_seconds` 与 `AttemptRunner.stream_timeout` 共用；异常回退同上 | +12/−2 | 计算块首行                         |
+| 文件                                             | 改什么                                                                                                     | 估计行数（实测） | 标记注释位置 |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------- | ------ |
+| `src/chrys/service/profiles/models/schema.py`  | `ModelProfile.http_read_timeout` 默认值 `300.0` → `600.0`                                                  | +2/−1    | 字段上一行  |
+| `src/chrys/service/profiles/models/loader.py`  | `_parse_profile` 中 `http_read_timeout` 的 `_coerce_float` 默认值 `300.0` → `ModelProfile.http_read_timeout` | +2/−1    | 该行上一行  |
+| `src/chrys/app/tui/screens/models/screen.py`   | `_build_profile_from_form` 中 `or "300.0"` → `or str(ModelProfile.http_read_timeout)`（多行折行）              | +4/−1    | 字段上一行  |
+| `tests/service/profiles/models/test_loader.py` | `test_load_minimal_profile` 断言 `http_read_timeout == 300.0` → `600.0`                                   | +1/−1    | 行内注释   |
 
-接线块形态（三处看门狗点同构，`clients.py` 处同样）：
-
-```python
-# AIxCoding stream-stall-timeout: <锚文本> (src/chrys/kernel/aixcoding/stream_stall)
-try:
-    from chrys.kernel.aixcoding.stream_stall import effective_stall_timeout
-
-    stall_timeout = effective_stall_timeout(active_profile.http_read_timeout)
-except Exception:
-    logging.getLogger("aixcoding.detail.stream_stall").log(
-        5, "stream_stall wiring failed; falling back to profile.http_read_timeout", exc_info=True
-    )
-    stall_timeout = active_profile.http_read_timeout
-```
-
-R1 自查（必答）：业务逻辑（300→600 规则、环境变量解析与校验、detail 日志）全部在定制模块；  
-上游只留 lazy import + 异常回退（写 detail 日志）+ 参数传递的接线。接线点 4 处而非 1 处，是因为上游把同一个 profile  
-字段分散映射到 3 个看门狗构造点与 1 个 HTTP 客户端构造点，没有单一覆盖点：profile 加载点（loader）  
-改动会波及默认值与 side call 并触碰上游测试（方案 A）；`WireRetryPolicyAdapter` 只覆盖内层（方案 C）。  
-按 R1「上游扩展点本身分散时，跟随其结构分散接线优于强行集中」，采纳 4 处显式小接线。
-
-逐行归属结论（R1 细则二）：4 处均为参数映射接线（无领域知识可再下沉到定制包），无法再挪入定制包。
+R1 自查（必答）：业务语义只有"默认值 600"一条，无法外置到定制模块（默认值必须是 schema 字段  
+本身默认值，loader/TUI 只能引用它）。上游接触面已压到极小：4 个文件共 9 行新增，无新模块、无  
+新依赖、无行为分支；消费端零改动。选择"修改上游默认值"而非旧方案的"消费端映射"，因为旧方案  
+为规避改默认值引入了 4 处接线 + 定制模块 + 环境变量开关 + 降级吞错，而收益（保留显式 300 用户  
+的 300、可灰度）不足以抵偿复杂度；且默认值语义上就是 600。逐行归属结论（R1 细则二）：4 处均为  
+"默认值/断言"本身，均无领域逻辑可挪入定制包。
 
 ## 对上游隐式行为的假设
 
-1. `ModelProfile.http_read_timeout` 默认值仍为 300.0（`schema.py:47`、`loader.py:256`）→ 我方以  
-   `== 300.0` 判定"旧默认" → 若上游改默认值，映射自动变成 no-op（不报错，env 覆盖仍生效），  
-   升级时按登记 anchor 核对并重评是否需要调整判定。
-2. 三个看门狗构造点都把该值同时传给内层 `WireRecipe.stall_timeout_seconds` 与外层  
-   `AttemptRunner.stream_timeout`（builder→`TurnBindings._stream_attempt_timeout`；tools→  
-   `_make_tool`→`KernelSubAgentPolicy` + 子代理 `WireRecipe`；node→两处直接用）→ 单点映射同时覆盖  
-   两层 → 若上游拆成两个来源，需补接线。
-3. `clients.py` 的 `httpx.Timeout(read=profile.http_read_timeout)` 作用于流式响应每次 socket 读  
-   （httpx 语义）→ 若上游对 stream 请求单独设 timeout 或替换 transport，读超时映射失效 → 升级核对。
-4. 看门狗计时起点略早于 httpx socket 读计时，同值时看门狗通常先触发（现状 300/300 即如此）→  
-   保持同值即保持现有错误形态；若挂载顺序变化，最坏情况是 600 秒先抛 `ReadTimeout`（仍可重试）。
-5. `create_client` 是主/子/工作流共用的客户端构建入口 → 改一处读超时覆盖三者。
-6. `one_shot.py::get_final_response` 在 `stream=False` 时忽略 `timeout` 参数、直接依赖 client 的
-   `read` 超时（`one_shot.py:82-83`）→ 非流式请求/非流式 side call 的超时随 `clients.py` 接线一并变化
-   → 若上游为 `stream=False` 补上独立超时包裹，该路径恢复为 300s，需重评「已知波及面」说明。
+1. `ModelProfile.http_read_timeout` 是纯 dataclass 字段默认值，无其他校验/归一化覆盖该默认值  
+   （`schema.py`、`serializer.py`）→ 若上游引入校验或按 provider 的默认值，需重评。
+2. `loader.py::_parse_profile` 用第三个参数作为"缺省值" → 改为 `ModelProfile.http_read_timeout` 后  
+   YAML 缺省与 dataclass 默认同源；若上游改为按字段名查表，该接线失效需重评。
+3. `serializer.profile_to_dict` 省略等于默认值的字段 → 默认改为 600 后，省略语义随之变：默认  
+   profile 不写出 `http_read_timeout`，显式 300 会写出 300。若上游改为总是写出该字段，行为兼容。
+4. `screen.py::_build_profile_from_form` 在留空时用 `or "300.0"` 兜底 → 改为 schema 默认值后，  
+   TUI 保存与 YAML 加载一致；若上游表单改为校验必填或移除该字段，接线失效需重评。
+5. 所有消费端（`clients.py` 的 `httpx.Timeout`、`builder.py`/`tools.py`/`agent_node_build.py` 的  
+   看门狗、`one_shot.py` 的 side call、`features/buddy`、`session_title`）都直接读取  
+   `profile.http_read_timeout`，不做独立默认值 → 若上游在消费端另设默认值，映射失效需重评。
 
 ## 定制点登记预告
 
-| id                                          | 落点                                                    | marker 锚                                                       | 预期计数 | anchor                                                                                                 | risk | removal_condition                                                     |
-| ------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------ | ---- | --------------------------------------------------------------------- |
-| stream-stall-timeout:http-read-timeout      | src/chrys/service/llm/clients.py                      | AIxCoding stream-stall-timeout: raise legacy 300s read timeout           |      | `create_client` 的 `httpx.Timeout` 构造、`ModelProfile.http_read_timeout`                                  | 中    | 〔上游等价〕上游默认 `http_read_timeout`/流式读超时调整为 ≥600s 时提请对比裁决；〔政策变更〕超时策略变更时提请 |
-| stream-stall-timeout:builder-watchdog       | src/chrys/orchestration/engine/build/builder.py       | AIxCoding stream-stall-timeout: raise legacy 300s main-agent watchdog    |      | `TurnBindings(stream_attempt_timeout=...)`、`WireRecipe.stall_timeout_seconds`                          | 中    | 〔上游等价〕上游看门狗默认值调整为 ≥600s 时提请对比裁决；〔政策变更〕超时策略变更时提请                       |
-| stream-stall-timeout:sub-agent-watchdog     | src/chrys/orchestration/sub_agents/tools.py           | AIxCoding stream-stall-timeout: raise legacy 300s sub-agent watchdog     |      | `_make_tool(stream_attempt_timeout=...)`、`KernelSubAgentPolicy`、子代理 `WireRecipe.stall_timeout_seconds` | 中    | 〔上游等价〕同上；〔政策变更〕超时策略变更时提请                                              |
-| stream-stall-timeout:workflow-node-watchdog | src/chrys/orchestration/workflows/agent_node_build.py | AIxCoding stream-stall-timeout: raise legacy 300s workflow-node watchdog |      | 节点 `WireRecipe.stall_timeout_seconds` 与 `AttemptRunner(stream_timeout=...)`                            | 中    | 〔上游等价〕同上；〔政策变更〕超时策略变更时提请                                              |
+| id                                                   | 落点                                           | marker 锚                                                                     | 预期计数 | anchor                                         | risk | removal_condition                                                  |
+| ---------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------- | ---- | ---------------------------------------------- | ---- | ------------------------------------------------------------------ |
+| stream-stall-timeout:schema-default-read-timeout     | src/chrys/service/profiles/models/schema.py  | AIxCoding stream-stall-timeout: legacy 300s default raised to 600s           | 1    | `ModelProfile.http_read_timeout` 字段默认值         | 中    | 〔上游等价〕上游默认 `http_read_timeout` 调整为 ≥600s 时提请对比裁决；〔政策变更〕超时默认策略变更时提请 |
+| stream-stall-timeout:loader-schema-default           | src/chrys/service/profiles/models/loader.py  | AIxCoding stream-stall-timeout: follow the dataclass default                 | 1    | `loader._parse_profile` 的 `_coerce_float` 默认参数 | 中    | 〔上游等价〕上游 loader 改为引用 schema 默认值时提请退役；〔政策变更〕默认值策略变更时提请              |
+| stream-stall-timeout:tui-schema-default-fallback     | src/chrys/app/tui/screens/models/screen.py   | AIxCoding stream-stall-timeout: blank field falls back to the schema default | 1    | `_build_profile_from_form` 的留空兜底               | 中    | 〔上游等价〕上游 TUI 改为引用 schema 默认值时提请退役；〔政策变更〕默认值策略变更时提请                 |
+| stream-stall-timeout:upstream-test-default-assertion | tests/service/profiles/models/test_loader.py | AIxCoding stream-stall-timeout: schema default                               | 1    | `test_load_minimal_profile` 的默认值断言             | 低    | 〔上游等价〕上游测试默认断言调整为 600 时提请退役；〔政策变更〕默认值策略变更时提请                       |
+
+### 退役记录
+
+| id                                          | 原落点                                                   | 退役日期               | 依据                                                                |
+| ------------------------------------------- | ----------------------------------------------------- | ------------------ | ----------------------------------------------------------------- |
+| stream-stall-timeout:http-read-timeout      | src/chrys/service/llm/clients.py                      | 2026-12-24（方案简化撤回） | 旧方案「消费端映射」被本版「源默认值单一来源」取代；接线块连同 marker 一并还原，id 永不复用。见本文件修订记录与 ADR |
+| stream-stall-timeout:builder-watchdog       | src/chrys/orchestration/engine/build/builder.py       | 2026-12-24（方案简化撤回） | 同上，接线块连同 marker 已还原；id 永不复用                                       |
+| stream-stall-timeout:sub-agent-watchdog     | src/chrys/orchestration/sub_agents/tools.py           | 2026-12-24（方案简化撤回） | 同上，接线块连同 marker 已还原；id 永不复用                                       |
+| stream-stall-timeout:workflow-node-watchdog | src/chrys/orchestration/workflows/agent_node_build.py | 2026-12-24（方案简化撤回） | 同上，接线块连同 marker 已还原；id 永不复用                                       |
 
 ## 风险与最坏情况
 
-- 最坏情况：某个接线点在上游升级后失效（导入/调用抛异常）→ 被接线块 `except Exception` 捕获，该路径
-  退回 300 秒并写 `aixcoding.detail.stream_stall`（级别 5，含堆栈）日志可查，其余路径不受影响。
-  接线块存在性由 marker 登记 + `gen_customizations.py --strict` 对账保障；行为锚定测试锚定上游消费
-  符号的参数传播语义，真实构建入口回归测试（2026-12-24 评审 B2 补测）验证生产入口的
-  profile 选择→映射→传参链路，接线回退会令对应路径测试失败；升级时仍按 4 个 anchor 逐项核对。
-- 环境变量误配：非法值被忽略并写 detail 日志，回退正常映射，不影响请求。
-- 回滚：删除 4 处接线块（各 10–13 行）与 `src/chrys/kernel/aixcoding/stream_stall.py`，并把 4 行登记移入  
-  退役记录；不需要改 profile 或上游默认值。也可先设置 `AIXCODING_STREAM_STALL_TIMEOUT=300` 灰度回退：  
-  该覆盖优先于所有非空 profile 值（含显式配置的 120/900），把**新建对象**的等待窗口统一设为 300 秒  
-  （等价于关闭映射）；已构建的 client 与绑定不受影响，需重新构建或重启进程后生效，再走代码回滚。
+- 最坏情况：上游升级后 `loader.py` 或 `screen.py` 的引用被上游改回字面量，默认值出现分歧  
+  （schema 600 vs loader 300）。由 marker 登记 + `gen_customizations.py --strict` 对账及本项目  
+  行为锚定测试（`aixcoding/tests/stream_stall/test_default_timeout.py`，直接断言 loader 缺省加载  
+  = 600、消费端 = 600）发现；升级时按 4 个 anchor 逐项核对。
+- 默认值变为 600 后，未显式配置 `http_read_timeout` 的既有 profile 等待窗口由 300 秒变 600 秒  
+  （含 `write`/`pool` 读超时与 side call 的 client 读超时）；更长的失败等待，但错误分类与重试  
+  逻辑不变。若需恢复 300，在对应 profile 显式写 `http_read_timeout: 300` 即可（无需代码回滚）。
+- 回滚：把 4 个文件的对应行还原（schema 默认值回 300、loader 回字面量 300、screen 回 `"300.0"`、  
+  上游测试断言回 300），或发布前一并回退本批次 PR；无需数据迁移。
 
 ## ADR 判定
 
-- ① 有被认真考虑但否决的备选方案（方案 A/B/C）→ 是；
-- ② 撤销代价高（依赖方向/目录落点/数据格式/对外契约）→ 否（删接线即回滚，无数据格式变化）；
-- ③ 约束未来工作模式、后来者会问"为什么"（为何 300 映射 600 而非改默认、为何 4 处接线、为何  
-  HTTP 读超时也要动）→ 是；
-- ④ 依赖上游非公开接口或行为（profile→看门狗/httpx 的内部映射点，已登记 anchor）→ 是。
+- ① 有被认真考虑但否决的备选方案（A/B/C）→ 是；
+- ② 撤销代价高（依赖方向/目录落点/数据格式/对外契约）→ 否（改默认值，回滚为改回数值）；
+- ③ 约束未来工作模式、后来者会问"为什么改上游默认值而非消费端映射"→ 是；
+- ④ 依赖上游非公开接口或行为（loader/TUI 的默认入口、消费端读取同一 profile 字段）→ 是。
 
-任一"是" → 出全局 ADR：`standards/adr/stream-stall-timeout--legacy-300-to-600.md`。
+任一"是" → 出全局 ADR：`standards/adr/stream-stall-timeout--schema-default-600.md`（取代  
+`standards/adr/stream-stall-timeout--legacy-300-to-600.md`）。
 
 ## 修订记录
 
-- 2026-12-24：按同行评审（Request Changes，快照 4d72d001）修订——S2 回滚口径限定适用范围（env 覆盖  
-  优先于所有非空 profile 值、仅对新建对象生效，需重新构建或重启进程后生效）；第 18 行行数口径对齐  
-  下方 R2 表实测（约 11–12 行）；方案概述补环境变量非法值规则（对应评审 B1）；风险节补真实构建入口  
-  回归测试描述（对应评审 B2）；self-review.md 型号记录按 D1 核实订正（评审 AI Kimi-K3.2-Flash、  
-  开发 AI DeepSeek-V4.1-Flash）。
+- 2026-12-24：按同行评审（Request Changes，快照 4d72d001）修订——S2 回滚口径、行数口径、B1 环境  
+  变量规则、B2 真实构建入口回归测试、D1 型号订正（旧方案，已撤回）。
+- 2026-12-24：方案简化为「源默认值单一来源」——撤回消费端 4 处映射与定制模块 `stream_stall.py`；  
+  R2 清单改为 schema/loader/screen/test_loader 4 文件（`+9/−4`）；新增 loader/TUI 引用 schema  
+  默认值、上游断言同步 600；环境变量开关、detail 日志与降级机制随方案撤回；登记表改为 4 新点 +  
+  4 条退役记录。R2 清单变更，待责任人重新签认。

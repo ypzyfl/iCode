@@ -253,7 +253,8 @@ def _parse_profile(path: Path, text: str) -> ModelProfile:
             base_url=data.get("base_url", ""),
             api_key=data.get("api_key", ""),
             http_connect_timeout=_coerce_float(data, "http_connect_timeout", 10.0, path),
-            http_read_timeout=_coerce_float(data, "http_read_timeout", 300.0, path),
+            # AIxCoding stream-stall-timeout: follow the dataclass default instead of a second literal
+            http_read_timeout=_coerce_float(data, "http_read_timeout", ModelProfile.http_read_timeout, path),
             http_max_retries=_coerce_int(data, "http_max_retries", 2, path),
             verify_ssl=coerce_bool(data.get("verify_ssl"), default=True),
             bypass_proxy=coerce_bool(data.get("bypass_proxy"), default=False),
