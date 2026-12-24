@@ -32,7 +32,7 @@ In the TUI, you can observe the following changes:
 
 Compacted historical turns remain in the session, including those the archive index lists. The agent can list them page by page, find them by turn number, and look up specific information from them when needed, without adding the entire conversation back to the current context.
 
-Compaction reduces context usage, but summaries cannot guarantee that every original detail is preserved. Put project rules that must be retained over time without omissions in [memory files](./memory.md), and write important work results to files in the working directory instead of leaving them only in the conversation.
+Compaction reduces context usage, but summaries cannot guarantee that every original detail is preserved. Put project rules that must be retained over time without omissions in [memory files](./memory.md)(see “Configure memory”), and write important work results to files in the working directory instead of leaving them only in the conversation.
 
 ## 2. Adjust compaction settings
 

@@ -1,6 +1,6 @@
 # 主题文件参考
 
-AIxCoding-CLI 支持通过主题文件自定义终端用户界面（Terminal User Interface，TUI）的外观。本页介绍主题文件的格式、常用配色字段和加载规则。通过界面修改并保存主题，请参阅[自定义主题](../guides/configuration/themes.md#自定义主题)。
+AIxCoding-CLI 支持通过主题文件自定义终端用户界面（Terminal User Interface，TUI）的外观。本页介绍主题文件的格式、常用配色字段和加载规则。
 
 ## 1. 文件位置与命名
 
