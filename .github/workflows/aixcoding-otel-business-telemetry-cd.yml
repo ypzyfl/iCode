@@ -11,19 +11,29 @@ on:
         type: string
         default: main_aixcoding_cli
       platform:
-        description: 'Platform to build'
+        description: '构建目标平台或单个安装包（默认：all）'
         type: choice
         default: all
         options:
           - all
-          - windows
-          - macos
           - linux
-      adapter_ref:
-        description: 'Immutable telemetry adapter commit (40-character SHA)'
+          - macos
+          - windows
+          - linux-x86_64
+          - linux-aarch64
+          - macos-aarch64
+          - macos-x86_64
+          - windows-x86_64
+          - windows-aarch64
+      adapter_release:
+        description: '埋点伴随包 Release 标签（如 v0.1.0a8）'
         type: string
         required: true
-        default: 'ebe9895ff8573d9ef74b8923ef511cbbf33e60e7'
+        default: 'v0.1.0a8'
+      skip_ci:
+        description: '跳过前置宿主 CI（仅在目标宿主提交已验证过、只需快速编译与真机 smoke 时勾选）'
+        type: boolean
+        default: false
 
 concurrency:
   group: otel-business-telemetry-cd-${{ inputs.ref || github.ref }}-${{ github.workflow }}
@@ -45,7 +55,33 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
+      ci_platform: ${{ steps.select-targets.outputs.ci_platform }}
     steps:
+      - id: select-targets
+        name: Validate selected target and derive CI platform
+        shell: bash
+        env:
+          TARGET_SELECTION: ${{ inputs.platform || 'all' }}
+        run: |
+          case "$TARGET_SELECTION" in
+            all)
+              ci_platform="all"
+              ;;
+            linux|linux-x86_64|linux-aarch64)
+              ci_platform="linux"
+              ;;
+            macos|macos-aarch64|macos-x86_64)
+              ci_platform="macos"
+              ;;
+            windows|windows-x86_64|windows-aarch64)
+              ci_platform="windows"
+              ;;
+            *)
+              echo "::error::Unsupported platform target: ${TARGET_SELECTION}"
+              exit 1
+              ;;
+          esac
+          echo "ci_platform=${ci_platform}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
@@ -54,74 +90,74 @@ jobs:
         shell: bash
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  # The companion is a private build input. Native builds remain in this repository.
+  # The companion is a versioned private release input. Native builds remain here.
   telemetry-wheel:
-    name: Build pinned telemetry companion
+    name: Fetch and verify pinned telemetry release
     runs-on: ubuntu-latest
     steps:
-      - name: Validate private input and immutable revision
-        shell: bash
-        env:
-          ADAPTER_TOKEN: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
-          ADAPTER_REF: ${{ inputs.adapter_ref }}
-        run: |
-          if [ -z "$ADAPTER_TOKEN" ]; then
-            echo "::error::Configure TELEMETRY_ADAPTER_READ_TOKEN with Contents:read on MEDADA/aixcoding-telemetry-adapter. This repository's GITHUB_TOKEN cannot read that private repository."
-            exit 1
-          fi
-          if [[ ! "$ADAPTER_REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::adapter_ref must be an immutable 40-character commit SHA"
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: MEDADA/aixcoding-telemetry-adapter
-          ref: ${{ inputs.adapter_ref }}
-          token: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
           persist-credentials: false
-          path: telemetry-source
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           version: "0.13.7"
           enable-cache: true
-      - name: Build wheel and preparation tools only
+      - name: Validate private release inputs
         shell: bash
         env:
-          ADAPTER_REF: ${{ inputs.adapter_ref }}
+          ADAPTER_TOKEN: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
         run: |
-          uv run --no-project --python 3.14.10 python telemetry-source/build_wheel.py
-          mkdir telemetry-dist
-          cp telemetry-source/dist/*.whl telemetry-dist/
-          cp telemetry-source/tools/prepare_distribution.py telemetry-source/tools/build_embedded_binary.py telemetry-source/tools/smoke_embedded_binary.py telemetry-dist/
-          uv run --no-project --python 3.14.10 python - <<'PYCODE'
-          import hashlib, json, os
-          from pathlib import Path
-          root = Path('telemetry-dist')
-          wheels = list(root.glob('*.whl'))
-          if len(wheels) != 1:
-              raise SystemExit('Expected exactly one companion wheel')
-          files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()}
-          (root / 'SHA256SUMS.txt').write_text(''.join(f'{digest}  {name}\n' for name, digest in sorted(files.items())), encoding='utf-8')
-          (root / 'provenance.json').write_text(json.dumps({'repository': 'MEDADA/aixcoding-telemetry-adapter', 'commit': os.environ['ADAPTER_REF'], 'files': files}, indent=2) + '\n', encoding='utf-8')
-          PYCODE
+          if [ -z "$ADAPTER_TOKEN" ]; then
+            echo "::error::Configure TELEMETRY_ADAPTER_READ_TOKEN with Contents:read on MEDADA/aixcoding-telemetry-adapter."
+            exit 1
+          fi
+          if [[ ! "$ADAPTER_RELEASE" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
+            echo "::error::Select a versioned adapter release (e.g. v0.1.0a8)."
+            exit 1
+          fi
+      - name: Download and verify release manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
+        run: |
+          gh release download "$ADAPTER_RELEASE" --repo MEDADA/aixcoding-telemetry-adapter \
+            --pattern release-manifest.json --dir telemetry-dist
+          uv run --no-project --python 3.14.10 python aixcoding/tools/prepare_telemetry_release.py \
+            --directory telemetry-dist --tag "$ADAPTER_RELEASE" --manifest-only
+      - name: Download verified assets and unpack integration tools
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
+        run: |
+          gh release download "$ADAPTER_RELEASE" --repo MEDADA/aixcoding-telemetry-adapter \
+            --pattern 'aixcoding*' --pattern verification.json --pattern SHA256SUMS.txt --dir telemetry-dist
+          uv run --no-project --python 3.14.10 python aixcoding/tools/prepare_telemetry_release.py \
+            --directory telemetry-dist --tag "$ADAPTER_RELEASE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: telemetry-wheel
           path: telemetry-dist/
           if-no-files-found: error
-          retention-days: 1
+          # Preserve validated inputs across queued builds and later failed-job reruns.
+          retention-days: 14
 
   # ── Run CI checks first ─────────────────────────────────────────────
   ci:
+    if: ${{ !inputs.skip_ci }}
     needs: [telemetry-wheel, resolve-source]
     uses: ./.github/workflows/ci.yml
     with:
       build_ref: ${{ needs.resolve-source.outputs.sha }}
+      platform: ${{ needs.resolve-source.outputs.ci_platform }}
 
   # ── Build Python wheel ──────────────────────────────────────────────
   build-wheel:
     name: Build wheel
-    needs: [ci, resolve-source]
+    needs: [telemetry-wheel, ci, resolve-source]
+    if: ${{ !failure() && !cancelled() && needs.telemetry-wheel.result == 'success' && needs.resolve-source.result == 'success' && (needs.ci.result == 'success' || (inputs.skip_ci && needs.ci.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,35 +200,52 @@ jobs:
           name: wheel
           path: dist/*.whl
 
-  # ── Compute build matrix (filter by platform input) ─────────────────
+  # ── Compute build matrix (filter by platform choice) ────────────────
   compute-matrix:
     name: Compute build matrix
     runs-on: ubuntu-latest
     needs: build-wheel
     outputs:
       matrix: ${{ steps.filter.outputs.matrix }}
+      expected_count: ${{ steps.filter.outputs.expected_count }}
     steps:
       - id: filter
         shell: bash
+        env:
+          TARGET_SELECTION: ${{ inputs.platform || 'all' }}
         run: |
-          platform="${{ inputs.platform || 'all' }}"
           # The macOS x86_64 leg runs on a native Intel runner rather than
           # cross-compiling from arm64: the offline flavor has to pip-install
           # (and occasionally compile) x86_64 wheels for the bundled interpreter.
           # Windows on Arm builds natively on windows-11-arm for the same reason.
           # Inherited CD release command naming
           all_targets='[
-            {"target":"x86_64-unknown-linux-musl","os":"ubuntu-latest","artifact":"aixcoding-cli-linux-x86_64","platform":"linux"},
-            {"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm","artifact":"aixcoding-cli-linux-aarch64","platform":"linux","glibc_floor":"2.18"},
-            {"target":"aarch64-apple-darwin","os":"macos-latest","artifact":"aixcoding-cli-macos-aarch64","platform":"macos"},
-            {"target":"x86_64-apple-darwin","os":"macos-15-intel","artifact":"aixcoding-cli-macos-x86_64","platform":"macos"},
-            {"target":"x86_64-pc-windows-msvc","os":"windows-latest","artifact":"aixcoding-cli-windows-x86_64.exe","platform":"windows"},
-            {"target":"aarch64-pc-windows-msvc","os":"windows-11-arm","artifact":"aixcoding-cli-windows-aarch64.exe","platform":"windows"}
+            {"key":"linux-x86_64","target":"x86_64-unknown-linux-musl","os":"ubuntu-latest","artifact":"aixcoding-cli-linux-x86_64","platform":"linux"},
+            {"key":"linux-aarch64","target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm","artifact":"aixcoding-cli-linux-aarch64","platform":"linux","glibc_floor":"2.18"},
+            {"key":"macos-aarch64","target":"aarch64-apple-darwin","os":"macos-latest","artifact":"aixcoding-cli-macos-aarch64","platform":"macos"},
+            {"key":"macos-x86_64","target":"x86_64-apple-darwin","os":"macos-15-intel","artifact":"aixcoding-cli-macos-x86_64","platform":"macos"},
+            {"key":"windows-x86_64","target":"x86_64-pc-windows-msvc","os":"windows-latest","artifact":"aixcoding-cli-windows-x86_64.exe","platform":"windows"},
+            {"key":"windows-aarch64","target":"aarch64-pc-windows-msvc","os":"windows-11-arm","artifact":"aixcoding-cli-windows-aarch64.exe","platform":"windows"}
           ]'
-          if [ "$platform" = "all" ]; then
-            filtered="$all_targets"
-          else
-            filtered=$(echo "$all_targets" | jq -c "[.[] | select(.platform == \"$platform\")]")
+          case "$TARGET_SELECTION" in
+            all)
+              filtered=$(echo "$all_targets" | jq -c '[.[] | del(.key)]')
+              ;;
+            linux|macos|windows)
+              filtered=$(echo "$all_targets" | jq -c --arg p "$TARGET_SELECTION" '[.[] | select(.platform == $p) | del(.key)]')
+              ;;
+            linux-x86_64|linux-aarch64|macos-aarch64|macos-x86_64|windows-x86_64|windows-aarch64)
+              filtered=$(echo "$all_targets" | jq -c --arg k "$TARGET_SELECTION" '[.[] | select(.key == $k) | del(.key)]')
+              ;;
+            *)
+              echo "::error::Unsupported platform target: ${TARGET_SELECTION}"
+              exit 1
+              ;;
+          esac
+          expected_count=$(echo "$filtered" | jq -r 'length')
+          if [ "$expected_count" -eq 0 ]; then
+            echo "::error::No build targets matched selection: ${TARGET_SELECTION}"
+            exit 1
           fi
           targets=$(echo "$filtered" | jq -c '[.[].target]')
           # "offline" bundles every dependency into the binary. The "pip" and
@@ -201,6 +254,7 @@ jobs:
           matrix=$(jq -nc --argjson targets "$targets" --argjson include "$filtered" \
             '{"installer":["offline"],"target":$targets,"include":$include}')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "expected_count=$expected_count" >> "$GITHUB_OUTPUT"
 
   # ── Build PyApp binaries (6 platforms × 1 flavor = 6 jobs) ──────────
   build-binaries:
@@ -606,19 +660,31 @@ jobs:
   # Build-only delivery: publishing remains an explicit later decision.
   collect-telemetry-assets:
     name: Collect telemetry binary resource packages
-    needs: [build-wheel, build-binaries]
+    needs: [build-wheel, compute-matrix, build-binaries]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
       - name: Collect already verified resource packages and evidence
+        env:
+          EXPECTED_PACKAGE_COUNT: ${{ needs.compute-matrix.outputs.expected_count }}
         run: |
           mkdir release
+          collected_count=0
           for dir in artifacts/aixcoding-cli-*/; do
             [ -d "$dir" ] || continue
             cp "$dir"/* release/
+            collected_count=$((collected_count + 1))
           done
+          if [ "$collected_count" -eq 0 ]; then
+            echo "::error::No binary package artifacts found to collect."
+            exit 1
+          fi
+          if [ -n "${EXPECTED_PACKAGE_COUNT:-}" ] && [ "$collected_count" -ne "$EXPECTED_PACKAGE_COUNT" ]; then
+            echo "::error::Expected ${EXPECTED_PACKAGE_COUNT} binary package(s), collected ${collected_count}."
+            exit 1
+          fi
           cp artifacts/telemetry-wheel/provenance.json release/telemetry-provenance.json
           cd release && sha256sum * > SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -627,3 +693,5 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: 14
+
+

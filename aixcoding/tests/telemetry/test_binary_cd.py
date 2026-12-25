@@ -108,3 +108,162 @@ def test_resource_package_preserves_binary_and_build_facts(tmp_path, platform, c
         assert marked_name[:1] in {" ", "*"}, repr(line)
         filename = marked_name[1:]
         assert hashlib.sha256((delivered / filename).read_bytes()).hexdigest() == checksum
+
+
+_PLATFORM_CHOICE_OPTIONS = [
+    "all",
+    "linux",
+    "macos",
+    "windows",
+    "linux-x86_64",
+    "linux-aarch64",
+    "macos-aarch64",
+    "macos-x86_64",
+    "windows-x86_64",
+    "windows-aarch64",
+]
+
+
+def _bash_executable() -> str:
+    if os.name != "nt":
+        return "bash"
+    git = shutil.which("git")
+    assert git is not None, "Git for Windows is required by the workflow scripts"
+    bash = str(Path(git).resolve().parents[1] / "bin/bash.exe")
+    assert Path(bash).is_file(), "Use Git Bash explicitly, avoiding the Windows WSL launcher"
+    return bash
+
+
+def _parse_github_output(path: Path) -> dict[str, str]:
+    outputs: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            outputs[key] = value
+    return outputs
+
+
+def test_workflow_dispatch_inputs_use_single_platform_choice():
+    data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    inputs = data["on"]["workflow_dispatch"]["inputs"]
+    assert len(inputs) <= 10, f"GitHub Actions allows at most 10 workflow_dispatch inputs, got {len(inputs)}"
+    assert "adapter_manifest_sha256" not in inputs
+    assert "adapter_release" in inputs
+    spec = inputs["platform"]
+    assert spec["type"] == "choice"
+    assert spec["default"] == "all"
+    assert spec["options"] == _PLATFORM_CHOICE_OPTIONS
+
+
+@pytest.mark.parametrize(
+    ("selection", "expected_ci_platform", "expected_targets"),
+    [
+        (
+            "all",
+            "all",
+            [
+                "x86_64-unknown-linux-musl",
+                "aarch64-unknown-linux-musl",
+                "aarch64-apple-darwin",
+                "x86_64-apple-darwin",
+                "x86_64-pc-windows-msvc",
+                "aarch64-pc-windows-msvc",
+            ],
+        ),
+        (
+            "linux",
+            "linux",
+            ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"],
+        ),
+        (
+            "macos",
+            "macos",
+            ["aarch64-apple-darwin", "x86_64-apple-darwin"],
+        ),
+        (
+            "windows",
+            "windows",
+            ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"],
+        ),
+        ("linux-x86_64", "linux", ["x86_64-unknown-linux-musl"]),
+        ("linux-aarch64", "linux", ["aarch64-unknown-linux-musl"]),
+        ("macos-aarch64", "macos", ["aarch64-apple-darwin"]),
+        ("macos-x86_64", "macos", ["x86_64-apple-darwin"]),
+        ("windows-x86_64", "windows", ["x86_64-pc-windows-msvc"]),
+        ("windows-aarch64", "windows", ["aarch64-pc-windows-msvc"]),
+    ],
+)
+def test_platform_choice_derives_ci_platform_and_matrix(tmp_path, selection, expected_ci_platform, expected_targets):
+    data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    select_step = next(step for step in data["jobs"]["resolve-source"]["steps"] if step.get("id") == "select-targets")
+    filter_step = next(step for step in data["jobs"]["compute-matrix"]["steps"] if step.get("id") == "filter")
+    env = {**os.environ, "TARGET_SELECTION": selection}
+    bash = _bash_executable()
+
+    select_out = tmp_path / "select.out"
+    res_select = subprocess.run(
+        [bash, "-e", "-o", "pipefail", "-c", select_step["run"]],
+        env={**env, "GITHUB_OUTPUT": str(select_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_select.returncode == 0, res_select.stderr + res_select.stdout
+    assert _parse_github_output(select_out)["ci_platform"] == expected_ci_platform
+
+    if shutil.which("jq") is None:
+        pytest.skip("jq is required to run compute-matrix filter script")
+    filter_out = tmp_path / "filter.out"
+    res_filter = subprocess.run(
+        [bash, "-e", "-o", "pipefail", "-c", filter_step["run"]],
+        env={**env, "GITHUB_OUTPUT": str(filter_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_filter.returncode == 0, res_filter.stderr + res_filter.stdout
+    outputs = _parse_github_output(filter_out)
+    matrix = json.loads(outputs["matrix"])
+    assert matrix["target"] == expected_targets
+    assert [item["target"] for item in matrix["include"]] == expected_targets
+    assert all("key" not in item for item in matrix["include"])
+    assert int(outputs["expected_count"]) == len(expected_targets)
+
+
+def test_platform_choice_rejects_unknown_value(tmp_path):
+    data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    select_step = next(step for step in data["jobs"]["resolve-source"]["steps"] if step.get("id") == "select-targets")
+    filter_step = next(step for step in data["jobs"]["compute-matrix"]["steps"] if step.get("id") == "filter")
+    env = {**os.environ, "TARGET_SELECTION": "solaris-sparc", "GITHUB_OUTPUT": str(tmp_path / "out")}
+    bash = _bash_executable()
+    for step in (select_step, filter_step):
+        result = subprocess.run(
+            [bash, "-e", "-o", "pipefail", "-c", step["run"]],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode != 0
+        assert "Unsupported platform target: solaris-sparc" in result.stdout
+
+
+def test_collector_enforces_expected_package_count(tmp_path):
+    data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    collector = data["jobs"]["collect-telemetry-assets"]["steps"][1]["run"]
+    (tmp_path / "artifacts/aixcoding-cli-linux-x86_64-offline").mkdir(parents=True)
+    (tmp_path / "artifacts/aixcoding-cli-linux-x86_64-offline/pkg.tar.gz").write_bytes(b"pkg")
+    (tmp_path / "artifacts/telemetry-wheel").mkdir(parents=True)
+    (tmp_path / "artifacts/telemetry-wheel/provenance.json").write_text("{}", encoding="utf-8")
+    bash = _bash_executable()
+
+    mismatch = subprocess.run(
+        [bash, "-e", "-o", "pipefail", "-c", collector],
+        cwd=tmp_path,
+        env={**os.environ, "EXPECTED_PACKAGE_COUNT": "2"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert mismatch.returncode != 0
+    assert "Expected 2 binary package(s), collected 1." in mismatch.stdout

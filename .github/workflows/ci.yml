@@ -9,6 +9,10 @@ on:
         description: 'Release ref to validate; empty uses the triggering ref'
         type: string
         default: ''
+      platform:
+        description: 'Platform scope to test (all, linux, macos, windows); empty runs all'
+        type: string
+        default: 'all'
 
 concurrency:
   group: ci-${{ inputs.build_ref || github.ref }}-${{ github.workflow }}
@@ -40,6 +44,7 @@ jobs:
 
   test_linux:
     name: Unix shard (${{ matrix.label }})
+    if: (inputs.platform || 'all') == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -141,6 +146,7 @@ jobs:
 
   test_macos:
     name: Unix shard (${{ matrix.label }})
+    if: (inputs.platform || 'all') == 'all' || inputs.platform == 'macos'
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -229,6 +235,7 @@ jobs:
 
   test_windows:
     name: Windows shard (${{ matrix.label }})
+    if: (inputs.platform || 'all') == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -369,7 +376,7 @@ jobs:
 
   test_linux_gate:
     name: Test (linux)
-    if: always()
+    if: always() && ((inputs.platform || 'all') == 'all' || inputs.platform == 'linux')
     needs: [test_linux, architecture]
     runs-on: ubuntu-slim
     steps:
@@ -383,7 +390,7 @@ jobs:
 
   test_macos_gate:
     name: Test (macos)
-    if: always()
+    if: always() && ((inputs.platform || 'all') == 'all' || inputs.platform == 'macos')
     needs: [test_macos, architecture]
     runs-on: ubuntu-slim
     steps:
@@ -397,7 +404,7 @@ jobs:
 
   test_windows_gate:
     name: Test (windows)
-    if: always()
+    if: always() && ((inputs.platform || 'all') == 'all' || inputs.platform == 'windows')
     needs: [test_windows, architecture]
     runs-on: ubuntu-slim
     steps:
@@ -448,17 +455,13 @@ jobs:
 
   wheel_install:
     name: Install wheel (${{ matrix.label }})
+    if: (inputs.platform || 'all') != 'linux'
     needs: build
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # macOS builds one dependency from source during the install.
-          - label: macos
-            os: macos-latest
-          - label: windows
-            os: windows-latest
+        include: ${{ fromJSON((inputs.platform || 'all') == 'macos' && '[{"label":"macos","os":"macos-latest"}]' || (inputs.platform || 'all') == 'windows' && '[{"label":"windows","os":"windows-latest"}]' || '[{"label":"macos","os":"macos-latest"},{"label":"windows","os":"windows-latest"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
