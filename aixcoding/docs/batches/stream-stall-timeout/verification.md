@@ -435,3 +435,14 @@ uv run python aixcoding/tools/gen_customizations.py --strict
 结果：`check_docs: OK`（42 ADR / 66 design / 65 self-review，exit 0）；gen_customizations →
 `check OK — 168 registration row(s) / 255 marker(s) across 30 design(s), 31 retired id(s), 0 warning(s)`。
 未改代码与测试，R2 清单不变。
+
+第三轮同行评审文档复核（2026-12-25，纯文档：design.md 波及面对比与 ADR 630 已知波及面「4 处看门狗」订正为 4 处接线
+= clients.py 的 read + 3 个看门狗构造点，design 修订记录追加；未改代码、测试与 R2 清单）：
+
+```
+uv run python aixcoding/tools/check_docs.py --closure
+uv run python aixcoding/tools/gen_customizations.py --strict
+```
+
+结果：`check_docs: OK`（42 ADR / 66 design / 65 self-review，exit 0）；gen_customizations →
+`check OK — 168 registration row(s) / 255 marker(s) across 30 design(s), 31 retired id(s), 0 warning(s)`。

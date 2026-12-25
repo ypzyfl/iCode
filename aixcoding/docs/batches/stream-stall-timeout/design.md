@@ -35,9 +35,10 @@ ModelProfile.http_read_timeout = 630.0          ← 唯一默认值（schema.py�
 `timeout` 参数、`features/buddy`、`session_title`）都直接读 `profile.http_read_timeout`，默认值变化  
 自动生效，无需任何消费端接线（这是与已撤回方案的核心区别）。
 
-默认值的波及面**大于**已撤回的旧方案（旧方案只把 `clients.py` 的 `httpx.Timeout.read` 300→600、并
-在 4 处看门狗映射，`write`/`pool` 与直接读取 profile 字段的流式辅助等待保持原值 300；本版从默认值
-源头改动，所有读取 `profile.http_read_timeout` 的消费端都随之 300→630）：
+默认值的波及面**大于**已撤回的旧方案（旧方案只在 4 处接线：`clients.py` 的 `httpx.Timeout.read`
+300→600 + 3 个看门狗构造点 `builder.py`/`tools.py`/`agent_node_build.py` 映射，`write`/`pool` 与
+直接读取 profile 字段的流式辅助等待保持原值 300；本版从默认值源头改动，所有读取
+`profile.http_read_timeout` 的消费端都随之 300→630）：
 
 - HTTP 客户端（`clients.py`）：`httpx.Timeout` 的 `read`/`write`/`pool` 都取 `http_read_timeout`，
   三者一并 300→630；`connect` 取 `http_connect_timeout`（10 秒），不变。
@@ -145,3 +146,5 @@ R1 自查（必答）：业务语义只有"默认值 630"一条，无法外置�
   与旧方案相同"不准确，改为逐项列出 `read`/`write`/`pool`、看门狗与直接读取 profile 字段的辅助等待
   （审批、标题、上下文、`side_question`、`buddy`）一并 300→630；R2 清单未变，设计正文更正按 R10
   不触发重签。S1（TUI 清空后占位显示 300）责任人 2026-12-25 明确不修。
+- 2026-12-25：复核措辞订正——旧方案接线数为 4 处接线（`clients.py` 的 `read` 映射 + 3 个看门狗构造点
+  `builder.py`/`tools.py`/`agent_node_build.py`），此前误写为「4 处看门狗」；R2 清单未变，不触发重签。

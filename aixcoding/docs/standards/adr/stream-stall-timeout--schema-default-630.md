@@ -63,8 +63,9 @@ TUI 表单 `screen.py` 的 `or "300.0"` 兜底。只改一处无法让所有默�
   忽略 `timeout` 参数（`one_shot.py:82-83`），非流式 side call 的唯一超时兜底也随 client `read` 超时
   一并 300→630；直接使用 `profile.http_read_timeout` 的辅助等待（审批 judge、会话标题、上下文压缩/
   管理、`side_question`、`features/buddy` 回复）同样 300→630。  
-  **与已撤回旧方案的差异**：旧方案只把 `clients.py` 的 `read` 映射为 600 并抬 4 处看门狗，`write`/
-  `pool` 与流式辅助等待保持 profile 原值 300；本版从默认值源头改动，上述所有消费端一并 300→630，
+  **与已撤回旧方案的差异**：旧方案只在 4 处接线（`clients.py` 的 `read` 映射为 600 + 3 个看门狗
+  构造点 `builder.py`/`tools.py`/`agent_node_build.py`），`write`/`pool` 与流式辅助等待保持
+  profile 原值 300；本版从默认值源头改动，上述所有消费端一并 300→630，
   波及面大于旧方案。该波及面已写入 requirements/design 并接受。
 
 ## 后果
