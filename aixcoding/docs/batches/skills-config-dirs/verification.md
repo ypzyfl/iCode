@@ -126,3 +126,21 @@ verify 套件说明（环境噪声，非本批回归）：
 | `grep -rnE "guides/extensions/skills\|reference/settings\.md" tests/ aixcoding/tests/` | 无命中（没有测试读取这 4 个手册页，撤回不影响测试） |
 
 - 2026-12-25 重签后复跑：责任人重签 `design.md` / `self-review.md` / ADR 后，`check_docs.py --closure` → `check_docs: OK`（41 ADR / 65 design / 64 self-review；exit 0）；`gen_customizations.py --strict` → `check OK — 171 registration row(s) / 258 marker(s) across 30 design(s), 27 retired id(s), 0 warning(s)`（exit 0），本批 7 行登记全命中。
+
+## 2026-12-25 第 3 轮 PR 评审处置验证（test-plan 校正）
+
+### 修复摘要
+
+- **P3 test-plan.md**：修正 5 处上游测试路径漂移（评审点名第 10/17/20/31/33 行）为定制测试实际路径与用例名 `aixcoding/tests/tui/test_skills_config_panel.py`；另修正评审未点名的 2 处接线测试名漂移（第 34/35 行引用的 `test_config_actions_forward_only_registered_workspace_folders` 已在第 4 轮 ACP 边界修复中更名为 `test_config_actions_forward_split_workspace_roots`）——改名前实读测试文件核对全部引用：workdir_gate 参数化含 `None`，分组接线三态 id 为 `unspecified` / `registered-additional` / `registered-single-root`；类型列"上游面板回归"改"定制面板回归"；异常与降级路径表补入 ACP 工作区边界回归（`test_acp_workspace_boundary.py` 2 例）与分组接线三态行。
+- **design.md / ADR 不改**（责任人 2026-12-25 决定）：L42 范围注与 L60 R2 表竖线表述维持现状，R2 对账通过；L60 按评审建议留待下次维护。
+- **P2 手册例外记录**：已闭环（self-review 2026-12-25 第 3 轮处置节）——手册同步 PR 尚未创建（open PR 仅 #197/#192/#169/#150），预计一周内交付（责任人 2026-12-25 确认）；例外声明与交付时点已落 self-review 追加记录，PR 号落地后补记关联，合并验收时核对实际发布的手册内容。
+
+### 门禁（docs-only 改动，无代码/测试/上游文件变化）
+
+| 命令 | 结果 |
+| --- | --- |
+| `uv run --no-sync python aixcoding/tools/check_docs.py --closure` | `check_docs: OK`（41 ADR / 65 design / 64 self-review；exit 0） |
+| `uv run --no-sync python aixcoding/tools/gen_customizations.py --strict` | `check OK — 171 registration row(s) / 258 marker(s) across 30 design(s), 27 retired id(s), 0 warning(s)`（exit 0） |
+| `uv run --no-sync python aixcoding/tools/check_docs.py --closure`（self-review 追加后复跑） | `check_docs: OK`（41 ADR / 65 design / 64 self-review；exit 0） |
+
+- CI 说明：Windows TUI 分片 1 例失败（`test_workspace_remove_folder_completion_removes_only_the_reference_folder[empty-argument]`）本地 PR 版/目标版单跑均通过，与评审结论一致判为高负载时序抖动（同类先例见 2026-12-22 verify 套件说明）；随本批下次推送复跑确认。macOS 三项取消为资源不足，恢复后 re-run。

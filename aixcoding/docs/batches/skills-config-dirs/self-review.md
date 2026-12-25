@@ -74,3 +74,12 @@
   - `design.md` R2 表删除 docs 行、定制点登记表删除 4 个 docs 登记行（登记回到 7 行）；ADR 后果一节同步。design.md 与 ADR 为签认文档，正文有变，**待责任人重签**。
 - 本轮验证：见 `verification.md` 末节（撤回上游 docs 改动验证）。
 - 2026-12-25：责任人已重签 `design.md`、`self-review.md` 与 ADR（确认日期 2026-12-25），上一条“待责任人重签”自此关闭。
+
+## 2026-12-25 第 3 轮 PR 评审处置（追加记录）
+
+- 评审来源：第 3 轮独立评审报告（建议暂缓合并：P2 手册同步证据缺口 + P3 批次文档校正 + CI 复核；无新增运行时缺陷）；本记录为追加，不触发记录档重签。
+- 处置：
+  - P3 test-plan.md：修正评审点名的 5 处上游测试路径漂移（第 10/17/20/31/33 行）为定制测试实际路径与用例名；另修正评审未点名的 2 处接线测试名漂移（第 34/35 行引用的 `test_config_actions_forward_only_registered_workspace_folders` 已于第 4 轮更名为 `test_config_actions_forward_split_workspace_roots`，改名前实读测试文件核对参数化取值与三态 id）；覆盖矩阵类型列改“定制面板回归”；异常与降级路径表补入 ACP 工作区边界回归与分组接线三态行。design.md L60 R2 表竖线表述按评审建议留待下次维护（当前对账通过），本轮 design / ADR 不改（责任人 2026-12-25 决定）。
+  - P2 手册例外记录（评审要求的例外声明 + 关联 PR + 交付时点）：维持 2026-12-25 责任人决定——4 页手册（`docs/{en,zh-Hans}/guides/extensions/skills.md`、`docs/{en,zh-Hans}/reference/settings.md`）中引用已删勾选框的操作说明由手册负责人在其手册 PR 同步，本批对“用户可见变更同批更新文档”按此例外执行；截至 2026-12-25 手册 PR 尚未创建（GitHub open PR 已核：仅 #197/#192/#169/#150），预计一周内交付（责任人 2026-12-25 确认，具体以手册 PR 落地为准），PR 号落地后在本记录补记关联；合并验收时核对实际发布的手册内容。
+  - CI：Windows TUI 分片 1 例失败（`test_workspace_remove_folder_completion_removes_only_the_reference_folder[empty-argument]`）本地 PR 版 / 目标版单跑均通过，判为高负载时序抖动（同类先例见 2026-12-22 verify 套件说明），随本批下次推送复跑确认；macOS 三项取消为资源不足，恢复后 re-run（责任人 2026-12-25 确认，不作为合并阻塞）。
+- 本轮验证：docs-only 批次记录改动（test-plan / verification / self-review）；门禁与复跑结果见 `verification.md` 第 3 轮评审处置节。
