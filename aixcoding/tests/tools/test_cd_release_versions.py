@@ -1,10 +1,12 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Run CD's actual version, filename and asset collection scripts together."""
+"""Check CD's matrix and gates, and run its version and release-asset scripts."""
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -16,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 def _run(script: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
-        ["bash", "-eo", "pipefail", "-c", script],
+        [shutil.which("bash") or "bash", "-eo", "pipefail", "-c", script],
         cwd=cwd,
         env={**os.environ, **env},
         stdin=subprocess.DEVNULL,
@@ -27,6 +29,62 @@ def _run(script: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedPro
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result
+
+
+def test_cd_uses_native_larger_macos_runners():
+    workflow = yaml.load((REPO_ROOT / ".github/workflows/cd.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    jobs = workflow["jobs"]
+    script = next(step["run"] for step in jobs["compute-matrix"]["steps"] if step.get("id") == "filter")
+    targets = json.loads(script.split("all_targets='", 1)[1].split("'", 1)[0])
+    assert len(targets) == 6
+    assert {(row["target"], row["os"], row["platform"], row["artifact"]) for row in targets} == {
+        ("x86_64-unknown-linux-musl", "ubuntu-latest", "linux", "aixcoding-cli-linux-x86_64"),
+        ("aarch64-unknown-linux-musl", "ubuntu-24.04-arm", "linux", "aixcoding-cli-linux-aarch64"),
+        ("aarch64-apple-darwin", "macos-15-xlarge", "macos", "aixcoding-cli-macos-aarch64"),
+        ("x86_64-apple-darwin", "macos-15-large", "macos", "aixcoding-cli-macos-x86_64"),
+        ("x86_64-pc-windows-msvc", "windows-latest", "windows", "aixcoding-cli-windows-x86_64.exe"),
+        ("aarch64-pc-windows-msvc", "windows-11-arm", "windows", "aixcoding-cli-windows-aarch64.exe"),
+    }
+    assert 'if [ "$platform" = "all" ]; then' in script
+    assert 'filtered="$all_targets"' in script
+    assert r"select(.platform == \"$platform\")" in script
+    assert jobs["compute-matrix"]["outputs"]["matrix"] == "${{ steps.filter.outputs.matrix }}"
+    assert jobs["build-binaries"]["strategy"]["matrix"] == "${{ fromJSON(needs.compute-matrix.outputs.matrix) }}"
+    assert jobs["build-binaries"]["runs-on"] == "${{ matrix.os }}"
+
+
+def test_cd_keeps_ci_on_by_default_and_requires_successful_build_dependencies():
+    workflow = yaml.load((REPO_ROOT / ".github/workflows/cd.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    skip_ci = workflow["on"]["workflow_dispatch"]["inputs"]["skip_ci"]
+    assert skip_ci["type"] == "boolean"
+    assert skip_ci["default"] == "false"
+    jobs = workflow["jobs"]
+    assert jobs["ci"]["needs"] == "resolve-build"
+    assert jobs["ci"]["if"] == "${{ inputs.skip_ci != true }}"
+    assert jobs["ci"]["uses"] == "./.github/workflows/ci.yml"
+    assert jobs["build-wheel"]["needs"] == ["resolve-build", "ci"]
+    assert jobs["build-wheel"]["if"] == (
+        "${{ !cancelled() && needs.resolve-build.result == 'success' "
+        "&& (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}"
+    )
+    assert jobs["compute-matrix"]["needs"] == "build-wheel"
+    assert jobs["compute-matrix"]["if"] == "${{ !cancelled() && needs.build-wheel.result == 'success' }}"
+    assert jobs["build-binaries"]["needs"] == ["resolve-build", "compute-matrix"]
+    assert jobs["build-binaries"]["if"] == (
+        "${{ !cancelled() && needs.resolve-build.result == 'success' && needs.compute-matrix.result == 'success' }}"
+    )
+    assert jobs["release"]["needs"] == ["resolve-build", "build-wheel", "build-binaries"]
+    assert jobs["release"]["if"] == (
+        "${{ !cancelled() && needs.resolve-build.outputs.tag != '' "
+        "&& needs.resolve-build.result == 'success' && needs.build-wheel.result == 'success' "
+        "&& needs.build-binaries.result == 'success' }}"
+    )
+    gate = jobs["verify-release-gate"]
+    assert gate["needs"] == jobs["release"]["needs"]
+    assert gate["if"] == "${{ !cancelled() && needs.resolve-build.outputs.mode == 'test' }}"
+    checks = next(step["run"] for step in gate["steps"] if step["name"] == "Assert the release gate would open")
+    for dependency in gate["needs"]:
+        assert 'test "${{ needs.' + dependency + '.result }}" = "success"' in checks
 
 
 @pytest.mark.parametrize(
