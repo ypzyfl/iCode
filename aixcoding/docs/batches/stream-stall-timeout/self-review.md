@@ -58,7 +58,7 @@
 ## 2026-12-24 方案简化记录（非评审结论）
 
 责任人拍板撤回原「消费端 4 处映射 + 定制模块 `stream_stall.py`」方案，改为「schema 默认值单一来源」
-方案（见 design.md 修订记录与 ADR-stream-stall-timeout--schema-default-600）。本节以上全部评审结论、
+方案（见 design.md 修订记录与 ADR-stream-stall-timeout--schema-default-630）。本节以上全部评审结论、
 blocker 处置与未修项仅对旧方案生效，随旧实现一并撤回，不再适用于当前代码。
 
 - 新方案实现：`schema.py` 默认 600 + `loader.py`/`screen.py` 引用 `ModelProfile.http_read_timeout` +
@@ -66,3 +66,16 @@ blocker 处置与未修项仅对旧方案生效，随旧实现一并撤回，不
   `aixcoding/tests/stream_stall/test_default_timeout.py`（8 条行为锚定）。
 - 验证：见 verification.md「2026-12-24 方案简化（默认值单一来源）」节。
 - 新方案的双 AI 自审：待责任人安排（评审 AI 须与开发 AI 不同）；评审结论将在本节之后追加。
+
+## 2026-12-25 默认值数值调整（非新评审结论）
+
+按责任人指示，默认读超时由 600 秒调为 630 秒（略高于服务端网关 600 秒，使服务端超时错误先送达，
+客户端看门狗为 30 秒后的外层兜底）。改动仅为数值与说明同步，方案结构、4 个上游改动文件与定制点
+集合均不变：
+
+- `schema.py` 默认 `630.0`；`loader.py`/`screen.py` 仍引用 `ModelProfile.http_read_timeout`（无需改动）；
+- 上游 `test_loader.py` 断言 `630.0`；`test_default_timeout.py` 断言 `630.0`（默认值用例改名
+  `test_model_profile_default_read_timeout_is_630`）；
+- ADR 改名 `stream-stall-timeout--schema-default-630.md`，`design.md` 与新 ADR 待责任人重新签认。
+
+本节以上评审结论（含旧方案的 blocker 处置）仍仅对当时方案/实现生效，不构成本次数值调整的评审。

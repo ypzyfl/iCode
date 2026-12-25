@@ -1,11 +1,11 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Behaviour anchors for the 600s default read timeout (DEVELOPMENT.md §5).
+"""Behaviour anchors for the 630s default read timeout (DEVELOPMENT.md §5).
 
 The default lives in one place — ``ModelProfile.http_read_timeout`` in
 ``schema.py``; the YAML loader and the TUI form fall back to it instead of
 carrying their own literal. These tests call the real upstream symbols that
-consume the timeout and assert 600s survives down to the watchdog and the
+consume the timeout and assert 630s survives down to the watchdog and the
 HTTP client, while an explicit profile value is preserved.
 """
 
@@ -44,16 +44,16 @@ def _profile(**overrides: object) -> ModelProfile:
     return ModelProfile(**values)  # type: ignore[arg-type]
 
 
-def test_model_profile_default_read_timeout_is_600() -> None:
-    assert ModelProfile(id="p", name="p").http_read_timeout == 600.0
-    assert _profile().http_read_timeout == 600.0
+def test_model_profile_default_read_timeout_is_630() -> None:
+    assert ModelProfile(id="p", name="p").http_read_timeout == 630.0
+    assert _profile().http_read_timeout == 630.0
 
 
 def test_loader_defaults_to_the_schema_default(tmp_path: Path) -> None:
     path = tmp_path / "default.yaml"
     path.write_text("name: Default\n", encoding="utf-8")
     profile = load_profile_from_yaml(path)
-    assert profile.http_read_timeout == ModelProfile.http_read_timeout == 600.0
+    assert profile.http_read_timeout == ModelProfile.http_read_timeout == 630.0
 
 
 def test_loader_keeps_an_explicit_read_timeout(tmp_path: Path) -> None:
@@ -72,9 +72,9 @@ async def test_client_read_timeout_follows_the_profile_default() -> None:
     stack = await create_client(profile)
     try:
         timeout = stack.inner.inner.sdk_client._client.timeout
-        assert timeout.read == 600.0
-        assert timeout.write == 600.0
-        assert timeout.pool == 600.0
+        assert timeout.read == 630.0
+        assert timeout.write == 630.0
+        assert timeout.pool == 630.0
         assert timeout.connect == profile.http_connect_timeout
     finally:
         await stack.aclose()
@@ -117,7 +117,7 @@ def test_tui_blank_read_timeout_falls_back_to_schema_default(monkeypatch: pytest
     screen._read_kv_list = lambda *_a: []
     monkeypatch.setattr(screen, "query_one", lambda selector, *_a: SimpleNamespace(value=values[selector]))
 
-    assert screen._build_profile_from_form().http_read_timeout == 600.0
+    assert screen._build_profile_from_form().http_read_timeout == 630.0
 
 
 def test_turn_bindings_carry_the_profile_default_to_both_watchdogs() -> None:
@@ -131,6 +131,6 @@ def test_turn_bindings_carry_the_profile_default_to_both_watchdogs() -> None:
         injection_middleware=InjectionMiddleware(),
         stream_attempt_timeout=_profile().http_read_timeout,
     )
-    assert bindings._stream_attempt_timeout == 600.0
-    assert bindings._attempts._stream_timeout() == 600.0
-    assert bindings._build_wire_retry_policy().stall_timeout_seconds == 600.0
+    assert bindings._stream_attempt_timeout == 630.0
+    assert bindings._attempts._stream_timeout() == 630.0
+    assert bindings._build_wire_retry_policy().stall_timeout_seconds == 630.0

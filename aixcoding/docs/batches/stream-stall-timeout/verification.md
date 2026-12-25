@@ -346,3 +346,69 @@ uv run python aixcoding/tools/verify.py --smart --paths src/chrys/service/profil
   upstream 结果行与失败明细；改以两轮定向回归取证：`tests/service/profiles` +
   `tests/app/tui/screens/test_model_config.py` + `aixcoding/tests/stream_stall` → 734 passed, 4 skipped
   （见上），`test_layering` → 223 passed（见上）。
+
+## 2026-12-25 默认值 600 → 630 数值调整
+
+按责任人指示把默认读超时由 600 秒调为 630 秒（略高于服务端网关 600 秒，使服务端超时错误先送达）。
+改动：`schema.py` 默认 630.0（marker 文本同步 `raised to 630s`）；`test_loader.py` 断言 630.0；
+`aixcoding/tests/stream_stall/test_default_timeout.py` 断言 630.0（默认值用例改名
+`test_model_profile_default_read_timeout_is_630`）；`loader.py`/`screen.py` 仍引用 schema 默认值，无需改动。
+文档同步：requirements / design / test-plan / plan / self-review，ADR 改名为
+`standards/adr/stream-stall-timeout--schema-default-630.md`（旧 ADR 状态行指向同步）。
+
+命令：
+
+```
+uv run pytest aixcoding/tests/stream_stall tests/service/profiles tests/app/tui/screens/test_model_config.py -q
+```
+
+结果：`734 passed, 4 skipped in 22.12s`。
+
+命令：
+
+```
+uv run ruff check src/chrys/service/profiles/models/schema.py src/chrys/service/profiles/models/loader.py src/chrys/app/tui/screens/models/screen.py tests/service/profiles/models/test_loader.py aixcoding/tests/stream_stall
+uv run ruff format --check <同上>
+```
+
+结果：`All checks passed!` / `5 files already formatted`。
+
+命令：
+
+```
+uv run ty check --error-on-warning --python-platform win32 src/chrys
+uv run ty check --error-on-warning --python-platform linux src/chrys
+uv run ty check --error-on-warning --python-platform darwin src/chrys
+```
+
+结果：三平台均 `All checks passed!`。
+
+命令：
+
+```
+uv run python aixcoding/tools/check_docs.py
+```
+
+结果：`check_docs: OK`（exit 0）。
+
+命令：
+
+```
+uv run python aixcoding/tools/check_docs.py --closure
+uv run python aixcoding/tools/gen_customizations.py --strict
+```
+
+结果：`--closure` 报 6 个 error、`gen_customizations --strict` 报 5 个 error，全部为 `design.md` 与新 ADR
+`standards/adr/stream-stall-timeout--schema-default-630.md` 处于草案（待责任人重新签认）及其引用命中
+草案、marker 暂无已签登记；**预期在责任人签认两文档后消除**，届时重跑并补录结果。
+
+签认后复跑（2026-12-25，责任人签认 `design.md` 与 ADR 后）：
+
+```
+uv run python aixcoding/tools/check_docs.py
+uv run python aixcoding/tools/check_docs.py --closure
+uv run python aixcoding/tools/gen_customizations.py --strict
+```
+
+结果：`check_docs: OK`；`--closure` → `check_docs: OK`（exit 0）；`gen_customizations` →
+`check OK — 168 registration row(s) / 255 marker(s) across 30 design(s), 31 retired id(s), 0 warning(s)`。
