@@ -80,9 +80,7 @@ The `approval` keys control approval behavior when an agent requests an operatio
 | `ui.approval.defer_while_judging` | None | `true` | Boolean; in automatic mode, whether the TUI opens the approval dialog only when the approval judge model flags a call or evaluation fails. `false` opens it at once while the call is evaluated. The ACP server and `icode run` ignore it |
 | `workdir.config_enabled` | None | `false` | Boolean; whether to load working directory settings for each working directory. Must be enabled in user settings |
 | `workdir.hooks_enabled` | None | `false` | Boolean; whether to load working directory hooks from `.chrys/hooks` in the working directory. Must be enabled in user settings. Does not affect user-level hooks |
-| `workdir.skills_enabled` | None | `false` | Boolean; whether to load working directory skills from `.agents/skills` in the working directory. Must be enabled in user settings. The agent's `auto_load_cwd_agents_skills` setting (on by default) must also stay on |
-
-<!-- AIxCoding skills: workdir.skills_enabled row names the agent's auto_load_cwd_agents_skills instead of the removed checkbox (aixcoding/docs/batches/skills-config-dirs/design.md) -->
+| `workdir.skills_enabled` | None | `false` | Boolean; whether to load working directory skills from `.agents/skills` in the working directory. Must be enabled in user settings. The agent's own “Load skills from working folder” option must also stay on |
 
 Use `/approval bypass` to switch to bypass mode and save it as the default. If you set `CHRYS_DEFAULT_APPROVAL_MODE`, its value takes precedence at startup and appears as read-only in Settings. Whenever the TUI starts in bypass mode, it warns that tools can run without approval.
 

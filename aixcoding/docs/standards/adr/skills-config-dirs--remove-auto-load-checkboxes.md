@@ -31,6 +31,6 @@ Skills 页**统一去掉自动加载勾选框**，改为按真实扫描次序只
 
 ## 后果
 
-- 用户若要在 UI 中关闭 `~/.agents/skills` 或 `<cwd>/.agents/skills`，需改 profile YAML 的 `auto_load_user_agents_skills` / `auto_load_cwd_agents_skills`；定制手册同步说明。
+- 用户若要在 UI 中关闭 `~/.agents/skills` 或 `<cwd>/.agents/skills`，需改 profile YAML 的 `auto_load_user_agents_skills` / `auto_load_cwd_agents_skills`；用户手册（上游 `docs/` 与定制手册 `aixcoding/manual/`）由另一位同事负责同步，本批不改 `docs/`（手册中引用已删勾选框的操作说明由手册负责人更新）。
 - 后续新增自动搜索根时，必须同时更新 `skill_root_entries` 与一致性行为锚定测试，否则展示与扫描漂移。
 - 上游若重写 `_collect_skill_paths` 次序/门控，锚定测试会暴露差异；上游若重排 Skills 面板，登记表各点按 marker 锚提示跟随。

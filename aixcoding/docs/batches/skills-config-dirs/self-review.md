@@ -64,3 +64,12 @@
 - P2 上游缩减：新增面板测试已迁回定制目录（上游测试文件 pristine）；展示组件/标签映射外置到 `src/chrys/app/aixcoding/` 评估为后续批次——本批不重构已签认的 3 个 marker 语义点，避免二次扩大 R2 面；升级时按登记表 anchor 复查。
 - CI 失败说明：peer review 时 `AIxCoding quality gate` / `AIxCoding upstream gate` / `ci / Test (macos)` 失败未归因；本机对应等价门禁全绿（含 import boundary 修复后），待本轮推送后按最新 CI 结果归因处置。
 - 本轮验证：ruff/format（9 文件）、ty 三平台、i18n check、check_docs closure、check_import_boundaries（1397 files OK）、gen_customizations（11 行全命中 / strict 0 本批 error）、定向 pytest **174 passed**；详见 verification.md 第 4 节。
+
+## 2026-12-25 责任人决定：撤回上游 docs 改动（追加记录）
+
+- 来源：责任人决定——用户手册（`docs/`）由另一位同事维护，本 PR 不修改、不提交手册改动；本记录为追加，不触发记录档重签。
+- 处置：
+  - 撤回 `4c8184fa` 对 4 个上游手册文件的改动（`docs/{en,zh-Hans}/guides/extensions/skills.md`、`docs/{en,zh-Hans}/reference/settings.md`），恢复为基线内容（对 `main_aixcoding_cli` 零差异）。
+  - 第 4 轮 P2 docs 的处置由“已修（改上游 docs）”更正为**不在本 PR 修**：手册中引用已删勾选框的操作说明由手册负责人在其手册批次同步（与 requirements 非目标、design 范围说明一致）。
+  - `design.md` R2 表删除 docs 行、定制点登记表删除 4 个 docs 登记行（登记回到 7 行）；ADR 后果一节同步。design.md 与 ADR 为签认文档，正文有变，**待责任人重签**。
+- 本轮验证：见 `verification.md` 末节（撤回上游 docs 改动验证）。

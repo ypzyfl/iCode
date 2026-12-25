@@ -39,7 +39,7 @@ chrys.service.aixcoding.skill_paths（定制服务层，新增 SkillRootEntry �
    - `main/config_actions.py`：`_open_agent_config_at_tab` 从 `self._services.settings_handle` 读取 `workdir_skills_enabled`（handle 为 None 时默认 `False`，与 Settings 默认一致）；共享 `workspace_roots` 原样传完整 `workspace.roots`，另按加载器口径计算 `skills_workspace_roots`（已注册工作区传 `roots[1:]`，未注册传空）一并传入。
 3. **i18n 同步**：上游面板新增/删除/修改 `msg()` 后按 AGENTS.md i18n 流程跑 `scripts/i18n.py extract → update → 翻译 zh po → check`，同步 `tests/foundation/i18n/_profile_config_catalog_oracle_ids.py` 的固定 id 集合。
 
-> 用户手册（`aixcoding/manual/`）由另一位同事负责，不在本批范围。
+> 用户手册（上游 `docs/{en,zh-Hans}` 与定制手册 `aixcoding/manual/`）由另一位同事负责，不在本批范围，本批不改 `docs/`：peer review 修复时（`4c8184fa`）对 4 个手册文件的改动已按责任人 2026-12-25 的决定撤回（对基线零差异），手册中引用已删勾选框的操作说明由手册负责人同步；R2 表与登记表的 docs 行随之删除（**R2 清单变更，待责任人重签**）。
 
 ## 备选方案对比
 
@@ -62,7 +62,6 @@ chrys.service.aixcoding.skill_paths（定制服务层，新增 SkillRootEntry �
 | `locales/chrys.pot`                                           | i18n extract/update：删 4 个旧 id（`load_user_folder`、`load_user_folder_tooltip`、`load_working_folder`、`load_working_folder_tooltip`），增新 id，更新 `auto_load_covered`                                                            | 生成产物（机械）    | 已在 `_common.MARKER_EXEMPTIONS`（生成产物）                                                       |
 | `locales/zh-Hans/LC_MESSAGES/chrys.po`                        | 新条目中文翻译；删旧条目；更新 `auto_load_covered` 中文                                                                                                                                                                                   | 生成/登记产物（机械） | 已在 `_common.MARKER_EXEMPTIONS`（登记产物）                                                       |
 | `tests/foundation/i18n/_profile_config_catalog_oracle_ids.py` | 固定 id 集合同步（删旧增新）                                                                                                                                                                                                         | 约 +20/−4    | `# AIxCoding skills: catalog ids`                                                          |
-| `docs/{en,zh-Hans}/guides/extensions/skills.md`、`docs/{en,zh-Hans}/reference/settings.md` | 操作说明同步：指南第 2 步改为查看"Auto-loaded Directories / 自动加载目录"只读列表并指向 profile YAML 开关；settings 参考 `workdir.skills_enabled` 行不再引用已移除勾选框，改为指向 `auto_load_cwd_agents_skills` | 4 文件约 +14/−8 | `<!-- AIxCoding skills: ... -->`（HTML 注释，4 处） |
 | `tests/app/tui/screens/test_agent_config.py`                  | 如需要：验证只读模式与新只读区共存（现有 `test_agent_config_read_only_hides_mutations_and_disables_controls` 断言 `#sk-add-btn`/`#sk-ext-py`，预计不变；仅当实现触及则改）                                                                                    | 约 +0–15     | `# AIxCoding skills: ...`（若改）                                                              |
 | `tests/app/tui/screens/main/test_config_actions.py`           | 新增转发断言：`settings_handle` 的 `workdir_skills_enabled=True` 传到 `AgentsConfigScreen`                                                                                                                                         | 约 +25       | `# AIxCoding skills: ...`（若改）                                                              |
 
@@ -91,10 +90,6 @@ R1 自查（必答）：业务逻辑（根枚举、次序、门控、状态判�
 | skills-config-dirs:agents-config-roots-split | src/chrys/app/tui/screens/agents/config.py | AIxCoding skills: separate skills-only roots | 1 | `AgentsConfigScreen.__init__`（共享 `workspace_roots` 完整边界 vs Skills 加载器口径根的分组存储） | 低：上游改构造签名时跟随 | 〔上游等价〕上游面板原生区分共享边界与加载器口径根 |
 | skills-config-dirs:config-actions-gate | src/chrys/app/tui/screens/main/config_actions.py | AIxCoding skills: workdir skills gate wiring | 1 | `MainScreenServices.settings_handle` | 低：上游改配置弹窗打开路径时跟随 | 〔上游等价〕上游原生传递全局工作目录技能门状态 |
 | skills-config-dirs:i18n-oracle-ids | tests/foundation/i18n/_profile_config_catalog_oracle_ids.py | AIxCoding skills: catalog ids | 1 | 纯注释 marker（i18n id 固定集） | 低：随面板 msg 变更 | 随 `panel-auto-roots` |
-| skills-config-dirs:docs-guide-en | docs/en/guides/extensions/skills.md | AIxCoding skills: auto-root list replaces checkboxes | 1 | 纯注释 marker（用户指南第 2 步改为只读列表 + YAML 开关） | 低：纯文档 | 随 `panel-auto-roots` |
-| skills-config-dirs:docs-guide-zh | docs/zh-Hans/guides/extensions/skills.md | AIxCoding skills: 自动加载目录列表取代勾选框 | 1 | 纯注释 marker（随 guide-en） | 低：纯文档 | 随 `panel-auto-roots` |
-| skills-config-dirs:docs-settings-en | docs/en/reference/settings.md | AIxCoding skills: workdir.skills_enabled row names the agent's auto_load_cwd_agents_skills | 1 | 纯注释 marker（表格后就近放置） | 低：纯文档 | 随 `panel-auto-roots` |
-| skills-config-dirs:docs-settings-zh | docs/zh-Hans/reference/settings.md | AIxCoding skills: workdir.skills_enabled 行改为指向智能体的 auto_load_cwd_agents_skills | 1 | 纯注释 marker（随 settings-en） | 低：纯文档 | 随 `panel-auto-roots` |
 
 ## 风险与最坏情况
 

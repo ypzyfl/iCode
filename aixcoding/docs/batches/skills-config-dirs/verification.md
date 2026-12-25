@@ -105,3 +105,22 @@ verify 套件说明（环境噪声，非本批回归）：
 | `uv run python aixcoding/tools/gen_customizations.py --strict` | 过滤仓库根既有 scratch 后本批 **0 error**；`--report` **11 行登记全命中**（新增 `agents-config-roots-split` + 4 个 docs 行，移除 `test-panel-auto-roots` 行） |
 | 上游测试文件 pristine 校验 | `git diff main_aixcoding_cli -- tests/app/tui/screens/test_skills_config.py` 输出为空 |
 | 定向 pytest（9 文件：4 定制 + 5 上游） | **174 passed**（22.3s；含 ACP 边界回归 2 例、分组 roots 接线 3 例、迁移面板用例 6 例） |
+
+## 2026-12-25 撤回上游 docs 改动验证
+
+### 修复摘要
+
+- **撤回 docs 改动**：责任人决定用户手册（`docs/`）由另一位同事维护，本 PR 不修改、不提交手册改动。`4c8184fa` 改过的 4 个文件（`docs/{en,zh-Hans}/guides/extensions/skills.md`、`docs/{en,zh-Hans}/reference/settings.md`）恢复为基线内容（恢复前确认 4 个文件无未提交改动；`git restore --source=origin/main_aixcoding_cli`）。上一节的“docs 同步”自此作废。
+- **批次文档与 ADR 同步**：`design.md` R2 表删除 docs 行、定制点登记表删除 4 个 docs 登记行、范围说明更新；ADR 后果一节改为“用户手册由另一位同事负责同步，本批不改 `docs/`”；`self-review.md` / `plan.md` 追加与更新记录。design.md 与 ADR 正文有变，待责任人重签。
+- 本轮无代码改动：定向 pytest / ruff / ty / i18n check 沿用上一节结果，未重跑。
+
+### 门禁
+
+| 命令 | 结果 |
+| --- | --- |
+| `git diff origin/main_aixcoding_cli -- docs/` | 输出为空（`docs/` 对 `main_aixcoding_cli` 零差异；merge-base 以来 main 未改动这 4 个文件） |
+| `uv run python aixcoding/tools/check_docs.py --closure` | `check_docs: OK`（scanned 41 ADR / 65 design / 64 self-review；exit 0） |
+| `uv run python aixcoding/tools/gen_customizations.py --report` | 本批 **7 行登记全部命中**（`panel-auto-roots`、`panel-preserve-flags`、`panel-preview-note`、`agents-config-wiring`、`agents-config-roots-split`、`config-actions-gate`、`i18n-oracle-ids`）；4 个 docs 登记行已随 docs 改动撤回 |
+| `uv run python aixcoding/tools/gen_customizations.py --strict` | `gen_customizations: check OK — 171 registration row(s) / 258 marker(s) across 30 design(s), 27 retired id(s), 0 warning(s)`（exit 0，未过滤本地 scratch） |
+| `uv run python aixcoding/tools/check_r3_markers.py --base main_aixcoding_cli` | `upstream_changed=12 marker_checked=7 exempt=3`；本批文件零报错；6 条 error 全部来自仓库根既有未跟踪 scratch（`$null`、`NUL`、`ci_tmp.json`、`mock_gateway.py`、`SKILL名称校验与来源优先级梳理.md`、`.workbuddy/memory/`），不属本批、不入 git |
+| `grep -rnE "guides/extensions/skills\|reference/settings\.md" tests/ aixcoding/tests/` | 无命中（没有测试读取这 4 个手册页，撤回不影响测试） |

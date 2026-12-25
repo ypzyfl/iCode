@@ -36,11 +36,10 @@ To define an inline skill without files directly in an agent's YAML, see [Agent 
 To check or adjust an agent's skill configuration:
 
 1. Enter `/agents skills` in the input field to open the current agent's "Skills" tab. To configure another agent, select it in the list on the left.
-<!-- AIxCoding skills: auto-root list replaces checkboxes (aixcoding/docs/batches/skills-config-dirs/design.md) -->
-2. Check the "Auto-loaded Directories" list at the bottom of the tab: it shows every automatic source in scan order with its status — "Searched", "Not found", or "Not searched" plus the reason:
+2. Confirm that the source corresponding to the skill's location is enabled:
 
-   * "User agents" corresponds to the Agent Skills shared directory. If it reads "Not searched: disabled in profile (auto_load_user_agents_skills)", set `auto_load_user_agents_skills` back to `true` in the agent's profile YAML.
-   * "Working folder agents" corresponds to `<working-directory>/.agents/skills`. It is searched only while “Load working directory skills” is on in “Settings → Safety → Working directory trust” and the agent's `auto_load_cwd_agents_skills` is on (the default).
+   * "Load skills from user folder (if present)" corresponds to the Agent Skills shared directory.
+   * "Load skills from working folder (if present)" corresponds to `<working-directory>/.agents/skills`. It takes effect only while “Load working directory skills” is on in “Settings → Safety → Working directory trust”.
 
 3. If the skill is in another directory, click "+ Add" and enter the directory containing the skill:
 

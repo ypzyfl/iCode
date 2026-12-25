@@ -36,11 +36,10 @@ iCode 用户 Skill 目录始终自动加载。Agent Skills 共享目录默认也
 如需检查或调整智能体的 Skill 配置，请按以下步骤操作：
 
 1. 在输入栏中输入 `/agents skills`，打开当前智能体的“Skills”标签页。如需配置其他智能体，在左侧列表中选择。
-<!-- AIxCoding skills: 自动加载目录列表取代勾选框（aixcoding/docs/batches/skills-config-dirs/design.md） -->
-2. 查看标签页底部的“自动加载目录”列表：它按扫描顺序展示所有自动来源及其状态——“已搜索”、“未找到”，或“未搜索”及原因：
+2. 根据 Skill 所在位置，确认对应的 Skill 来源已启用：
 
-   * “用户 agents 目录”对应 Agent Skills 共享目录。若显示“未搜索：profile 配置已关闭（auto_load_user_agents_skills）”，请在智能体 YAML 中把 `auto_load_user_agents_skills` 改回 `true`。
-   * “工作文件夹 agents 目录”对应 `<working-directory>/.agents/skills`，仅在“设置 → 安全管控 → 工作目录信任”中开启“加载工作目录 Skills”、且智能体 YAML 的 `auto_load_cwd_agents_skills` 保持开启（默认开启）时才会被搜索。
+   * “从用户文件夹加载 Skills（如果存在）”对应 Agent Skills 共享目录；
+   * “从工作文件夹加载 Skills（如果存在）”对应 `<working-directory>/.agents/skills`，仅在“设置 → 安全管控 → 工作目录信任”中勾选了“加载工作目录 Skills”时生效。
 
 3. 如果 Skill 位于其他目录，点击“+ 添加”，填写 Skill 所在目录：
 
