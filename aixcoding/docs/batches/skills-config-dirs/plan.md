@@ -20,9 +20,10 @@
 - [x] 双 AI 自审 + `self-review.md` + 交付 PR
 - [x] PR 评审修复：P1 工作区文件夹根口径（未注册工作区传空）、P2-1 identity 仅对已扫描根生效、P2-2 枚举失败可见占位行 + i18n、P2-3 docstring 例外与 profile paths 锚定用例；同步 design 假设 8 / test-plan / verification / self-review / plan
 - [x] PR 评审（第 3 轮 B1）：定制测试改用本地 `_symlinks.py`，`check_import_boundaries` 纳入 test-plan 门禁清单
-- [x] peer review（第 4 轮）：共享 `workspace_roots` 恢复完整边界（ACP 校验与草稿校验回归修复），新增 `skills_workspace_roots` 仅 Skills 消费；上游测试新增行迁回 `aixcoding/tests/tui/`（上游测试文件回到 pristine）；docs 四处操作说明曾同步，2026-12-25 按责任人决定撤回（见下一条）；design R2 表变更（**待责任人重签**）
+- [x] peer review（第 4 轮）：共享 `workspace_roots` 恢复完整边界（ACP 校验与草稿校验回归修复），新增 `skills_workspace_roots` 仅 Skills 消费；上游测试新增行迁回 `aixcoding/tests/tui/`（上游测试文件回到 pristine）；docs 四处操作说明曾同步，2026-12-25 按责任人决定撤回（见下一条）；design R2 表变更（责任人 2026-12-25 已重签）
 - [x] 2026-12-25 撤回上游 docs 改动：4 个 `docs/{en,zh-Hans}` 手册文件恢复为基线内容（对 `main_aixcoding_cli` 零差异）；design R2 表与登记表删除 docs 行（登记回到 7 行），ADR 后果一节同步，self-review / verification 追加记录
-- [ ] 更新 PR 描述（文件数、定制点登记数、docs 说明）；**design.md R2 清单与 ADR 正文变更，待责任人重签**
+- [x] 责任人 2026-12-25 重签 design.md / self-review.md / ADR（撤回 docs 行后的 R2 清单、追加记录、后果一节）
+- [ ] 更新 PR 描述（文件数、定制点登记数、docs 说明）
 
 ## 挂起与备忘
 
@@ -34,4 +35,4 @@
 - 双 AI 自审 1 轮：blocker 1 项（verification.md 空白）已补；suggestion 已修 F2/F3/F5/F6/F7/F9；F4（抽取共享根枚举 helper）按 R5 不修，理由见 self-review.md。
 - PR 评审（第 2 轮）：P1 + P2-1/2/3 已修；P3-1/2 不修留档，P3-3/4/5/6 已处理，P3-7 留待验收手工核对；详见 `self-review.md` 第 2 轮与 `verification.md` 末节。
 - peer review（第 4 轮，2026-12-24）：P1 ACP 边界回归已修（共享 roots 完整 + `skills_workspace_roots` 分组）；P2 docs 四处曾同步（2026-12-25 撤回，见下条）；P2 上游缩减——测试迁移已做，展示组件外置评估为后续批次（不重构已签 marker 语义点）；CI 失败（quality gate / upstream gate / Test macos）待推送后按最新 CI 归因。
-- 2026-12-25 责任人决定：用户手册（`docs/`）由另一位同事维护，本 PR 不修改、不提交手册改动——撤回 `4c8184fa` 的 4 个 docs 文件改动；design R2 表 / 登记表删除 docs 行，ADR 后果一节同步；design.md 与 ADR 正文有变，待责任人重签。
+- 2026-12-25 责任人决定：用户手册（`docs/`）由另一位同事维护，本 PR 不修改、不提交手册改动——撤回 `4c8184fa` 的 4 个 docs 文件改动；design R2 表 / 登记表删除 docs 行，ADR 后果一节同步；design.md、self-review.md 与 ADR 已由责任人 2026-12-25 重签。

@@ -124,3 +124,5 @@ verify 套件说明（环境噪声，非本批回归）：
 | `uv run python aixcoding/tools/gen_customizations.py --strict` | `gen_customizations: check OK — 171 registration row(s) / 258 marker(s) across 30 design(s), 27 retired id(s), 0 warning(s)`（exit 0，未过滤本地 scratch） |
 | `uv run python aixcoding/tools/check_r3_markers.py --base main_aixcoding_cli` | `upstream_changed=12 marker_checked=7 exempt=3`；本批文件零报错；6 条 error 全部来自仓库根既有未跟踪 scratch（`$null`、`NUL`、`ci_tmp.json`、`mock_gateway.py`、`SKILL名称校验与来源优先级梳理.md`、`.workbuddy/memory/`），不属本批、不入 git |
 | `grep -rnE "guides/extensions/skills\|reference/settings\.md" tests/ aixcoding/tests/` | 无命中（没有测试读取这 4 个手册页，撤回不影响测试） |
+
+- 2026-12-25 重签后复跑：责任人重签 `design.md` / `self-review.md` / ADR 后，`check_docs.py --closure` → `check_docs: OK`（41 ADR / 65 design / 64 self-review；exit 0）；`gen_customizations.py --strict` → `check OK — 171 registration row(s) / 258 marker(s) across 30 design(s), 27 retired id(s), 0 warning(s)`（exit 0），本批 7 行登记全命中。

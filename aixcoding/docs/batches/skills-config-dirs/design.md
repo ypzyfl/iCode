@@ -2,7 +2,7 @@
 
 - 责任人：李海潮
 - 状态：已确认
-- 确认日期：2026-12-24
+- 确认日期：2026-12-25
 - 确认意见：尽量少改上游文件，如果必须要改，要少而集中的改，尽量新增定制包，然后通过导入的形式修改上有文件。除非必须要改动上游，涉及到修改上游文件方案要多方面进行评估，是否存在不修改也能达到同样效果的方案。
 
 ## 方案概述
@@ -39,7 +39,7 @@ chrys.service.aixcoding.skill_paths（定制服务层，新增 SkillRootEntry �
    - `main/config_actions.py`：`_open_agent_config_at_tab` 从 `self._services.settings_handle` 读取 `workdir_skills_enabled`（handle 为 None 时默认 `False`，与 Settings 默认一致）；共享 `workspace_roots` 原样传完整 `workspace.roots`，另按加载器口径计算 `skills_workspace_roots`（已注册工作区传 `roots[1:]`，未注册传空）一并传入。
 3. **i18n 同步**：上游面板新增/删除/修改 `msg()` 后按 AGENTS.md i18n 流程跑 `scripts/i18n.py extract → update → 翻译 zh po → check`，同步 `tests/foundation/i18n/_profile_config_catalog_oracle_ids.py` 的固定 id 集合。
 
-> 用户手册（上游 `docs/{en,zh-Hans}` 与定制手册 `aixcoding/manual/`）由另一位同事负责，不在本批范围，本批不改 `docs/`：peer review 修复时（`4c8184fa`）对 4 个手册文件的改动已按责任人 2026-12-25 的决定撤回（对基线零差异），手册中引用已删勾选框的操作说明由手册负责人同步；R2 表与登记表的 docs 行随之删除（**R2 清单变更，待责任人重签**）。
+> 用户手册（上游 `docs/{en,zh-Hans}` 与定制手册 `aixcoding/manual/`）由另一位同事负责，不在本批范围，本批不改 `docs/`：peer review 修复时（`4c8184fa`）对 4 个手册文件的改动已按责任人 2026-12-25 的决定撤回（对基线零差异），手册中引用已删勾选框的操作说明由手册负责人同步；R2 表与登记表的 docs 行随之删除（R2 清单变更，责任人 2026-12-25 重签）。
 
 ## 备选方案对比
 
