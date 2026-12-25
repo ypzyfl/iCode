@@ -35,10 +35,19 @@ ModelProfile.http_read_timeout = 630.0          ← 唯一默认值（schema.py�
 `timeout` 参数、`features/buddy`、`session_title`）都直接读 `profile.http_read_timeout`，默认值变化  
 自动生效，无需任何消费端接线（这是与已撤回方案的核心区别）。
 
-默认值的波及面与旧方案相同：`httpx.Timeout.read/write/pool` 都取 `http_read_timeout`，因此  
-`write`/`pool` 的小时值也随默认 300→630；`get_final_response(stream=False)` 忽略 `timeout` 参数  
-（`one_shot.py:82-83`），非流式 side call 的唯一超时兜底同样是 client 的 `read` 超时，故随主路径  
-一并 300→630。显式配置了 `http_read_timeout` 的 profile 不受影响。
+默认值的波及面**大于**已撤回的旧方案（旧方案只把 `clients.py` 的 `httpx.Timeout.read` 300→600、并
+在 4 处看门狗映射，`write`/`pool` 与直接读取 profile 字段的流式辅助等待保持原值 300；本版从默认值
+源头改动，所有读取 `profile.http_read_timeout` 的消费端都随之 300→630）：
+
+- HTTP 客户端（`clients.py`）：`httpx.Timeout` 的 `read`/`write`/`pool` 都取 `http_read_timeout`，
+  三者一并 300→630；`connect` 取 `http_connect_timeout`（10 秒），不变。
+- 流式看门狗（主 Agent、子 Agent、工作流节点）：300→630。
+- 直接使用 `profile.http_read_timeout` 的辅助等待同样 300→630：审批 judge（`approval/judge.py`）、
+  会话标题生成（`session_title/updater.py`）、上下文压缩 `last_words` 与 `context_management`、
+  `side_question`、`features/buddy` 回复。其中 `get_final_response(stream=False)` 忽略 `timeout` 参数
+  （`one_shot.py:82-83`），非流式 side call 的唯一超时兜底是 client 的 `read` 超时，随主路径一并
+  300→630。
+- 显式配置了 `http_read_timeout` 的 profile 按配置值生效，不受默认值变化影响。
 
 ## 备选方案对比
 
@@ -132,3 +141,7 @@ R1 自查（必答）：业务语义只有"默认值 630"一条，无法外置�
   客户端看门狗为 30 秒后的外层兜底）；R2 文件清单与行数不变，仅默认值/断言数值与文档说明随之更新，  
   ADR 改名 `stream-stall-timeout--schema-default-630.md` 并重新签认；`requirements`、`test-plan`、
   测试断言（含用例名）同步 630。
+- 2026-12-25：按第三轮同行评审（Request Changes，快照 41bcb1c0）修正波及面对比（S2）：原写"波及面
+  与旧方案相同"不准确，改为逐项列出 `read`/`write`/`pool`、看门狗与直接读取 profile 字段的辅助等待
+  （审批、标题、上下文、`side_question`、`buddy`）一并 300→630；R2 清单未变，设计正文更正按 R10
+  不触发重签。S1（TUI 清空后占位显示 300）责任人 2026-12-25 明确不修。

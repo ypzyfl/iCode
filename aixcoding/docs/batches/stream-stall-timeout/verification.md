@@ -412,3 +412,26 @@ uv run python aixcoding/tools/gen_customizations.py --strict
 
 结果：`check_docs: OK`；`--closure` → `check_docs: OK`（exit 0）；`gen_customizations` →
 `check OK — 168 registration row(s) / 255 marker(s) across 30 design(s), 31 retired id(s), 0 warning(s)`。
+
+
+第三轮同行评审（Request Changes，快照 41bcb1c0）S2 文档更正后复跑（2026-12-25，纯文档改动，未改代码与测试）：
+
+```
+uv run python aixcoding/tools/check_docs.py --closure
+uv run python aixcoding/tools/gen_customizations.py --strict
+```
+
+结果：`check_docs: OK`（扫描 42 ADR / 66 design / 65 self-review，exit 0）；gen_customizations →
+`check OK — 168 registration row(s) / 255 marker(s) across 30 design(s), 31 retired id(s), 0 warning(s)`。
+设计/ADR 仅修正波及面对比与签认说明，R2 清单未变；S1 按责任人裁决不修，未改上游文件；B1 待独立 AI 自审后补录。
+
+第三轮同行评审 F3 修复后复跑（2026-12-25，纯文档：requirements/requirements 开放问题三种情况表述、self-review F3 处置、plan 勾选）：
+
+```
+uv run python aixcoding/tools/check_docs.py --closure
+uv run python aixcoding/tools/gen_customizations.py --strict
+```
+
+结果：`check_docs: OK`（42 ADR / 66 design / 65 self-review，exit 0）；gen_customizations →
+`check OK — 168 registration row(s) / 255 marker(s) across 30 design(s), 31 retired id(s), 0 warning(s)`。
+未改代码与测试，R2 清单不变。

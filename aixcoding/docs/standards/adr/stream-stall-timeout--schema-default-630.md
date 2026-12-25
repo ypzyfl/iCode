@@ -14,7 +14,8 @@
 > 定制模块、环境变量覆盖与 detail 日志降级机制。
 >
 > **2026-12-25 数值调整**：按责任人指示，默认值由 600 秒调为 630 秒（见理由节「与服务端 600 秒错开」）。  
-> 本文件由 `stream-stall-timeout--schema-default-600.md` 改名而来，原签认随之失效，待责任人重新签认。
+> 本文件由 `stream-stall-timeout--schema-default-600.md` 改名而来，并于 2026-12-25 由责任人
+> 重新签认（见页首确认字段）。
 
 ## 背景
 
@@ -57,16 +58,21 @@ TUI 表单 `screen.py` 的 `or "300.0"` 兜底。只改一处无法让所有默�
   `+45/−5` + 新模块 + 定制测试目录）显著降低升级冲突面（R1）。
 - **语义直接**：用户诉求就是"默认等待窗口略大于服务端超时"，改默认值是最直接的表达；显式 120/900 原样保留。
 - **可回滚**：改回 300（或 600）或逐 profile 显式写目标值即可，无数据/协议变更。
-- **已知波及面**：`httpx.Timeout` 的 `write`/`pool` 也取 `http_read_timeout`，默认 profile 下  
-  读超时同步变 630；`get_final_response(stream=False)` 忽略 `timeout` 参数（`one_shot.py:82-83`），  
-  非流式 side call 的唯一超时兜底也随 client `read` 超时一并 300→630。该波及面与旧方案相同，  
-  已写入 requirements/design 并接受。
+- **已知波及面**：`httpx.Timeout` 的 `read`/`write`/`pool` 都取 `http_read_timeout`，默认 profile 下  
+  三者一并 300→630（`connect` 取 `http_connect_timeout`，不变）；`get_final_response(stream=False)`
+  忽略 `timeout` 参数（`one_shot.py:82-83`），非流式 side call 的唯一超时兜底也随 client `read` 超时
+  一并 300→630；直接使用 `profile.http_read_timeout` 的辅助等待（审批 judge、会话标题、上下文压缩/
+  管理、`side_question`、`features/buddy` 回复）同样 300→630。  
+  **与已撤回旧方案的差异**：旧方案只把 `clients.py` 的 `read` 映射为 600 并抬 4 处看门狗，`write`/
+  `pool` 与流式辅助等待保持 profile 原值 300；本版从默认值源头改动，上述所有消费端一并 300→630，
+  波及面大于旧方案。该波及面已写入 requirements/design 并接受。
 
 ## 后果
 
 - 默认配置下客户端流式等待窗口由 300 秒变 630 秒；服务端 600 秒超时错误先于客户端看门狗返回，  
   客户端能收到服务端错误并按 `errorCode` 处理；仅当服务端在 630 秒内完全无响应时客户端看门狗才触发。
-- 未显式配置 `http_read_timeout` 的既有 profile 全部变为 630 秒，包括 `write`/`pool` 读超时与  
+- 未显式配置 `http_read_timeout` 的既有 profile 全部变为 630 秒，包括 `write`/`pool` 读超时、
+  直接读取该字段的辅助等待（审批、会话标题、上下文压缩/管理、`side_question`、`buddy` 回复）与
   非流式 side call 的 client 读超时；恢复更短值可在 profile 显式配置。
 - 升级时按 4 个定制点 anchor 核对：`schema.py` 默认值、`loader.py` 默认参数、`screen.py` 留空兜底、  
   `test_loader.py` 默认断言。marker 登记 + `gen_customizations.py --strict` 对账，行为锚定测试  
