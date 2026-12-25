@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,7 +38,7 @@ from chrys.app.tui.screens.agents.validation_messages import (
 from chrys.app.tui.screens.agents.validation_messages import (
     SKILL_DIRECTORY as _SKILL_DIRECTORY,
 )
-from chrys.app.tui.widgets import Checkbox, ConfigActionButton, ConfigAddButton, HatchedEmptyState
+from chrys.app.tui.widgets import ConfigActionButton, ConfigAddButton, HatchedEmptyState
 from chrys.app.tui.widgets import EnhancedInput as Input
 from chrys.app.tui.widgets.directory_path import PREVIEW_NOTE, DirectoryPathCard
 from chrys.app.tui.widgets.path_entry import WORKSPACE_RELATIVE
@@ -45,39 +47,90 @@ from chrys.foundation.i18n import DisplayBlock, MessageRef, msg
 if TYPE_CHECKING:
     from textual.app import ComposeResult
 
+    from chrys.service.aixcoding.skill_paths import SkillRootEntry
     from chrys.service.profiles.agents.schema import SkillsConfig
 
 _ALL_EXTENSIONS = [".py", ".ts", ".js", ".sh", ".rb", ".ps1"]
+_LOG = logging.getLogger(__name__)
 
 _AUTO_LOAD_COVERED = msg(
     "tui.agent_config.skills.auto_load_covered",
-    fallback="Also auto-loaded when Load skills from working folder and Load working directory skills are on",
+    fallback="Also auto-loaded from the working folder when Load working directory skills is on under Settings",
 )
 _SKILL_DIRECTORIES = msg("tui.agent_config.skills.title", fallback="Skill Directories")
 _SKILL_DIRECTORIES_DESCRIPTION = msg(
     "tui.agent_config.skills.description",
     fallback="Configure directories where the agent searches for skills",
 )
-_LOAD_USER_FOLDER = msg(
-    "tui.agent_config.skills.load_user_folder",
-    fallback="Load skills from user folder (if present)",
+_AUTO_ROOTS_TITLE = msg("tui.agent_config.skills.auto_roots.title", fallback="Auto-loaded Directories")
+_AUTO_ROOTS_DESCRIPTION = msg(
+    "tui.agent_config.skills.auto_roots.description",
+    fallback="Directories searched automatically, in scan order (read-only)",
 )
-_LOAD_USER_FOLDER_TOOLTIP = msg(
-    "tui.agent_config.skills.load_user_folder_tooltip",
-    fallback="Auto-load skills from the shared cross-tool agents skills directory in your home folder.",
+_AUTO_ROOTS_UNAVAILABLE = msg(
+    "tui.agent_config.skills.auto_roots.unavailable",
+    fallback="Auto-loaded directories could not be listed",
 )
-_LOAD_WORKING_FOLDER = msg(
-    "tui.agent_config.skills.load_working_folder",
-    fallback="Load skills from working folder (if present)",
+_AUTO_ROOT_SOURCE_CHRYS_USER = msg("tui.agent_config.skills.auto_roots.source.chrys_user", fallback="Chrys user")
+_AUTO_ROOT_SOURCE_AIXCODING_WORKSPACE = msg(
+    "tui.agent_config.skills.auto_roots.source.aixcoding_workspace",
+    fallback="Workspace AIxCoding",
 )
-_LOAD_WORKING_FOLDER_TOOLTIP = msg(
-    "tui.agent_config.skills.load_working_folder_tooltip",
-    fallback=(
-        "Auto-load skills from the agents skills directory under the current working folder when Load working directory "
-        "skills is on under Settings → Safety → Working directory trust. Reloaded automatically when the working directory "
-        "changes (/chdir or file picker)."
-    ),
+_AUTO_ROOT_SOURCE_AIXCODING_USER = msg(
+    "tui.agent_config.skills.auto_roots.source.aixcoding_user",
+    fallback="AIxCoding user",
 )
+_AUTO_ROOT_SOURCE_DESKTOP_INSTALLED = msg(
+    "tui.agent_config.skills.auto_roots.source.desktop_installed",
+    fallback="Desktop installed",
+)
+_AUTO_ROOT_SOURCE_AGENTS_USER = msg("tui.agent_config.skills.auto_roots.source.agents_user", fallback="User agents")
+_AUTO_ROOT_SOURCE_AGENTS_CWD = msg(
+    "tui.agent_config.skills.auto_roots.source.agents_cwd",
+    fallback="Working folder agents",
+)
+_AUTO_ROOT_SOURCE_AGENTS_WORKSPACE = msg(
+    "tui.agent_config.skills.auto_roots.source.agents_workspace",
+    fallback="Workspace folder agents",
+)
+_AUTO_ROOT_SOURCE_LABELS = {
+    "chrys_user": _AUTO_ROOT_SOURCE_CHRYS_USER,
+    "aixcoding_workspace": _AUTO_ROOT_SOURCE_AIXCODING_WORKSPACE,
+    "aixcoding_user": _AUTO_ROOT_SOURCE_AIXCODING_USER,
+    "desktop_installed": _AUTO_ROOT_SOURCE_DESKTOP_INSTALLED,
+    "agents_user": _AUTO_ROOT_SOURCE_AGENTS_USER,
+    "agents_cwd": _AUTO_ROOT_SOURCE_AGENTS_CWD,
+    "agents_workspace": _AUTO_ROOT_SOURCE_AGENTS_WORKSPACE,
+}
+_AUTO_ROOT_STATUS_SEARCHED = msg("tui.agent_config.skills.auto_roots.status.searched", fallback="Searched")
+_AUTO_ROOT_STATUS_MISSING = msg("tui.agent_config.skills.auto_roots.status.missing", fallback="Not found")
+_AUTO_ROOT_GATE_AIXCODING_USER_OFF = msg(
+    "tui.agent_config.skills.auto_roots.gate.aixcoding_user_off",
+    fallback="Not searched: disabled in profile (auto_load_aixcoding_user_skills)",
+)
+_AUTO_ROOT_GATE_AIXCODING_CWD_OFF = msg(
+    "tui.agent_config.skills.auto_roots.gate.aixcoding_cwd_off",
+    fallback="Not searched: disabled in profile (auto_load_aixcoding_cwd_skills)",
+)
+_AUTO_ROOT_GATE_AGENTS_USER_OFF = msg(
+    "tui.agent_config.skills.auto_roots.gate.agents_user_off",
+    fallback="Not searched: disabled in profile (auto_load_user_agents_skills)",
+)
+_AUTO_ROOT_GATE_AGENTS_CWD_PROFILE_OFF = msg(
+    "tui.agent_config.skills.auto_roots.gate.agents_cwd_profile_off",
+    fallback="Not searched: disabled in profile (auto_load_cwd_agents_skills)",
+)
+_AUTO_ROOT_GATE_WORKDIR_SKILLS_OFF = msg(
+    "tui.agent_config.skills.auto_roots.gate.workdir_skills_off",
+    fallback="Not searched: working directory skills are off in Settings",
+)
+_AUTO_ROOT_GATE_LABELS = {
+    "aixcoding_user_off": _AUTO_ROOT_GATE_AIXCODING_USER_OFF,
+    "aixcoding_cwd_off": _AUTO_ROOT_GATE_AIXCODING_CWD_OFF,
+    "agents_user_off": _AUTO_ROOT_GATE_AGENTS_USER_OFF,
+    "agents_cwd_profile_off": _AUTO_ROOT_GATE_AGENTS_CWD_PROFILE_OFF,
+    "workdir_skills_off": _AUTO_ROOT_GATE_WORKDIR_SKILLS_OFF,
+}
 _ADD = msg("tui.agent_config.skills.add", fallback="+ Add")
 _ALLOWED_EXTENSIONS = msg(
     "tui.agent_config.skills.allowed_extensions",
@@ -200,6 +253,7 @@ class SkillDirCard(DirectoryPathCard):
         if resolved != cwd_default:
             return ""
         localizer = widget_localizer(self)
+        # AIxCoding skills: working-folder preview note (src/chrys/service/aixcoding/skill_paths)
         return render_str(localizer, PREVIEW_NOTE.bind(note=render_str(localizer, _AUTO_LOAD_COVERED.bind())))
 
 
@@ -235,48 +289,19 @@ class SkillsConfigPanel(VerticalScroll):
         height: 1;
         margin: 0;
     }
-    SkillsConfigPanel #sk-auto-load-agents {
+    SkillsConfigPanel .sk-subsection-title {
+        color: $secondary;
+        text-style: bold;
         height: 1;
-        border: none;
-        background: transparent;
-        padding: 0;
-        margin: 0;
     }
-    SkillsConfigPanel #sk-auto-load-agents:focus {
-        background: $foreground 8%;
+    SkillsConfigPanel #sk-auto-roots {
+        height: auto;
     }
-    SkillsConfigPanel #sk-auto-load-agents > .toggle--button {
-        color: $foreground 35%;
-        background: $foreground 6%;
-    }
-    SkillsConfigPanel #sk-auto-load-agents.-on > .toggle--button {
-        color: $success;
-        background: $secondary 12%;
-    }
-    SkillsConfigPanel #sk-auto-load-cwd {
-        height: 1;
-        border: none;
-        background: transparent;
-        padding: 0;
-        margin: 0;
-    }
-    SkillsConfigPanel #sk-auto-load-cwd:focus {
-        background: $foreground 8%;
-    }
-    SkillsConfigPanel #sk-auto-load-cwd > .toggle--button {
-        color: $foreground 35%;
-        background: $foreground 6%;
-    }
-    SkillsConfigPanel #sk-auto-load-cwd.-on > .toggle--button {
-        color: $success;
-        background: $secondary 12%;
-    }
-    SkillsConfigPanel .sk-auto-load-path {
-        height: 1;
+    SkillsConfigPanel .sk-auto-root-row {
+        height: auto;
         color: $text-muted;
-        text-style: dim;
-        padding: 0 0 0 4;
-        margin: 0 0 1 0;
+        padding: 0 0 0 2;
+        margin: 0 1 0 0;
     }
     SkillsConfigPanel .sk-header-bar {
         height: auto;
@@ -330,12 +355,16 @@ class SkillsConfigPanel(VerticalScroll):
         skills_config: SkillsConfig | None = None,
         *,
         workspace_cwd: str | None = None,
+        workspace_roots: list[str] | None = None,
+        workdir_skills_enabled: bool = False,
         read_only: bool = False,
     ) -> None:
         from chrys.service.profiles.agents.schema import SkillsConfig as SC
 
         self._skills = skills_config or SC()
         self._workspace_cwd = workspace_cwd
+        self._workspace_roots = list(workspace_roots or [])
+        self._workdir_skills_enabled = workdir_skills_enabled
         self._read_only = read_only
         # Live source-of-truth for path rows. self._skills.paths is only the
         # initial seed; current values live here and in each card's Input.
@@ -345,46 +374,37 @@ class SkillsConfigPanel(VerticalScroll):
         super().__init__()
 
     def compose(self) -> ComposeResult:
-        from chrys.foundation.platform import safe_getcwd
-        from chrys.service.skills.adapter import user_agents_dir
-
         localizer = widget_localizer(self)
 
         # Directories section
         with Vertical(classes="sk-header-bar"):
             yield Label(render_str(localizer, _SKILL_DIRECTORIES.bind()), classes="sk-section-title")
             yield Label(render_str(localizer, _SKILL_DIRECTORIES_DESCRIPTION.bind()), classes="sk-section-desc")
-            # Each toggle is a two-line block: short label on the checkbox
-            # plus a dimmed resolved path beneath it.  Paths are computed
-            # eagerly so the directory does not need to exist yet — the user
-            # may be enabling the toggle ahead of time.
-            agents_dir = user_agents_dir() / "skills"
-            auto_load_cb = Checkbox(
-                render_str(localizer, _LOAD_USER_FOLDER.bind()),
-                value=self._skills.auto_load_user_agents_skills,
-                id="sk-auto-load-agents",
-            )
-            auto_load_cb.tooltip = render_str(localizer, _LOAD_USER_FOLDER_TOOLTIP.bind())
-            auto_load_cb.disabled = self._read_only
-            yield auto_load_cb
-            yield Label(Text(str(agents_dir)), classes="sk-auto-load-path")
-
-            cwd_for_preview = self._workspace_cwd or safe_getcwd()
-            cwd_skills = Path(cwd_for_preview) / ".agents" / "skills"
-            cwd_load_cb = Checkbox(
-                render_str(localizer, _LOAD_WORKING_FOLDER.bind()),
-                value=self._skills.auto_load_cwd_agents_skills,
-                id="sk-auto-load-cwd",
-            )
-            cwd_load_cb.tooltip = render_str(localizer, _LOAD_WORKING_FOLDER_TOOLTIP.bind())
-            cwd_load_cb.disabled = self._read_only
-            yield cwd_load_cb
-            yield Label(Text(str(cwd_skills)), classes="sk-auto-load-path")
             add_button = ConfigAddButton(render_str(localizer, _ADD.bind()), id="sk-add-btn")
             add_button.disabled = self._read_only
             add_button.display = not self._read_only
             yield add_button
         yield Vertical(id="sk-dirs")
+
+        yield Static("", classes="sk-section-separator")
+
+        # AIxCoding skills: auto-loaded roots section (src/chrys/service/aixcoding/skill_paths)
+        yield Label(render_str(localizer, _AUTO_ROOTS_TITLE.bind()), classes="sk-subsection-title")
+        yield Label(render_str(localizer, _AUTO_ROOTS_DESCRIPTION.bind()), classes="sk-section-desc")
+        with Vertical(id="sk-auto-roots"):
+            entries = self._auto_root_entries()
+            if not entries:
+                yield Label(
+                    Text(render_str(localizer, _AUTO_ROOTS_UNAVAILABLE.bind())),
+                    classes="sk-auto-root-row",
+                    id="sk-auto-root-unavailable",
+                )
+            for index, entry in enumerate(entries):
+                yield Label(
+                    Text(self._format_auto_root_entry(entry, localizer)),
+                    classes="sk-auto-root-row",
+                    id=f"sk-auto-root-{index}",
+                )
 
         yield Static("", classes="sk-section-separator")
 
@@ -409,6 +429,38 @@ class SkillsConfigPanel(VerticalScroll):
             timeout.disabled = self._read_only
             yield timeout
             yield Static(f"({self._skills.script_timeout}.0s)", id="sk-timeout-hint", classes="sk-timeout-hint")
+
+    def _auto_root_entries(self) -> list[SkillRootEntry]:
+        try:
+            from chrys.service.aixcoding.skill_paths import skill_root_entries
+
+            return skill_root_entries(
+                self._skills,
+                workspace_cwd=self._workspace_cwd,
+                workspace_roots=self._workspace_roots,
+                workdir_skills_enabled=self._workdir_skills_enabled,
+            )
+        except Exception:
+            # Degrade visible, not silent (§9): compose renders a fallback row and
+            # the failure is logged with its stack.
+            _LOG.exception("skills auto-root entries unavailable; rendering the auto-root fallback row")
+            return []
+
+    def _format_auto_root_entry(self, entry: SkillRootEntry, localizer) -> str:
+        from chrys.foundation.i18n.formatting import sanitize_legacy_scalar
+        from chrys.foundation.platform.files import surrogate_safe_text
+
+        source_ref = _AUTO_ROOT_SOURCE_LABELS.get(entry.source.value)
+        source_label = render_str(localizer, source_ref.bind()) if source_ref is not None else entry.source.value
+        if entry.gate is not None:
+            gate_ref = _AUTO_ROOT_GATE_LABELS.get(entry.gate.value)
+            status = render_str(localizer, gate_ref.bind()) if gate_ref is not None else entry.gate.value
+        elif entry.exists:
+            status = render_str(localizer, _AUTO_ROOT_STATUS_SEARCHED.bind())
+        else:
+            status = render_str(localizer, _AUTO_ROOT_STATUS_MISSING.bind())
+        path = sanitize_legacy_scalar(surrogate_safe_text(entry.path))
+        return f"{source_label}: {path} — {status}"
 
     async def on_mount(self) -> None:
         await self._rebuild_dirs()
@@ -487,8 +539,6 @@ class SkillsConfigPanel(VerticalScroll):
 
     def get_config(self) -> SkillsConfig:
         """Read current widget state into a SkillsConfig."""
-        from chrys.service.profiles.agents.schema import SkillsConfig as SC
-
         # Collect paths from cards
         paths = [p for p in self._collect_paths() if p]
 
@@ -497,23 +547,12 @@ class SkillsConfigPanel(VerticalScroll):
         with contextlib.suppress(ValueError, Exception):
             timeout = int(self.query_one("#sk-timeout", Input).value.strip())
 
-        # Auto-load toggles — fall back to the stored values if the checkboxes
-        # can't be queried (e.g. panel never fully mounted).
-        auto_load = self._skills.auto_load_user_agents_skills
-        with contextlib.suppress(Exception):
-            auto_load = bool(self.query_one("#sk-auto-load-agents", Checkbox).value)
-
-        auto_load_cwd = self._skills.auto_load_cwd_agents_skills
-        with contextlib.suppress(Exception):
-            auto_load_cwd = bool(self.query_one("#sk-auto-load-cwd", Checkbox).value)
-
-        return SC(
+        # AIxCoding skills: preserve auto-load flags (src/chrys/service/aixcoding/skill_paths)
+        return replace(
+            self._skills,
             paths=paths,
-            inline=self._skills.inline,
             script_timeout=timeout,
             script_extensions=sorted(self._active_extensions),
-            auto_load_user_agents_skills=auto_load,
-            auto_load_cwd_agents_skills=auto_load_cwd,
         )
 
     def validate(self) -> list[str]:

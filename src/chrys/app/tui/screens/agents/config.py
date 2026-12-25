@@ -208,6 +208,8 @@ class AgentsConfigScreen(BaseDialog[str]):
         active_model_profile_id: str = "",
         workspace_cwd: str | None = None,
         workspace_roots: list[str] | None = None,
+        skills_workspace_roots: list[str] | None = None,
+        workdir_skills_enabled: bool = False,
         on_saved: Callable[[str | None, str | None], None] | None = None,
         read_only: bool = False,
     ) -> None:
@@ -218,6 +220,9 @@ class AgentsConfigScreen(BaseDialog[str]):
         self._workspace_roots = [root for root in workspace_roots or [] if root]
         if not self._workspace_roots and workspace_cwd:
             self._workspace_roots = [workspace_cwd]
+        # AIxCoding skills: separate skills-only roots (src/chrys/service/aixcoding/skill_paths)
+        self._skills_workspace_roots = [root for root in skills_workspace_roots or [] if root]
+        self._workdir_skills_enabled = workdir_skills_enabled
         self._read_only = read_only
         self._prompt_dialog_open = False
         self._current_profile = current_profile
@@ -732,7 +737,16 @@ class AgentsConfigScreen(BaseDialog[str]):
 
         pane = self.query_one("#skills", TabPane)
         pane.remove_children()
-        pane.mount(SkillsConfigPanel(profile.skills, workspace_cwd=self._workspace_cwd, read_only=self._read_only))
+        # AIxCoding skills: auto-root context wiring (src/chrys/service/aixcoding/skill_paths)
+        pane.mount(
+            SkillsConfigPanel(
+                profile.skills,
+                workspace_cwd=self._workspace_cwd,
+                workspace_roots=self._skills_workspace_roots,
+                workdir_skills_enabled=self._workdir_skills_enabled,
+                read_only=self._read_only,
+            )
+        )
 
     def _remember_mcp_card_folds(self) -> None:
         """Keep the selected draft's MCP card folds for the next time it loads."""

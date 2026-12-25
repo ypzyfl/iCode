@@ -2951,12 +2951,114 @@ msgstr "+ 添加"
 msgid "tui.agent_config.skills.allowed_extensions"
 msgstr "允许的脚本扩展名"
 
-#. English: Also auto-loaded when Load skills from working folder and Load
-#. working directory skills are on
-#. chrys-meta={"fingerprint":"a0d79e763a4cc9abe788ed755de87506630af4f7ef530b265e44bf426150af65","multiline":false,"placeholders":[]}
+#. English: Also auto-loaded from the working folder when Load working
+#. directory skills is on under Settings
+#. chrys-meta={"fingerprint":"883ef4125bde2475e02b727a1e8d74c19861050f0684575f6c1117a02d9d4dd4","multiline":false,"placeholders":[]}
 #: src/chrys/app/tui/screens/agents/panels/skills.py
 msgid "tui.agent_config.skills.auto_load_covered"
-msgstr "开启“从工作文件夹加载 Skills”和“加载工作目录 Skills”后，也会自动加载"
+msgstr "在设置中开启“加载工作目录 Skills”后，也会自动加载工作文件夹中的 Skills"
+
+#. English: Directories searched automatically, in scan order (read-only)
+#. chrys-meta={"fingerprint":"2b65f037737bcfde708326ce197238589186c91be13af03ba6f7cf5cb665db7a","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.description"
+msgstr "按扫描顺序自动搜索的目录（只读）"
+
+#. English: Not searched: disabled in profile (auto_load_cwd_agents_skills)
+#. chrys-meta={"fingerprint":"7ec8384cf15f31df5ae45e418fe7380c0709b9b401c0f27fc5fff78429de796b","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.agents_cwd_profile_off"
+msgstr "未搜索：profile 配置已关闭（auto_load_cwd_agents_skills）"
+
+#. English: Not searched: disabled in profile (auto_load_user_agents_skills)
+#. chrys-meta={"fingerprint":"8da5c035d040f8a191d99f46e28d7eb3ddca8f12234a33f0c7a6df67247943d8","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.agents_user_off"
+msgstr "未搜索：profile 配置已关闭（auto_load_user_agents_skills）"
+
+#. English: Not searched: disabled in profile (auto_load_aixcoding_cwd_skills)
+#. chrys-meta={"fingerprint":"fc2606261066bd8750f9ba27e29b4522c798c688a6e83443b8079eb7ae0ba0ae","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.aixcoding_cwd_off"
+msgstr "未搜索：profile 配置已关闭（auto_load_aixcoding_cwd_skills）"
+
+#. English: Not searched: disabled in profile (auto_load_aixcoding_user_skills)
+#. chrys-meta={"fingerprint":"36a128b0240fce4f6a607d914a351bdf2f20bcae5a099181eb2270a73f09e1ca","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.aixcoding_user_off"
+msgstr "未搜索：profile 配置已关闭（auto_load_aixcoding_user_skills）"
+
+#. English: Not searched: working directory skills are off in Settings
+#. chrys-meta={"fingerprint":"e338fa3bcefb7fe756a737c32e2b72850e5dbac54918cb29d5a0a9f66bc907af","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.workdir_skills_off"
+msgstr "未搜索：设置中未开启“加载工作目录 Skills”"
+
+#. English: Working folder agents
+#. chrys-meta={"fingerprint":"6239944cd46d69209a4a7cb3847654260ef62b9c8274afd198f701e99e34e510","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.agents_cwd"
+msgstr "工作文件夹 agents 目录"
+
+#. English: User agents
+#. chrys-meta={"fingerprint":"063c75a35dc8124b87c6cecb2a4dbdefbfbd7543353361176670e967a573bbb8","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.agents_user"
+msgstr "用户 agents 目录"
+
+#. English: Workspace folder agents
+#. chrys-meta={"fingerprint":"c98e2940a65758055db4dac659210da892a10f27a140ce5691b314b3ddc19388","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.agents_workspace"
+msgstr "工作区文件夹 agents 目录"
+
+#. English: AIxCoding user
+#. chrys-meta={"fingerprint":"53b60d25245fc1bd5ba36ed7df417fe15294c0a00a953402ec5d994e7f2c7084","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.aixcoding_user"
+msgstr "用户 AIxCoding 目录"
+
+#. English: Workspace AIxCoding
+#. chrys-meta={"fingerprint":"9a459a064339d132e680135694be42b4565f23e9041291cc871ba03482a986fd","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.aixcoding_workspace"
+msgstr "工作区 AIxCoding 目录"
+
+#. English: Chrys user
+#. chrys-meta={"fingerprint":"3ae11e71aa6acbace3c6bb62e1337c1545611ab11ef22e11a2728171a5a3e2fc","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.chrys_user"
+msgstr "Chrys 用户目录"
+
+#. English: Desktop installed
+#. chrys-meta={"fingerprint":"68ccfaa06b8d78ceb03fe6af3917cfb3b4dac8096679f1ecc56ff6f71346b8af","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.desktop_installed"
+msgstr "桌面端安装目录"
+
+#. English: Not found
+#. chrys-meta={"fingerprint":"f82a6163bb532943ef90dc44facd4cf98e12c0aac4126e6ca68c3d19d2febbfb","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.status.missing"
+msgstr "未找到"
+
+#. English: Searched
+#. chrys-meta={"fingerprint":"38a81907d6ef136d3574b614bbb662afe1deb2bc1156dbd166eb243cb111c996","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.status.searched"
+msgstr "已搜索"
+
+#. English: Auto-loaded Directories
+#. chrys-meta={"fingerprint":"7d081da306d6bd59c6dfef17fdfc04280769f672ffc8118d140ba47455d7d558","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.title"
+msgstr "自动加载目录"
+
+#. English: Auto-loaded directories could not be listed
+#. chrys-meta={"fingerprint":"c4e108e6dce27d07bd8607b51b2ef3c73df4e67b62fd813d373fa1bfad937b08","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.unavailable"
+msgstr "无法列出自动加载目录"
 
 #. English: Current: {path}{note}
 #. chrys-meta={"fingerprint":"ee8d7834268ff7bbfeb4c2af55076f6d2688400865331e6ed66bb14dec4f39d5","multiline":false,"placeholders":["note","path"]}
@@ -2987,34 +3089,6 @@ msgstr "未配置 Skill 目录"
 #: src/chrys/app/tui/screens/agents/validation_messages.py
 msgid "tui.agent_config.skills.execution_timeout"
 msgstr "脚本执行超时（秒）"
-
-#. English: Load skills from user folder (if present)
-#. chrys-meta={"fingerprint":"8dd545af5fd5fb55391a75d412b3a09d598721fad65c9d802d5454a23f235188","multiline":false,"placeholders":[]}
-#: src/chrys/app/tui/screens/agents/panels/skills.py
-msgid "tui.agent_config.skills.load_user_folder"
-msgstr "从用户文件夹加载 Skills（如果存在）"
-
-#. English: Auto-load skills from the shared cross-tool agents skills directory
-#. in your home folder.
-#. chrys-meta={"fingerprint":"1534a563d541e4c8a89e1ef6a7b2532bda1136cf07265e15b2e5ab9231c92f3b","multiline":false,"placeholders":[]}
-#: src/chrys/app/tui/screens/agents/panels/skills.py
-msgid "tui.agent_config.skills.load_user_folder_tooltip"
-msgstr "从主目录中跨工具共享的 agents Skill 目录自动加载 Skills。"
-
-#. English: Load skills from working folder (if present)
-#. chrys-meta={"fingerprint":"0947f3ac2fa313a65b295ce84b3d0803c65befae786b812faced8e16a9f34df1","multiline":false,"placeholders":[]}
-#: src/chrys/app/tui/screens/agents/panels/skills.py
-msgid "tui.agent_config.skills.load_working_folder"
-msgstr "从工作文件夹加载 Skills（如果存在）"
-
-#. English: Auto-load skills from the agents skills directory under the current
-#. working folder when Load working directory skills is on under Settings →
-#. Safety → Working directory trust. Reloaded automatically when the working
-#. directory changes (/chdir or file picker).
-#. chrys-meta={"fingerprint":"668ea359999c6ce8799f9f43bb9914ff7ca4bfc01a97d048c380b287ef4eb519","multiline":false,"placeholders":[]}
-#: src/chrys/app/tui/screens/agents/panels/skills.py
-msgid "tui.agent_config.skills.load_working_folder_tooltip"
-msgstr "在 设置 → 安全管控 → 工作目录信任 中勾选“加载工作目录 Skills”后，从当前工作文件夹下的 agents Skill 目录自动加载 Skills。工作区 cwd 发生变化（/chdir 或文件选择器）时会自动重新加载。"
 
 #. English: Missing in current workspace
 #. chrys-meta={"fingerprint":"f3a14b222d8a443dd8b95290a39d6cae1867d4662251bbdc08514b69acb073f5","multiline":false,"placeholders":[]}
@@ -19034,6 +19108,18 @@ msgstr "工作区列表无法保存：{reason}"
 
 #~ msgid "tui.agent_config.reset_pending"
 #~ msgstr "智能体重置已准备就绪——保存后应用"
+
+#~ msgid "tui.agent_config.skills.load_user_folder"
+#~ msgstr "从用户文件夹加载 Skills（如果存在）"
+
+#~ msgid "tui.agent_config.skills.load_user_folder_tooltip"
+#~ msgstr "从主目录中跨工具共享的 agents Skill 目录自动加载 Skills。"
+
+#~ msgid "tui.agent_config.skills.load_working_folder"
+#~ msgstr "从工作文件夹加载 Skills（如果存在）"
+
+#~ msgid "tui.agent_config.skills.load_working_folder_tooltip"
+#~ msgstr "在 设置 → 安全管控 → 工作目录信任 中勾选“加载工作目录 Skills”后，从当前工作文件夹下的 agents Skill 目录自动加载 Skills。工作区 cwd 发生变化（/chdir 或文件选择器）时会自动重新加载。"
 
 #~ msgid "tui.agent_config.tools.custom_packs"
 #~ msgstr "自定义工具包"
