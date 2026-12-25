@@ -61,7 +61,7 @@ def test_load_minimal_profile(tmp_path: Path) -> None:
     assert profile.base_url == ""
     assert profile.api_key == ""
     assert profile.http_connect_timeout == 10.0
-    assert profile.http_read_timeout == 300.0
+    assert profile.http_read_timeout == 630.0  # AIxCoding stream-stall-timeout: schema default
     assert profile.http_max_retries == 2
     assert profile.verify_ssl is True
     assert profile.bypass_proxy is False

@@ -2428,7 +2428,10 @@ class ModelConfigScreen(BaseDialog[str]):
             base_url=self.query_one("#mc-base-url", Input).value.strip(),
             api_key=self.query_one("#mc-api-key", Input).value.strip(),
             http_connect_timeout=float(self.query_one("#mc-connect-timeout", Input).value.strip() or "10.0"),
-            http_read_timeout=float(self.query_one("#mc-read-timeout", Input).value.strip() or "300.0"),
+            # AIxCoding stream-stall-timeout: blank field falls back to the schema default (single source of truth)
+            http_read_timeout=float(
+                self.query_one("#mc-read-timeout", Input).value.strip() or str(ModelProfile.http_read_timeout)
+            ),
             http_max_retries=int(self.query_one("#mc-max-retries", Input).value.strip() or "2"),
             verify_ssl=not self.query_one("#mc-skip-tls", Checkbox).value,
             bypass_proxy=self.query_one("#mc-bypass-proxy", Checkbox).value,
