@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+# AIxCoding skills: catalog ids (aixcoding/docs/batches/skills-config-dirs/design.md)
 PROFILE_CONFIG_MESSAGE_IDS: frozenset[str | tuple[str, str]] = frozenset(
     {
         "tui.acp.add_item",
@@ -119,15 +120,28 @@ PROFILE_CONFIG_MESSAGE_IDS: frozenset[str | tuple[str, str]] = frozenset(
         "tui.agent_config.skills.add",
         "tui.agent_config.skills.allowed_extensions",
         "tui.agent_config.skills.auto_load_covered",
+        "tui.agent_config.skills.auto_roots.description",
+        "tui.agent_config.skills.auto_roots.gate.agents_cwd_profile_off",
+        "tui.agent_config.skills.auto_roots.gate.agents_user_off",
+        "tui.agent_config.skills.auto_roots.gate.aixcoding_cwd_off",
+        "tui.agent_config.skills.auto_roots.gate.aixcoding_user_off",
+        "tui.agent_config.skills.auto_roots.gate.workdir_skills_off",
+        "tui.agent_config.skills.auto_roots.source.agents_cwd",
+        "tui.agent_config.skills.auto_roots.source.agents_user",
+        "tui.agent_config.skills.auto_roots.source.agents_workspace",
+        "tui.agent_config.skills.auto_roots.source.aixcoding_user",
+        "tui.agent_config.skills.auto_roots.source.aixcoding_workspace",
+        "tui.agent_config.skills.auto_roots.source.chrys_user",
+        "tui.agent_config.skills.auto_roots.source.desktop_installed",
+        "tui.agent_config.skills.auto_roots.status.missing",
+        "tui.agent_config.skills.auto_roots.status.searched",
+        "tui.agent_config.skills.auto_roots.title",
+        "tui.agent_config.skills.auto_roots.unavailable",
         "tui.agent_config.skills.current_path",
         "tui.agent_config.skills.description",
         "tui.agent_config.skills.directory",
         "tui.agent_config.skills.empty",
         "tui.agent_config.skills.execution_timeout",
-        "tui.agent_config.skills.load_user_folder",
-        "tui.agent_config.skills.load_user_folder_tooltip",
-        "tui.agent_config.skills.load_working_folder",
-        "tui.agent_config.skills.load_working_folder_tooltip",
         "tui.agent_config.skills.missing_in_workspace",
         "tui.agent_config.skills.path_missing",
         "tui.agent_config.skills.placeholder.absolute_linux",

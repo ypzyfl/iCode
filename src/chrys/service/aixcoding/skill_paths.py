@@ -35,10 +35,14 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from chrys.foundation.models.session_env import SessionEnvironment
     from chrys.service.profiles.agents.schema import SkillsConfig
 
@@ -206,3 +210,167 @@ def cwd_aixcoding_skill_paths(config: SkillsConfig, runtime: SessionEnvironment 
         raise
     _detail_log.log(_DETAIL_LEVEL, "已登记 aixcoding 技能根目录（工作区）：%s", ", ".join(paths))
     return paths
+
+
+class SkillRootSource(StrEnum):
+    """Where an automatically scanned skill root comes from."""
+
+    CHRYS_USER = "chrys_user"
+    AIXCODING_WORKSPACE = "aixcoding_workspace"
+    AIXCODING_USER = "aixcoding_user"
+    DESKTOP_INSTALLED = "desktop_installed"
+    AGENTS_USER = "agents_user"
+    AGENTS_CWD = "agents_cwd"
+    AGENTS_WORKSPACE = "agents_workspace"
+
+
+class SkillRootGate(StrEnum):
+    """Why an automatic skill root is currently not searched."""
+
+    AIXCODING_USER_OFF = "aixcoding_user_off"
+    AIXCODING_CWD_OFF = "aixcoding_cwd_off"
+    AGENTS_USER_OFF = "agents_user_off"
+    AGENTS_CWD_PROFILE_OFF = "agents_cwd_profile_off"
+    WORKDIR_SKILLS_OFF = "workdir_skills_off"
+
+
+@dataclass(frozen=True)
+class SkillRootEntry:
+    """One automatic skill root as shown in the Skills settings panel."""
+
+    source: SkillRootSource
+    path: str
+    exists: bool
+    gate: SkillRootGate | None = None
+
+    @property
+    def searched(self) -> bool:
+        """Return whether the loader actually scans this root."""
+        return self.gate is None
+
+
+def _is_directory(path: str) -> bool:
+    try:
+        return Path(path).is_dir()
+    except OSError:
+        # Unreadable roots degrade to "not found" (§9: display only, never blocks loading).
+        return False
+
+
+def skill_root_entries(
+    config: SkillsConfig,
+    *,
+    workspace_cwd: str | None = None,
+    workspace_roots: Sequence[str] = (),
+    workdir_skills_enabled: bool = False,
+) -> list[SkillRootEntry]:
+    """Return every automatic skill root in the upstream scan order, with gates.
+
+    Mirrors ``chrys.service.skills.adapter._collect_skill_paths`` for the
+    automatic roots (profile ``paths`` are excluded: the panel edits them as
+    cards).  Fixed roots are listed even when missing or gated off; enumerated
+    roots (team subdirectories, desktop installed storage, workspace folders)
+    only when their container yields them.  ``gate`` is ``None`` when the root
+    is searched; otherwise it names the profile toggle or global setting that
+    disables it.  Entries whose ``gate`` is ``None`` carry the same paths, in
+    the same order, as the automatic roots ``_collect_skill_paths`` returns,
+    with one exception: a profile ``paths`` entry that duplicates an automatic
+    root makes the loader keep the profile copy and drop the automatic one
+    (fixed roots dedupe by string, workspace folder roots by filesystem
+    identity), while the panel still lists the automatic root row.
+    """
+    from chrys.foundation.models.workspace import path_identity
+    from chrys.foundation.platform import get_platform
+
+    entries: list[SkillRootEntry] = []
+    shown: set[str] = set()
+    scanned: set[str] = set()
+    identities: set[str | tuple[int, int]] = set()
+
+    def append_unique(source: SkillRootSource, path: str, gate: SkillRootGate | None) -> None:
+        if gate is None:
+            if path in scanned:
+                return
+            scanned.add(path)
+            # Only roots the loader actually scans take part in identity dedupe;
+            # a gated-off root is absent from the loader's scanned path list.
+            identities.add(path_identity(path))
+        elif path in shown:
+            return
+        shown.add(path)
+        entries.append(SkillRootEntry(source=source, path=path, exists=_is_directory(path), gate=gate))
+
+    chrys_user_dir = get_platform().config_dir / "skills"
+    append_unique(SkillRootSource.CHRYS_USER, str(chrys_user_dir.expanduser().resolve()), None)
+
+    cwd = workspace_cwd or None
+    if cwd is not None:
+        cwd_aixcoding = str((Path(cwd) / _TREE_NAME / _SKILLS_SUBDIRECTORY).resolve())
+        aixcoding_cwd_gate = None if config.auto_load_aixcoding_cwd_skills else SkillRootGate.AIXCODING_CWD_OFF
+        append_unique(SkillRootSource.AIXCODING_WORKSPACE, cwd_aixcoding, aixcoding_cwd_gate)
+
+    aixcoding_user_gate = None if config.auto_load_aixcoding_user_skills else SkillRootGate.AIXCODING_USER_OFF
+    base = user_aixcoding_dir().resolve()
+    for tree in (base, base.parent / _INTELLIJ_TREE_NAME):
+        append_unique(
+            SkillRootSource.AIXCODING_USER,
+            str((tree / _SKILLS_SUBDIRECTORY).resolve()),
+            aixcoding_user_gate,
+        )
+        append_unique(
+            SkillRootSource.AIXCODING_USER,
+            str((tree / _MARKET_SKILLS_SUBDIRECTORY).resolve()),
+            aixcoding_user_gate,
+        )
+        for team_dir in _team_skill_dirs(tree / _TEAM_SKILLS_SUBDIRECTORY):
+            append_unique(SkillRootSource.AIXCODING_USER, team_dir, aixcoding_user_gate)
+    for installed in desktop_installed_skill_paths():
+        append_unique(SkillRootSource.DESKTOP_INSTALLED, installed, aixcoding_user_gate)
+
+    from chrys.service.skills.adapter import user_agents_dir
+
+    agents_user_gate = None if config.auto_load_user_agents_skills else SkillRootGate.AGENTS_USER_OFF
+    append_unique(
+        SkillRootSource.AGENTS_USER,
+        str((user_agents_dir() / "skills").expanduser().resolve()),
+        agents_user_gate,
+    )
+
+    if config.auto_load_cwd_agents_skills:
+        cwd_agents_gate = None if workdir_skills_enabled else SkillRootGate.WORKDIR_SKILLS_OFF
+    else:
+        cwd_agents_gate = SkillRootGate.AGENTS_CWD_PROFILE_OFF
+    if cwd is not None:
+        cwd_agents = str((Path(cwd) / ".agents" / "skills").expanduser().resolve())
+        append_unique(SkillRootSource.AGENTS_CWD, cwd_agents, cwd_agents_gate)
+        for folder in workspace_roots:
+            if not folder:
+                continue
+            try:
+                if not Path(folder).is_dir():
+                    continue
+            except OSError:
+                # Panel-only tolerance: the loader may propagate an unreadable
+                # workspace folder instead of skipping it.
+                continue
+            skill_dir = str((Path(folder) / ".agents" / "skills").expanduser().resolve())
+            if cwd_agents_gate is None:
+                identity = path_identity(skill_dir)
+                if identity in identities or skill_dir in scanned:
+                    continue
+                identities.add(identity)
+                scanned.add(skill_dir)
+                shown.add(skill_dir)
+            elif skill_dir in shown:
+                continue
+            else:
+                shown.add(skill_dir)
+            entries.append(
+                SkillRootEntry(
+                    source=SkillRootSource.AGENTS_WORKSPACE,
+                    path=skill_dir,
+                    exists=_is_directory(skill_dir),
+                    gate=cwd_agents_gate,
+                )
+            )
+    return entries

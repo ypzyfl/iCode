@@ -2903,11 +2903,113 @@ msgstr ""
 msgid "tui.agent_config.skills.allowed_extensions"
 msgstr ""
 
-#. English: Also auto-loaded when Load skills from working folder and Load
-#. working directory skills are on
-#. chrys-meta={"fingerprint":"a0d79e763a4cc9abe788ed755de87506630af4f7ef530b265e44bf426150af65","multiline":false,"placeholders":[]}
+#. English: Also auto-loaded from the working folder when Load working
+#. directory skills is on under Settings
+#. chrys-meta={"fingerprint":"883ef4125bde2475e02b727a1e8d74c19861050f0684575f6c1117a02d9d4dd4","multiline":false,"placeholders":[]}
 #: src/chrys/app/tui/screens/agents/panels/skills.py
 msgid "tui.agent_config.skills.auto_load_covered"
+msgstr ""
+
+#. English: Directories searched automatically, in scan order (read-only)
+#. chrys-meta={"fingerprint":"2b65f037737bcfde708326ce197238589186c91be13af03ba6f7cf5cb665db7a","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.description"
+msgstr ""
+
+#. English: Not searched: disabled in profile (auto_load_cwd_agents_skills)
+#. chrys-meta={"fingerprint":"7ec8384cf15f31df5ae45e418fe7380c0709b9b401c0f27fc5fff78429de796b","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.agents_cwd_profile_off"
+msgstr ""
+
+#. English: Not searched: disabled in profile (auto_load_user_agents_skills)
+#. chrys-meta={"fingerprint":"8da5c035d040f8a191d99f46e28d7eb3ddca8f12234a33f0c7a6df67247943d8","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.agents_user_off"
+msgstr ""
+
+#. English: Not searched: disabled in profile (auto_load_aixcoding_cwd_skills)
+#. chrys-meta={"fingerprint":"fc2606261066bd8750f9ba27e29b4522c798c688a6e83443b8079eb7ae0ba0ae","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.aixcoding_cwd_off"
+msgstr ""
+
+#. English: Not searched: disabled in profile (auto_load_aixcoding_user_skills)
+#. chrys-meta={"fingerprint":"36a128b0240fce4f6a607d914a351bdf2f20bcae5a099181eb2270a73f09e1ca","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.aixcoding_user_off"
+msgstr ""
+
+#. English: Not searched: working directory skills are off in Settings
+#. chrys-meta={"fingerprint":"e338fa3bcefb7fe756a737c32e2b72850e5dbac54918cb29d5a0a9f66bc907af","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.gate.workdir_skills_off"
+msgstr ""
+
+#. English: Working folder agents
+#. chrys-meta={"fingerprint":"6239944cd46d69209a4a7cb3847654260ef62b9c8274afd198f701e99e34e510","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.agents_cwd"
+msgstr ""
+
+#. English: User agents
+#. chrys-meta={"fingerprint":"063c75a35dc8124b87c6cecb2a4dbdefbfbd7543353361176670e967a573bbb8","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.agents_user"
+msgstr ""
+
+#. English: Workspace folder agents
+#. chrys-meta={"fingerprint":"c98e2940a65758055db4dac659210da892a10f27a140ce5691b314b3ddc19388","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.agents_workspace"
+msgstr ""
+
+#. English: AIxCoding user
+#. chrys-meta={"fingerprint":"53b60d25245fc1bd5ba36ed7df417fe15294c0a00a953402ec5d994e7f2c7084","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.aixcoding_user"
+msgstr ""
+
+#. English: Workspace AIxCoding
+#. chrys-meta={"fingerprint":"9a459a064339d132e680135694be42b4565f23e9041291cc871ba03482a986fd","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.aixcoding_workspace"
+msgstr ""
+
+#. English: Chrys user
+#. chrys-meta={"fingerprint":"3ae11e71aa6acbace3c6bb62e1337c1545611ab11ef22e11a2728171a5a3e2fc","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.chrys_user"
+msgstr ""
+
+#. English: Desktop installed
+#. chrys-meta={"fingerprint":"68ccfaa06b8d78ceb03fe6af3917cfb3b4dac8096679f1ecc56ff6f71346b8af","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.source.desktop_installed"
+msgstr ""
+
+#. English: Not found
+#. chrys-meta={"fingerprint":"f82a6163bb532943ef90dc44facd4cf98e12c0aac4126e6ca68c3d19d2febbfb","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.status.missing"
+msgstr ""
+
+#. English: Searched
+#. chrys-meta={"fingerprint":"38a81907d6ef136d3574b614bbb662afe1deb2bc1156dbd166eb243cb111c996","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.status.searched"
+msgstr ""
+
+#. English: Auto-loaded Directories
+#. chrys-meta={"fingerprint":"7d081da306d6bd59c6dfef17fdfc04280769f672ffc8118d140ba47455d7d558","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.title"
+msgstr ""
+
+#. English: Auto-loaded directories could not be listed
+#. chrys-meta={"fingerprint":"c4e108e6dce27d07bd8607b51b2ef3c73df4e67b62fd813d373fa1bfad937b08","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/agents/panels/skills.py
+msgid "tui.agent_config.skills.auto_roots.unavailable"
 msgstr ""
 
 #. English: Current: {path}{note}
@@ -2938,34 +3040,6 @@ msgstr ""
 #. chrys-meta={"fingerprint":"03d3349889e684946cd66d092da73b90c854d027019bf10eea9f8d587c7f4bdf","multiline":false,"placeholders":[]}
 #: src/chrys/app/tui/screens/agents/validation_messages.py
 msgid "tui.agent_config.skills.execution_timeout"
-msgstr ""
-
-#. English: Load skills from user folder (if present)
-#. chrys-meta={"fingerprint":"8dd545af5fd5fb55391a75d412b3a09d598721fad65c9d802d5454a23f235188","multiline":false,"placeholders":[]}
-#: src/chrys/app/tui/screens/agents/panels/skills.py
-msgid "tui.agent_config.skills.load_user_folder"
-msgstr ""
-
-#. English: Auto-load skills from the shared cross-tool agents skills directory
-#. in your home folder.
-#. chrys-meta={"fingerprint":"1534a563d541e4c8a89e1ef6a7b2532bda1136cf07265e15b2e5ab9231c92f3b","multiline":false,"placeholders":[]}
-#: src/chrys/app/tui/screens/agents/panels/skills.py
-msgid "tui.agent_config.skills.load_user_folder_tooltip"
-msgstr ""
-
-#. English: Load skills from working folder (if present)
-#. chrys-meta={"fingerprint":"0947f3ac2fa313a65b295ce84b3d0803c65befae786b812faced8e16a9f34df1","multiline":false,"placeholders":[]}
-#: src/chrys/app/tui/screens/agents/panels/skills.py
-msgid "tui.agent_config.skills.load_working_folder"
-msgstr ""
-
-#. English: Auto-load skills from the agents skills directory under the current
-#. working folder when Load working directory skills is on under Settings →
-#. Safety → Working directory trust. Reloaded automatically when the working
-#. directory changes (/chdir or file picker).
-#. chrys-meta={"fingerprint":"668ea359999c6ce8799f9f43bb9914ff7ca4bfc01a97d048c380b287ef4eb519","multiline":false,"placeholders":[]}
-#: src/chrys/app/tui/screens/agents/panels/skills.py
-msgid "tui.agent_config.skills.load_working_folder_tooltip"
 msgstr ""
 
 #. English: Missing in current workspace

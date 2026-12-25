@@ -1326,3 +1326,25 @@ self-review / plan 与 design 修订三十九同步。
 
 **未验证**：真实多实例并发发生于生产环境的概率未测（以线程事件确定交错复现 B4）；
 生产网关/真实安装器端到端未实跑；完整定制套件本轮未重跑。
+
+### 2026-12-23 就绪弹框文案精简（design 修订四十一）
+
+**范围**：`src/chrys/app/aixcoding/update/dialog.py::_READY_BODY` 去掉「（可能提示管理员
+权限或未知发布者），安装完成后重新打开 AIxCoding」；删除后半句后 `_READY_BODY` 变为单行，
+按 `ruff format` 合并隐式拼接（语义不变）。`aixcoding/tests/auto_update/test_dialog.py`
+断言同步：包含「向导中完成安装」、不包含「重新打开 AIxCoding」。requirements / design /
+verification 活文档追加。
+
+**命令与结果（R8）**：
+
+- `uv run pytest aixcoding/tests/auto_update/ -q -p no:cacheprovider -n0`
+  → **129 passed, 2 skipped**
+- `uv run pytest aixcoding/tests/auto_update/test_dialog.py -q -p no:cacheprovider -n0`
+  → **10 passed**
+- `uv run ruff check src/chrys/app/aixcoding/update/dialog.py aixcoding/tests/auto_update/test_dialog.py`
+  → All checks passed!
+- `uv run ruff format --check src/chrys/app/aixcoding/update/dialog.py aixcoding/tests/auto_update/test_dialog.py`
+  → 2 files already formatted
+- `uv run ty check --error-on-warning src/chrys/app/aixcoding/update/dialog.py`
+  → All checks passed!
+- `uv run python aixcoding/tools/check_docs.py --closure` → check_docs: OK
