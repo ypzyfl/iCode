@@ -13,12 +13,6 @@ aixcoding-cli
 
 AIxCoding-CLI uses the directory it was started in as the working directory.
 
-You can also specify a working directory with `-C` or `--workdir`, without first entering the working directory:
-
-```shell
-aixcoding-cli -C <working-directory>
-```
-
 ## 2. Change the working directory during a session
 
 When the agent is idle, click the current working directory path at the right end of the conversation area's bottom border, or enter `/chdir` in the input field to open the "Change Directory" dialog. Browse to and select the target directory. To create a new folder, click the folder it should go in, click "New Folder", enter a name, and press Enter; the new folder is then selected. If you have used the target working directory recently, select it from the "Recent" group on the "Favorites" tab.
@@ -47,48 +41,6 @@ A workspace groups a primary folder and optional reference folders. A session ca
 
 After you select a folder, you return to the workspace form. AIxCoding-CLI checks the selection before you can save. You can cancel the form while this check is in progress. AIxCoding-CLI adds a reference folder only if it is available and neither matches, contains, nor is contained by the primary folder or another reference folder. When you create or save a workspace, AIxCoding-CLI checks for a duplicate name or an identical set of folders. If it finds a duplicate, the form keeps your draft so you can change the name or folders.
 
-If saving fails, the form displays the reason and keeps your draft so you can retry.
-
-Workspaces containing the current directory come first, followed by the most recently used workspaces. The picker, sidebar and command suggestions show the choices by recent use while AIxCoding-CLI checks which workspaces contain the current directory. The picker opens with your current workspace or **Unspecified** highlighted. Choose a workspace in the picker or enter `/workspace switch <name>` to switch directly. Choose **Unspecified** or enter `/workspace switch Unspecified` to switch to Unspecified in the current working directory. If the conversation has messages, choose **Move this session**, **New session**, or **Cancel**. **New session** keeps the original conversation and starts another under the selected item. Selecting the current item closes the picker. If the selected workspace's primary folder is missing, AIxCoding-CLI shows the workspace name and folder path.
-
-Use **Edit** at the end of a row to change the name and reference folders, including when the primary folder is missing. The picker marks a missing primary folder, and the editor and status-bar tooltip mark the missing folders they list, in the theme's warning color. Restore a missing primary folder before entering the workspace, or create a workspace to use a different primary folder. Click **✕** to remove a reference folder.
-
-Use **Delete** to remove a workspace. Its folders and conversations are kept, and its conversations appear under Unspecified. You can delete the current workspace even if its primary folder is missing. The current session stays in its working directory; if that folder is missing, AIxCoding-CLI asks you to choose a replacement when you next send a message.
-
-If someone edits or deletes the same workspace while you have it open, the form keeps your draft. You can copy it before closing the form. If the workspace still exists, reopen it to make changes.
-
-The bottom status bar shows the current workspace or Unspecified. On narrower terminals, it shortens the workspace, agent, and model names and may hide their labels. Open the **Workspace** page in the right sidebar to browse and open conversations by workspace; the sidebar opens on this page by default. Sessions that only contain saved `/btw` side questions also appear here. Each workspace lists five conversations at a time, and so does the list of workspaces; use **Show more** / **Show less** to expand or shorten a list. You can quit AIxCoding-CLI while the page is loading archived sessions.
-
-When the primary folder is available and the workspace has reference folders, the picker shows their count next to the primary folder path. The status-bar tooltip names the primary folder and lists reference folders, with a count for any remaining reference folders.
-
-To start in a workspace, pass its name or ID with `--workspace`. `aixcoding-cli run` accepts the same option. It cannot be combined with `-C`.
-
-```shell
-aixcoding-cli --workspace <workspace-name>
-```
-
-Manage workspaces from the command line without opening a session. `new` uses the current directory as the primary folder. You can select a workspace by name (ignoring case), full ID, or unique ID prefix. At startup, `--workspace` prioritizes a full ID. Workspace management commands require a selector that identifies a single workspace. If a name conflicts with an ID or prefix, use another unique selector or rename the conflicting workspace in the TUI picker. Sessions that are already open see these changes the next time they open.
-
-```shell
-aixcoding-cli workspace list
-aixcoding-cli workspace list --json
-aixcoding-cli workspace new <name>
-aixcoding-cli workspace rename <workspace> <new-name>
-aixcoding-cli workspace add-folder <workspace> <path>
-aixcoding-cli workspace remove-folder <workspace> <path>
-aixcoding-cli workspace delete <workspace>
-```
-
-AIxCoding-CLI opens the session in the workspace's primary folder, and the agent can also work in its reference folders. If AIxCoding-CLI cannot find or access reference folders, it opens the workspace without them and shows one warning listing their paths. Restore access to those folders and reopen the session, or remove them from the workspace.
-
-`/new`, `/clear` and forking keep the session in its workspace. Before `/chdir` or **Change Directory** moves you away from the primary folder, AIxCoding-CLI asks you to confirm. It tells you if the current session can already use the target folder without changing its working directory. Moving the session makes it Unspecified. If it has messages, you can also start a new Unspecified session in the destination and keep the original session in its workspace.
-
-If the primary folder no longer exists when you resume a workspace session, AIxCoding-CLI asks you to choose a replacement working directory. The session opens in that directory as Unspecified. If you started AIxCoding-CLI with `--workspace`, it reports the missing folder and exits.
-
-When you add a folder link or a subfolder reached through one, AIxCoding-CLI saves the path through the link. If the link later points somewhere else, reopen the workspace to use the new target.
-
-If your workspace list was saved by a newer version of AIxCoding-CLI, this version shows a warning and does not save workspace changes.
-
 ### Workspace commands in the terminal
 
 In the terminal, type a space after `/workspace` for action and name suggestions, with the current workspace marked **◦**. See [Slash commands](../../reference/tui-slash-commands.md) for how Enter treats a highlighted suggestion.
@@ -100,9 +52,6 @@ In the terminal, type a space after `/workspace` for action and name suggestions
 | `/workspace switch <name>` | Switch to the named workspace. |
 | `/workspace switch Unspecified` | Switch to Unspecified and keep the working directory. The terminal also accepts the label shown in the current display language. |
 | `/workspace new <name>` | Create a workspace with the current directory as its primary folder. After entering the workspace, use `/workspace add-folder <path>` to add reference folders. |
-| `/workspace rename <new name>` | Rename the current workspace. |
-| `/workspace add-folder <path>` | Add a reference folder to the current workspace. |
-| `/workspace remove-folder <path>` | Remove a reference folder from the current workspace. |
 | `/workspace delete <name>` | Delete the named workspace immediately. Its folders and conversations are kept. |
 
 When you switch with `/workspace switch` and the conversation already has messages, you can move the conversation, start a new session, or cancel the switch. If you cancel, you can enter the saved workspace later from the workspace picker.

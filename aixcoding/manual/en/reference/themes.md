@@ -1,6 +1,6 @@
 # Theme File Reference
 
-AIxCoding-CLI supports theme files for customizing the appearance of the terminal user interface (TUI). This page describes the file format, common color fields, and loading rules. To edit and save themes through the interface, see [Customize themes](../guides/configuration/themes.md).
+AIxCoding-CLI supports theme files for customizing the appearance of the terminal user interface (TUI). This page describes the file format, common color fields, and loading rules.
 
 ## 1. File Location and Naming
 

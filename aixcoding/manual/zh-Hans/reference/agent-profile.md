@@ -123,8 +123,8 @@ tools:
 | `builtins` | 字符串列表 | `[]` | 要启用的内置工具类别，可用值见[类别和名称概览](tool-kinds-and-names.md#1-类别和名称概览)中“内置”为“是”的行。内置智能体都不包含 `web_search` 和 `web_fetch`。每个智能体都有 `sleep`，无需列出。 |
 | `mcp` | 对象列表 | `[]` | 模型上下文协议（Model Context Protocol，MCP）服务器配置，见 [tools.mcp](#toolsmcp)。 |
 | `shell_filter` | 字符串或对象 | 未设置（不进行 Shell 过滤） | 限制 Shell 工具可以执行的命令，见 [tools.shell_filter](#toolsshell_filter)。 |
-| `web_search` | 对象 | 未设置（使用用户设置） | `web_search` 工具的模式和搜索提供方，见 [tools.web_search](#toolsweb_search)。 |
-| `web_fetch` | 对象 | 未设置（使用用户设置） | `web_fetch` 工具的模式和限制，见 [tools.web_fetch](#toolsweb_fetch)。 |
+| `web_search` | 对象 | 未设置（使用用户设置） | `web_search` 工具的模式和搜索提供方。 |
+| `web_fetch` | 对象 | 未设置（使用用户设置） | `web_fetch` 工具的模式和限制。 |
 
 ### tools.mcp
 
@@ -156,7 +156,7 @@ tools:
         Authorization: "Bearer {{MCP_API_TOKEN}}"
 ```
 
-`env` 和 `headers` 都是键值映射：左侧填写变量名或请求头名称，右侧填写对应的值。值可以直接填写，也可以用 `{{ENV_VAR}}` 引用启动 AIxCoding-CLI 前已设置的环境变量，或用 `{{!command}}` 使用命令输出的内容（参阅通过命令获取 API 密钥）。`env` 中引用的变量缺失或为空，或者命令第一次就失败时，服务器连接失败；`headers` 仅在 `resolve_header_templates` 为 `true` 时解析占位符并应用这一规则。
+`env` 和 `headers` 都是键值映射：左侧填写变量名或请求头名称，右侧填写对应的值。值可以直接填写，也可以用 `{{ENV_VAR}}` 引用启动 AIxCoding-CLI 前已设置的环境变量，或用 `{{!command}}` 使用命令输出的内容。`env` 中引用的变量缺失或为空，或者命令第一次就失败时，服务器连接失败；`headers` 仅在 `resolve_header_templates` 为 `true` 时解析占位符并应用这一规则。
 
 | 字段 | 类型 | 默认值 | 适用范围 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -186,7 +186,7 @@ tools:
 
 `enabled` 和 `load_prompts` 按 profile 的布尔写法读取：`false`、`no`、`off`、`0` 按假处理，不区分大小写，带不带引号都行；其余非空文本按真，空文本（含只有空白）按假。省略该字段、或只写字段名不给值，取默认 `true`。
 
-`allowed_tools` 和 `always_load` 填写服务器提供的原始工具名称。`tool_name_prefix` 会改变智能体调用工具时使用的名称；`approval.overrides` 也使用这个名称。名称生成规则见 [MCP 工具名称](./tool-kinds-and-names.md#5-mcp-工具名称)。如果填写的某个名称可能指两个工具（例如前缀为 `gh` 时，服务器的 `search` 工具会变成 `gh_search`，恰好是另一个工具的原始名称），智能体会加载失败。错误信息会指出这个名称，并为它匹配到的每个工具给出一个只对应该工具的名称：本例中服务器的 `search` 写 `search`，服务器的 `gh_search` 写 `gh_gh_search`。把这个名称换成你想让智能体使用的那些工具对应的名称。如果错误信息说没有名称能单独对应某个工具，请换一个 `tool_name_prefix`。
+`allowed_tools` 和 `always_load` 填写服务器提供的原始工具名称。`tool_name_prefix` 会改变智能体调用工具时使用的名称；`approval.overrides` 也使用这个名称。名称生成规则见 [MCP 工具名称](tool-kinds-and-names.md#5-mcp-工具名称)。如果填写的某个名称可能指两个工具（例如前缀为 `gh` 时，服务器的 `search` 工具会变成 `gh_search`，恰好是另一个工具的原始名称），智能体会加载失败。错误信息会指出这个名称，并为它匹配到的每个工具给出一个只对应该工具的名称：本例中服务器的 `search` 写 `search`，服务器的 `gh_search` 写 `gh_gh_search`。把这个名称换成你想让智能体使用的那些工具对应的名称。如果错误信息说没有名称能单独对应某个工具，请换一个 `tool_name_prefix`。
 
 启用按需加载时，AIxCoding-CLI 还会添加用于查看、加载和卸载 MCP 工具的控制工具，名称规则见 [MCP 工具名称](tool-kinds-and-names.md#5-mcp-工具名称)。此时，`tool_name_prefix` 不能超过 49 个字符。
 
@@ -243,75 +243,6 @@ tools:
 
 在自定义规则中，`commands` 填写可执行文件名，例如 `[git, rg]`。名称区分大小写；使用绝对路径时需要填写完整路径。对于由 `|`、`&&`、`||` 或 `;` 等连接的多个命令，AIxCoding-CLI 会分别检查每一段，所有命令名都符合规则后才会执行。以上示例允许 `rg foo .`；`rg foo . | less` 会被阻止，因为管道右侧的 `less` 不在允许名单中。
 
-### tools.web_search
-
-`web_search` 字段配置 `web_search` 工具，仅在 `builtins` 包含 `web_search` 时生效。省略的字段使用[网络工具用户设置](settings.md#网络工具)。配置步骤和各提供方的行为参阅[配置网络工具](../guides/configuration/web-tools.md#配置网络工具)。
-
-```yaml
-tools:
-  builtins: [filesystem.read, search, web_search]
-  web_search:
-    mode: auto
-    fallback_chain: [primary, backup]
-    num_results: 8
-    timeout_seconds: 30
-    providers:
-      primary:
-        type: tavily
-        api_key_env: TAVILY_API_KEY
-      backup:
-        type: duckduckgo_html
-```
-
-| 字段 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `mode` | `auto`、`provider`、`off` 或布尔值 | 用户设置 `tools.web_search.mode`（`auto`） | `auto`：`provider`、`fallback_chain` 和 `providers` 均省略时使用 Exa 公开端点；配置了 `providers` 时必须设置 `fallback_chain`。`provider`：只使用 `provider` 指定的一个提供方，不能设置 `fallback_chain`。`off`：关闭网络搜索。`true` 表示 `auto`，`false` 表示 `off`。其他值会导致整个智能体配置被跳过。 |
-| `provider` | 字符串 | 未设置 | `provider` 模式使用的提供方在 `providers` 中的 ID，不能与 `fallback_chain` 同时使用。 |
-| `fallback_chain` | 字符串列表 | 未设置 | `auto` 模式下按顺序尝试的提供方 ID（均需在 `providers` 中），最多 5 个，不能重复。 |
-| `providers` | 对象 | 未设置 | 以自定义 ID 为键的提供方配置。ID 以小写字母开头，只能包含小写字母、数字、`_` 和 `-`，最长 64 个字符。 |
-| `num_results` | 整数 | 用户设置 `tools.web_search.num_results`（`8`） | 智能体未指定数量时每次搜索返回的结果数，范围 `1`–`20`。 |
-| `timeout_seconds` | 整数 | 用户设置 `tools.web_search.timeout_seconds`（`30`） | 整个搜索调用的截止时间（秒），范围 `1`–`120`。 |
-
-数值超出范围或 `providers` 条目格式错误时，同样会导致该配置被跳过。与模式不符的组合（例如 `provider` 模式未设置 `provider`，或选用了 `providers` 中不存在的提供方）则会让智能体不包含网络工具，AIxCoding-CLI 会显示一条写明原因的警告。
-
-`providers` 中的每一项支持以下字段：
-
-| 字段 | 适用于 | 说明 |
-| --- | --- | --- |
-| `type` | 全部 | 必填。无需密钥的服务为 `exa_mcp`、`bing_html`、`duckduckgo_html` 或 `keenable`；需要密钥的搜索 API 为 `tavily`、`brave` 或 `exa`；自己的端点为 `custom_http`。 |
-| `api_key_env` | `tavily`、`brave`、`exa` | 必填。保存 API 密钥的环境变量名。这些类型不接受其他字段。 |
-| `preset` | `custom_http` | `searxng` 或 `serpapi`，为对应服务自动填写请求和响应映射；`serpapi` 还会设置 `endpoint` 和 `auth`。自己填写的字段优先。 |
-| `endpoint` | `custom_http` | 搜索端点 URL。还需在用户设置 `tools.web_search.custom_endpoints` 中授权该端点及其读取的每个环境变量。 |
-| `method` | `custom_http` | `GET`（默认）或 `POST`。 |
-| `auth` | `custom_http` | 对象，包含 `location`（`header`、`query` 或默认的 `none`）、`name`（请求头或查询参数名）、`key_env`（保存密钥的环境变量）和可选的 `prefix`（例如 `"Bearer "`）。`location` 为 `header` 时，`name` 必须是 `Authorization`、`X-API-Key` 或 `X-Subscription-Token`。 |
-| `headers` | `custom_http` | 只能包含 `Accept` 和 `Content-Type`，且内容类型必须为 `application/json`。密钥应通过 `auth` 传递，不能写在请求头中。 |
-| `request` | `custom_http` | `query_params`，以及 `POST` 时的 `json`。写成 `{$input: query}`、`{$input: limit}`、`{$input: allowed_domains}` 或 `{$input: blocked_domains}` 的值会替换为对应的搜索参数，`{$env: NAME}` 会替换为环境变量。 |
-| `response` | `custom_http` | 指向响应内容的 JSON Pointer：`results_pointer` 和 `url_pointer`（未使用预设时必填），以及可选的 `title_pointer` 和 `snippet_pointer`。 |
-
-`exa_mcp`、`bing_html`、`duckduckgo_html` 和 `keenable` 只接受 `type` 字段。
-
-DeepSeek Search API 的完整 `custom_http` 示例见[配置网络工具](../guides/configuration/web-tools.md#配置网络工具)。DeepSeek 服务端 `web_search` 的支持模型和计费以 DeepSeek 官方文档为准。
-
-### tools.web_fetch
-
-`web_fetch` 字段配置 `web_fetch` 工具，仅在 `builtins` 包含 `web_fetch` 时生效。省略的字段使用[网络工具用户设置](settings.md#网络工具)。
-
-```yaml
-tools:
-  builtins: [filesystem.read, search, web_search, web_fetch]
-  web_fetch:
-    mode: on
-    max_tokens: 16000
-    timeout_seconds: 60
-```
-
-| 字段 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `mode` | `on`、`off` 或布尔值 | 用户设置 `tools.web_fetch.mode`（`on`） | `on` 时 `web_fetch` 可用；`off` 时不提供。`true` 表示 `on`，`false` 表示 `off`。 |
-| `max_tokens` | 整数 | 用户设置 `tools.web_fetch.max_tokens`（`16000`） | 读取的页面最多返回的词元数，范围 `1`–`64000`。智能体可以要求更少，但不能更多。 |
-| `timeout_seconds` | 整数 | 用户设置 `tools.web_fetch.timeout_seconds`（`60`） | 整个网页读取调用的截止时间（秒），范围 `1`–`120`。 |
-
-网络访问（代理、来源列表和自定义端点授权）只能在用户设置中配置，不能写在智能体配置文件中。参阅设置文件参考中的[网络工具](settings.md#网络工具)。
 
 ## 8. extensions
 
@@ -320,7 +251,7 @@ extensions:
   - tracker
 ```
 
-智能体按顺序加载的 [Python 扩展](../guides/extensions/python-extensions.md#python-扩展) ID。未安装的扩展仍保留在列表中；智能体启动时不包含它，并显示警告。
+智能体按顺序加载的 Python 扩展 ID。未安装的扩展仍保留在列表中；智能体启动时不包含它，并显示警告。
 
 ## 9. approval
 
@@ -401,7 +332,7 @@ approval:
 
 网络工具也是例外：`web_search` 和 `web_fetch` 类别的工具默认需要审批，即使 `default` 为 `auto`。该规则在 `overrides` 中的规则之后、`default` 之前生效。如需修改，在 `overrides` 中显式配置该类别或工具名称的审批级别，例如 `web_search: auto`。
 
-[Python 扩展](../guides/extensions/python-extensions.md#python-扩展)中的工具遵循同样的规则，作者标记为可以直接运行的工具除外。如需修改，为扩展的类别或其中某个工具配置审批级别，例如 `extension.tracker: auto`。
+Python 扩展中的工具遵循同样的规则，作者标记为可以直接运行的工具除外。如需修改，为扩展的类别或其中某个工具配置审批级别，例如 `extension.tracker: auto`。
 
 ## 10. skills
 
@@ -429,7 +360,7 @@ skills:
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `paths` | 字符串列表 | `[]` | 额外的技能搜索根目录。AIxCoding-CLI 在每个目录及其最多两层子目录中查找 `SKILL.md`；找到后不再搜索该技能目录的内部。相对路径按当前[工作目录](../guides/daily-use/workspaces.md)解析；路径开头的 `~` 由 AIxCoding-CLI 展开为当前用户主目录。 |
+| `paths` | 字符串列表 | `[]` | 额外的技能搜索根目录。AIxCoding-CLI 在每个目录及其最多两层子目录中查找 `SKILL.md`；找到后不再搜索该技能目录的内部。相对路径按当前[工作目录](../guides/daily-use/workspaces.md#工作目录)解析；路径开头的 `~` 由 AIxCoding-CLI 展开为当前用户主目录。 |
 | `inline` | 对象列表 | `[]` | 直接写在配置中的技能，见下文。 |
 | `script_timeout` | 正整数 | `300` | 技能脚本最长运行秒数。省略或只写字段名不给值时取默认 `300`；写成非正整数的具体值会导致整个 agent profile 被跳过。 |
 | `script_extensions` | 字符串列表 | `[.py, .sh, .ps1]` | 允许作为技能脚本运行的扩展名；所需解释器必须已经安装。 |

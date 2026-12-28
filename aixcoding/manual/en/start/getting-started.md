@@ -2,7 +2,7 @@
 
 This tutorial shows how to install AIxCoding-CLI and use agents to complete a development task in a working directory.
 
-Enter `/workspace new <name>` to create a workspace for related folders and conversations. The bottom status bar shows the current workspace, and the sidebar **Workspace** page groups conversations by workspace.
+Enter `/chdir <project directory>` to switch to a project directory and start working.
 
 ## 1. Install AIxCoding-CLI
 
@@ -18,27 +18,21 @@ The CLI ships installers for the platforms below. Before installing, download th
 
 ### Kylin OS / UnionTech OS
 
-To confirm the processor architecture when downloading, run `uname -m` in a terminal: pick the x64 build when it shows `x86_64` and the ARM64 build when it shows `aarch64`.
-
 1. Double-click the downloaded `.deb` package to open the installer.
 2. When the installer says that authentication is required to install the package, select your user, enter your password, and click Authorize.
 3. Click Install and wait until it reports that the installation succeeded; if it says the same version is already installed, you can click Reinstall.
 
 ### Windows
 
-To confirm the processor type, open Settings → System → About → System type and pick the x64 or ARM64 package accordingly.
-
-1. Double-click the downloaded installer and run it. If the system blocks installation or cannot verify the publisher, stop: check the package signature, or compare its SHA256 digest with one obtained independently from a trusted release channel (see [Build information](../guides/daily-use/build-info.md)); if you cannot verify the source or the installer is still blocked, contact support.
-2. The setup wizard is in English. Follow the prompts and click **Install** to start.
-3. If the wizard offers these options, on the final page you can select Run AIxCoding and Create a desktop shortcut; click Finish to close the installer.
-4. Open a new terminal.
+1. Double-click the downloaded installer. If Windows shows "Smart App Control blocked an app that may be unsafe", first turn off Smart App Control: open Settings → Privacy & security → Windows Security → App & browser control → Smart App Control settings, choose Off, then run the installer again.
+2. In the setup wizard, choose the installation location and click Install to start the installation.
+3. On the final page you can select "Run AIxCoding" and "Create a desktop shortcut"; click "Finish" to close the installer.
+4. If you did not select "Run AIxCoding", open a new terminal.
 
 ### macOS
 
-To confirm the chip type, open About This Mac from the Apple menu and pick the package for Apple silicon or Intel.
-
 1. Double-click the downloaded `.pkg` package to open the Install AIxCoding-CLI wizard, which walks through the Introduction, Destination Select and Installation Type pages.
-2. If macOS says the package cannot be verified, stop: check the package signature or its SHA256 digest (see [Build information](../guides/daily-use/build-info.md)); if you cannot verify the source or the installer is still blocked, contact support.
+2. If macOS says the package was "Not Opened" (Apple cannot verify the software), open System Settings → Privacy & Security, allow the package to open under Security, then open the package again.
 3. On the Installation Type page click Install, and click Close once the installer reports that the installation succeeded.
 
 ### Verify the installation
@@ -144,34 +138,6 @@ Press **Enter** to send a message, and **Shift+Enter**, **Ctrl+Enter** or **Ctrl
 Some terminals, including macOS's built-in Terminal and some tmux setups, can't tell Shift+Enter or Ctrl+Enter apart from Enter and send the message instead. Use Ctrl+J there.
 
 In other multi-line fields, **Enter** and **Shift+Enter** start a new line. In the Ctrl+O editor, press **Ctrl+O** or **Ctrl+Enter** to commit.
-
-### Attach images, quote the conversation and paste long text
-
-Paste a screenshot or an image, or drop an image file into the message box, and it shows as **[Image #1]**. Select part of the conversation with the mouse to show **Quote │ Copy**. Click **Quote** to insert **[Quote #1]** at the cursor, or click **Copy** to put the selected text on the clipboard. Opening prompt history with **Ctrl+R** hides the buttons and keeps the selection. Long pasted text, more than 800 characters or six lines or more (fewer in a very short terminal), shows as **[Pasted text #1 +5 lines]**. Keep typing around them as usual; each message numbers each kind from 1. In `/diff`, point at a line to reveal 💬, click its number to write a comment (Shift+Enter for a new line), then press Enter to add it to the message box; click 💬 to edit, and return to chat to send. The quote also carries the line before and after it; click the label to preview it, with 💬 on the quoted line.
-
-Click an image or quote label for a read-only preview. A label is edited as one piece: the cursor steps over it, and Backspace or Delete removes all of it. Click a pasted-text label to edit that text in the prompt editor; it stays folded while it is still long. Press **Ctrl+O** to open the prompt editor on the full text to be sent: save without changes to keep the labels; after any change, the message box shows the full text. Press **Ctrl+Z** to undo a save that changed the message.
-
-When you send, each label is replaced by what it stands for: the images go to the model with your message, pasted text goes back where its label was, and a quote goes on lines of its own as a block quote, so any headings, lists or code in it stay inside the quote. A quote is what someone else said, so an `@file` or `` !`command` `` in it does nothing: it is sent with a backslash in front so it stays plain text. Pasted text counts as your own words and works like typed text. Your message, and what you bring back with the Up arrow or from prompt history, shows that full text rather than the labels. After you send a message, press **Ctrl+Z** in the empty message box to get the whole message back, labels included.
-
-### Read and copy replies
-
-All agents' replies support Markdown, formulas and Mermaid diagrams. Formulas in your own messages are not rendered as math.
-
-Lists and quotes can contain headings, tables, code and formulas.
-
-Single-line math is written with `$...$` or `\(...\)`. Display formulas in `math` code blocks, `$$...$$` or `\[...\]` can show fractions, matrices and aligned equations. Ordinary text, prices and shell variables keep their Markdown formatting. Formulas that are unsupported or too wide are shown as complete, wrapped source.
-
-For example, `$x^{n+1}$` displays as xⁿ⁺¹ and `$90^\circ$` displays as 90°.
-
-Mermaid code blocks appear as diagrams; choose **Open full diagram** to view and scroll the full result. Some diagrams are simplified with a notice; unsupported diagrams stay as source.
-
-AIxCoding-CLI folds thinking, text between tool calls and tool groups into one line while the agent works. The line shows the latest activity, then summarizes the process when the agent starts its reply after the steps finish. Click it to see each step, then click the heading or the vertical line along the left to fold the process again. If a tool asks a question or a sub-agent pauses for your input, its tool group appears below the folded line. When the turn ends with a reply, an interruption or an error, the process folds again and the heading summarizes any tool calls.
-
-When the model service returns readable thinking, a folded row above the reply shows **Thinking**. As text arrives, the row adds an estimated token count and then the recent speed, for example `Thinking (3.2k tokens · 70 tok/s)`. The figures appear in muted text and update once a second. When thinking ends, the row shows **Thought:** followed by the opening words. After opening the process, click it at any time, even while the model is still writing, to unfold it and read it in full, or to fold it again (`/fold` folds or unfolds all complete thinking, tool groups, text between tool calls and compaction summaries at once). Once the model moves on to a tool call or its reply, the thinking folds, as tool groups do; so does text the model writes before a tool call, to one line showing how it begins. Thinking has no **Copy** button, and copying replies leaves it out.
-
-While the agent writes, a muted **Replying…** row in the transcript shows the current segment’s estimated token count and recent speed. Click it to read the reply as it streams, and click the header again to collapse it. Text between tool calls keeps its place and becomes an expandable row showing its opening words. When the turn finishes, the full reply replaces the progress row and appears at the end of the turn with a thick green bar. It stays below any messages you sent during the turn when you reopen the session. Once the final reply arrives, clicking **Interrupt** leaves the completed turn intact. When you open the process, a short guide marks the start of its first step. A blank row below the last folded step carries the outer guide to the bottom.
-
-Mouse selection copies what is displayed, without adding newlines for screen wrapping. Use **Copy** beside the message header to copy the original Markdown and LaTeX. Reopening an older conversation uses the current rendering.
 
 ## 4. End the session
 

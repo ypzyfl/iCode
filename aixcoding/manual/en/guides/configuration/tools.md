@@ -2,7 +2,7 @@
 
 Built-in tools let agents access files, search content, execute shell commands, and use other AIxCoding-CLI features. This guide explains how to enable or disable built-in tool kinds for an agent in the terminal user interface (TUI).
 
-Tools provided by MCP servers are not built-in tools and must be managed separately in [MCP configuration](../extensions/mcp.md). Tools from [Python extensions](../extensions/python-extensions.md) are turned on in the same "Tools" tab, under "Extensions".
+Tools provided by MCP servers are not built-in tools and must be managed separately in [MCP configuration](../extensions/mcp.md). Tools from Python extensions are turned on in the same "Tools" tab, under "Extensions".
 
 For the tool kind values and individual tool names used in agent configuration and hooks, see [Tool kinds and names](../../reference/tool-kinds-and-names.md).
 
@@ -22,17 +22,15 @@ Each option corresponds to a kind of built-in tool. Enable the kinds the agent n
 | Web search | Find online URLs and summaries; uses Exa (exa.ai) unless the agent profile names other providers | Enable when the agent needs current external information, such as documentation or release details. Queries go to that outside service and can carry details from your conversation, so mind your data and privacy |
 | Web fetch | Read the text of a page by URL | Enable when the agent needs to read pages it finds or that you point it to |
 | Shell | Execute terminal commands in a subprocess | Enable when the agent needs to run builds, tests, or other commands |
-| Ask User | Request additional information or ask the user to make a choice during a task | Suitable for TUI sessions; headless CLI mode (`aixcoding-cli run`) does not provide this tool to the agent |
+| Ask User | Request additional information or ask the user to make a choice during a task | Suitable for TUI sessions |
 | Document Converter (PDF, Office) | Convert PDF, DOCX, PPTX, XLSX, and XLS files to Markdown; if the current model supports image input and the agent has "Filesystem Read" enabled, images can also be extracted from PDF, DOCX, and PPTX files for the agent to view; XLSX and XLS conversion includes only text and tables, and text struck through in an XLSX file is kept and marked as struck through (`~~text~~`) | Enable when the agent needs to read these document formats |
 | Todo List | Track tasks with multiple steps using a live checklist | Suitable for tasks with many steps that need visible progress tracking |
-
-Every agent also has the `sleep` tool, so it has no option in this list. The agent uses it to pause a task for up to 3600 seconds, and the TUI shows a countdown you can skip.
 
 Check the kinds to enable, uncheck those you do not need, then click "Save".
 
 If you modify the agent used by the current session, the new tool configuration takes effect starting with subsequent requests.
 
-Web search is off in every agent shipped with AIxCoding-CLI, and it is separate from File search, which only searches local files. Web fetch is a separate switch. With no search provider configured, queries go to Exa's public search service. Before you turn it on, see [Configure web tools](./web-tools.md) for where requests go, approval, and network limits.
+Web search is off in every agent shipped with AIxCoding-CLI, and it is separate from File search, which only searches local files.
 
 ## 3. Use the Ask User tool
 
@@ -74,7 +72,7 @@ A command counts as finished only when every program it started has ended. So a 
 When background commands stop:
 
 - In the TUI, commands the main agent moved to the background keep running across turns, and the agent is reminded each turn which ones are still running. Commands a sub-agent or a workflow node moved to the background stop when it finishes.
-- All of them stop when the session ends: when you start a new session, switch to another session, delete the session, or quit AIxCoding-CLI, including by closing the terminal window. With `aixcoding-cli run`, they stop when the run ends.
+- All of them stop when the session ends: when you start a new session, switch to another session, delete the session, or quit AIxCoding-CLI, including by closing the terminal window.
 - Interrupting the agent stops the command it is waiting on, but not the commands already in the background.
 - `/rollback` stops the commands that the discarded turns started. It may not restore files that a command changed after it moved to the background.
 

@@ -67,8 +67,6 @@ Answers appear before saving finishes. If saving fails, a warning appears and th
 
 ## 6. Resume an existing session
 
-Use `aixcoding-cli -s <id>` to open a saved chat. Copy its 12-digit hexadecimal ID or the full UUID. Both forms accept upper- and lowercase letters, and the full UUID also works without hyphens. If the session cannot be opened, choose **Retry** or **Start new session**.
-
 When the agent is idle, enter `/resume` in the input field to resume the most recent chat session.
 
 If you know the ID, enter `/sessions <session_id>` to open it directly. Use the 12-character short ID or the full UUID, with or without hyphens. A workflow ID opens its saved run history. If no session matches, a warning appears and your current chat stays open.
@@ -79,25 +77,15 @@ If the agent fails to load after AIxCoding-CLI has closed the current chat, AIxC
 
 To find and resume another session, press **F1**, click `f1 Sessions`, or enter `/sessions` in the input field to open the "Chat Sessions" window. It lists each session's ID, title, directory, last active time, number of conversation turns, and session data size. Each page shows up to 100 sessions, most recently active first. If you have workspaces, a Workspace column showing each session's workspace always comes first; scroll horizontally when the columns do not fit.
 
-- **Filter by where a session was last used**: The "TUI" and "CLI" checkboxes above the search field show sessions last used in the TUI or through [`aixcoding-cli run`](../running/icode-run.md). Only "TUI" is checked at first. Sessions from earlier AIxCoding-CLI versions count as TUI. AIxCoding-CLI remembers your choice until you quit it. Hover over a session to see where it was last used.
+- **Filter by where a session was last used**: Only "TUI" is checked at first. Sessions from earlier AIxCoding-CLI versions count as TUI. AIxCoding-CLI remembers your choice until you quit it. Hover over a session to see where it was last used.
 - **Switch pages**: Click "Previous" or "Next" on the right, next to the checkboxes.
 - **Sort sessions**: Sessions are sorted by last active time, newest first. Click a column header to sort the current page by that column: "Last Active", "Turns", and "Size" start in descending order, and the other columns in ascending order. Click the same header again to reverse the order.
 - **Search sessions**: Enter a workspace name, session ID, title, directory, or a prompt you previously entered in the search field at the bottom. Search uses full workspace names; hover over a shortened name to see it in full. The search covers all sessions the checkboxes select, not only the current page, and its results are paged the same way. Sessions found only through a prompt are listed after the others, in italics; hover over one to see the matching text. Very long prompts are searched by their beginning and end, and a session with many prompts by its earliest and latest ones. Last active time and size are not searched. Clear the search to return to the page you were on.
-- **Resume a session**: Select a session and click "Resume". You can also double-click it, or select it with the up and down arrow keys and press Enter. AIxCoding-CLI closes the current conversation view, loads the selected session, and switches the working directory to the session's saved primary working directory (for a workspace session, the workspace's primary folder); the current session remains saved in the list. Before resuming, check the working directory that will be restored in the list's "Directory" column. If that directory no longer exists, AIxCoding-CLI asks you to choose another folder; see [If the working directory is deleted or moved](workspaces.md#4-if-the-working-directory-is-deleted-or-moved).
+- **Resume a session**: Select a session and click "Resume". You can also double-click it, or select it with the up and down arrow keys and press Enter. AIxCoding-CLI closes the current conversation view, loads the selected session, and switches the working directory to the session's saved primary working directory (for a workspace session, the workspace's primary folder); the current session remains saved in the list. Before resuming, check the working directory that will be restored in the list's "Directory" column. If that directory no longer exists, AIxCoding-CLI asks you to choose another folder.
 
 A resumed session continues on the agent and model it was saved with. That doesn't change the agent and model a new session (`/new`) starts on: the agent you last chose with `#` (or started with) and your default model.
 
 When you resume a long conversation, AIxCoding-CLI shows the most recent messages first. Scroll up or jump from the message list to load earlier messages as you need them.
-
-A resumed conversation shows the model's saved thinking folded to one line above the reply it led to: **Thought:**, followed by how the thinking begins; click it to unfold it. Thinking inside a folded process appears once you open the process. If a reply was interrupted or failed, the thinking shown for the request that was cut off is not saved, so it does not appear.
-
-While the agent works, the folded process shows its latest activity. Click to see each step. When the turn ends, whether with a reply or stopped by an interruption or an error, its intermediate activity folds again; the interruption or error notice stays below it, and the notice’s button (**Continue** after an interruption, **Retry** after an error) carries on in the same row; to send an added instruction, type it in the input field and click **Continue** or **Retry** there. You can also press **Enter** to send a plain-text note. New steps start below the note. If the stopped section contains only a thinking block, that button starts a new activity row below it. Each mid-turn user addition, and each compaction card from compacting during the turn, stays visible and starts a separate activity section. Its header counts the section's tool calls and what they were, for example `12 tool calls: 8 reads · 4 commands`, ending with how many failed or were interrupted, if any; a section without tool calls reads **Activity**. Click the header to inspect that section while keeping its inner details in their current state. Click the header or the vertical guide line to fold it again. A section holding only a thinking block, or only text between tool calls, folds to that block's own row instead. For keyboard access, `/fold` toggles activity sections, tool groups, thinking, text between tool calls and compaction summaries together: it collapses them if any are open, and expands them otherwise. Thinking that is still being written and controls waiting for your input are left as they are. Copy commands still include intermediate replies and keep their original message counts. The last turn recovered from a crash stays open.
-
-Clicking an activity header keeps focus in the input field. A restored turn waiting for sub-agents folds too, with its waiting notice below. Compressed history uses the same tool counts and activity titles.
-
-If you continue and stop a turn before its original prompt has loaded, the activity title updates as soon as the prompt appears. You can open it while older history is still loading. During loading, your latest `/fold` choice also holds when the continued turn ends and its activity is regrouped. If a hook rejects your next prompt, or an error occurs outside a turn (such as a failed directory change), the previous turn keeps its current fold state.
-
-If a resumed conversation continues on a different model service than before, some earlier reasoning may be left out; see [Configure models](../configuration/models.md#4-switch-and-verify-model-profiles).
 
 ## 7. Delete old sessions
 
@@ -109,15 +97,13 @@ Deleting the current session also starts a new session, like `/clear`. A session
 
 ## 8. Find the session ID and storage location
 
-The current session ID appears in the "Session: ..." area in the upper-left corner of the main screen. IDs for past sessions appear in the list in the "Chat Sessions" window. Click the "Session: ..." area to open the "Session Title" dialog, where you can [copy the session ID or open its folder](#2-change-the-session-title).
+The current session ID appears in the "Session: ..." area in the upper-left corner of the main screen. IDs for past sessions appear in the list in the "Chat Sessions" window.
 
 Enter `/settings sessions`, or press **F10** and select the "Sessions" tab. The "In use" text below "Session storage root" shows the actual `sessions` directory currently in use. Each session is saved in a subdirectory named after its session ID.
 
 If you have not customized the session storage root, the `sessions` directory defaults to `~/.chrys/sessions` on macOS and Linux, and `%APPDATA%\chrys\sessions` on Windows.
 
 The root setting names the folder that contains `sessions`. If the configuration folder, the session storage root, or `sessions` itself is a symbolic link (or a Windows directory junction), "In use" shows the folder it leads to, which can have a different name. Sessions stored there work as usual.
-
-On macOS, these folders can also be on an exFAT drive. exFAT drives do not keep separate permissions for each user, and neither does a drive with "Ignore ownership on this volume" selected in its Finder Get Info window. On such a drive, other accounts on this Mac can read and change the configuration, sessions, and keys that AIxCoding-CLI stores there. To keep them from other accounts, put these folders on the Mac's internal disk, or on a drive that is not exFAT and does not have that option selected.
 
 To back up or move your configuration, copy the whole configuration folder.
 
@@ -130,15 +116,6 @@ Before starting, finish the current task and close other AIxCoding-CLI instances
 1. Enter `/settings sessions`, or press **F10** and select the "Sessions" tab, then choose a new root directory under "Session storage root".
 2. Click "Migrate sessions". Check that "From" is the `sessions` directory currently in use and "To" is the `sessions` directory under the new root, then click "Migrate".
 3. Wait for migration to finish, then handle any sessions that were not copied according to the results:
-
-   | Result | Meaning | Next step |
-   | --- | --- | --- |
-   | Copied | The session was copied to the destination directory. | No action needed. |
-   | already present | The destination already contains the same session ID, so it was skipped. AIxCoding-CLI does not compare or update the destination contents. | If you cannot confirm which version is at the destination, use an empty destination directory and migrate again, or keep the source data. |
-   | active | The session is open in an AIxCoding-CLI instance, so it was skipped. | Close other instances and retry. If it is the current session, close settings and run `/new`; do not send a message in the new session, then migrate again. |
-   | busy | The session is being saved or is in use by another operation, so it was skipped. | Wait for the operation to finish, then retry. |
-   | failed | The session could not be copied. | Use the paths and reasons listed in the window to resolve permission or path issues, then retry. |
-
 4. After handling sessions marked "active", "busy", or "failed", click "Close", then click "Migrate sessions" to migrate again (the "Migrate" button is disabled after each migration). Repeat until all sessions you want to keep have been copied.
 5. Close all AIxCoding-CLI instances and restart, then press **F1** to open the "Chat Sessions" window and confirm that important sessions appear and can be resumed.
 
@@ -166,7 +143,6 @@ Keep in mind:
 - Days follow your computer's time zone, and weeks start on Monday.
 - Requests that ended before the provider reported usage count as calls but add no tokens. The line at the bottom of **Overview** says how many there were in the range, and the foot of the day panel says how many on that day.
 - Deleted sessions are not counted.
-- Sessions saved by older versions may show fewer cache reads for DeepSeek and no usage for requests that failed partway.
 
 ## 11. Inspect session timing
 
@@ -175,29 +151,5 @@ Press **F12** to open the trajectory dashboard. **Overview** summarizes time and
 If AIxCoding-CLI can't record a session's trajectory, it shows a warning that trajectory recording is off for the session. You can keep working as usual; only the dashboard and the export get nothing new from that session. Workflow runs don't show this warning. Common causes are an earlier recording of the session that hasn't stopped yet (closing the AIxCoding-CLI windows that had the session open ends it), files in the session's `trajectory` folder that other users can read or that belong to another user, a `trajectory` folder that is a link, a trajectory key (`trajectory-hmac.key` in the AIxCoding-CLI configuration directory) that AIxCoding-CLI can't read, and a trajectory that AIxCoding-CLI can't safely add to, such as one written by a newer AIxCoding-CLI version.
 
 If a shell command's file content comparison cannot be completed because a file is unreadable, the file-change overview marks detection as incomplete. The recorded change list may omit changes; check the affected files or your Git diff before relying on it to discard turns and restore files. Files deliberately excluded from content comparison by the size or binary-file limits do not by themselves trigger this warning.
-
-## 12. Link file changes and model requests in session data
-
-If you build reports from a session's files, link records by the IDs below instead of by timestamps or the order of tool calls. Records from older AIxCoding-CLI versions don't have these IDs, and some records never get one; when an ID is missing, treat the link as unknown.
-
-**Which tool call changed a file.** Each file change recorded in `session.json` has a `tool_operation_id`. In `trajectory/events.jsonl`, the `tool.operation.started` and `tool.operation.finished` events of that tool call have the same value as their `operation_id`, including for tools run by sub-agents. For tool calls made by the main agent, the tool call entry in the reply message's `contents`, and the matching result entry in the tool message that follows, also carry the same value as `_chrys_operation_id`. The reply message itself has a different `_chrys_operation_id`, which identifies the model request (see below). One tool call can change several files.
-
-**Which request returned a model reply.** Each model reply message in `session.json` carries `_chrys_request_attempt_id`, the ID of the HTTP request that returned it. The message's `_chrys_operation_id` is the `operation_id` of the `model.request.*` and `model.exchange.finished` events for that reply. In `trajectory/events.jsonl`:
-
-- `model.request.prepared` marks a request AIxCoding-CLI is about to send, and `model.request.headers_received` marks the provider's response to it. Both carry the same `request_attempt_id`. The second also records the HTTP status and, when the provider sends one, the provider's own request ID as `provider_request_id`.
-- Each automatic retry or redirect is a separate request with its own ID. A request with no `model.request.headers_received` event may have failed before it reached the provider.
-- A received response doesn't mean the reply finished. To see how the reply ended, check the `model.exchange.finished` event with the same `operation_id`.
-
-AIxCoding-CLI also sends this ID to the provider in the `Chrys-Request-Attempt-Id` header, so you can find the request in a gateway or proxy log. If you turned on raw HTTP logging, each request's `exchange_id` in that log is the same ID.
-
-These IDs only link records. A file change detected after a shell command keeps its own confidence: the ID doesn't prove that the command made the change. The IDs also don't count changed lines.
-
-## 13. Export a session's turns and model requests
-
-To investigate failed requests or analyze token usage, export the session's turns, model requests and retries to a JSON file. Replace `<id>` with your session ID:
-
-```bash
-aixcoding-cli trajectory export --session <id> --format turns --out turns.json
-```
 
 ---

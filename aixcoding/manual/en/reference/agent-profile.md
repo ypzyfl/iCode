@@ -123,8 +123,8 @@ tools:
 | `builtins` | List of strings | `[]` | Built-in tool kinds to enable. For available values, see the rows marked "Yes" in the "Built-in" column of the [kinds and names overview](./tool-kinds-and-names.md#1-overview-of-kinds-and-names). No built-in agent includes `web_search` or `web_fetch`. Every agent has `sleep` without listing it. |
 | `mcp` | List of objects | `[]` | Model Context Protocol (MCP) server configurations. See [tools.mcp](#toolsmcp). |
 | `shell_filter` | String or object | Not set (no shell filtering) | Restricts the commands that shell tools can execute. See [tools.shell_filter](#toolsshell_filter). |
-| `web_search` | Object | Not set (uses user settings) | Mode and search providers for the `web_search` tool. See [tools.web_search](#toolsweb_search). |
-| `web_fetch` | Object | Not set (uses user settings) | Mode and limits for the `web_fetch` tool. See [tools.web_fetch](#toolsweb_fetch). |
+| `web_search` | Object | Not set (uses user settings) | Mode and search providers for the `web_search` tool. |
+| `web_fetch` | Object | Not set (uses user settings) | Mode and limits for the `web_fetch` tool. |
 
 ### tools.mcp
 
@@ -156,7 +156,7 @@ tools:
         Authorization: "Bearer {{MCP_API_TOKEN}}"
 ```
 
-Both `env` and `headers` are key-value mappings: enter the variable or header name on the left and its value on the right. You can specify values directly, use `{{ENV_VAR}}` to reference an environment variable set before starting AIxCoding-CLI, or use `{{!command}}` to use what a command prints (see Get an API key from a command). If a variable referenced in `env` is missing or empty, or a command fails the first time, the server connection fails. For `headers`, placeholders are resolved and this rule applies only when `resolve_header_templates` is `true`.
+Both `env` and `headers` are key-value mappings: enter the variable or header name on the left and its value on the right. You can specify values directly, use `{{ENV_VAR}}` to reference an environment variable set before starting AIxCoding-CLI, or use `{{!command}}` to use what a command prints. If a variable referenced in `env` is missing or empty, or a command fails the first time, the server connection fails. For `headers`, placeholders are resolved and this rule applies only when `resolve_header_templates` is `true`.
 
 | Field | Type | Default | Applies to | Description |
 | --- | --- | --- | --- | --- |
@@ -243,75 +243,6 @@ The object form supports these fields:
 
 In custom rules, use executable names in `commands`, such as `[git, rg]`. Names are case-sensitive; when using an absolute path, specify the full path. For commands joined by `|`, `&&`, `||`, `;`, or similar operators, AIxCoding-CLI checks each segment separately. Execution is allowed only if every command name satisfies the rules. The example above allows `rg foo .`; it blocks `rg foo . | less` because `less`, on the right side of the pipe, is not in the allowlist.
 
-### tools.web_search
-
-`web_search` configures the `web_search` tool and takes effect only when `builtins` includes `web_search`. Omitted fields use the [web tool user settings](./settings.md#web-tools). For setup steps and how providers behave, see [Configure web tools](../guides/configuration/web-tools.md).
-
-```yaml
-tools:
-  builtins: [filesystem.read, search, web_search]
-  web_search:
-    mode: auto
-    fallback_chain: [primary, backup]
-    num_results: 8
-    timeout_seconds: 30
-    providers:
-      primary:
-        type: tavily
-        api_key_env: TAVILY_API_KEY
-      backup:
-        type: duckduckgo_html
-```
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `mode` | `auto`, `provider`, `off`, or Boolean | The `tools.web_search.mode` user setting (`auto`) | `auto` uses Exa's public endpoint when `provider`, `fallback_chain`, and `providers` are all omitted; with a `providers` map it requires `fallback_chain`. `provider` uses exactly one provider, named in `provider`, and does not allow `fallback_chain`. `off` turns web search off. `true` means `auto`; `false` means `off`. Any other value causes the entire agent profile to be skipped. |
-| `provider` | String | Not set | ID of the provider in `providers` to use in `provider` mode. Cannot be combined with `fallback_chain`. |
-| `fallback_chain` | List of strings | Not set | IDs of providers in `providers` to try in order in `auto` mode. At most 5, without duplicates. |
-| `providers` | Object | Not set | Provider configurations keyed by an ID of your choice. An ID starts with a lowercase letter and contains only lowercase letters, digits, `_`, and `-`, up to 64 characters. |
-| `num_results` | Integer | The `tools.web_search.num_results` user setting (`8`) | Results a search returns when the agent does not ask for a number, from `1` to `20`. |
-| `timeout_seconds` | Integer | The `tools.web_search.timeout_seconds` user setting (`30`) | Deadline in seconds for a whole search call, from `1` to `120`. |
-
-An out-of-range number or a malformed `providers` entry also causes the profile to be skipped. A combination that does not fit the mode, such as a `provider` mode without `provider` or a selected provider missing from `providers`, instead leaves the agent without its web tools, and AIxCoding-CLI shows a warning with the reason.
-
-Each entry in `providers` supports these fields:
-
-| Field | Applies to | Description |
-| --- | --- | --- |
-| `type` | All | Required. `exa_mcp`, `bing_html`, `duckduckgo_html`, or `keenable` for services that need no key; `tavily`, `brave`, or `exa` for search APIs with a key; `custom_http` for your own endpoint. |
-| `api_key_env` | `tavily`, `brave`, `exa` | Required. Name of the environment variable that holds the API key. These types accept no other field. |
-| `preset` | `custom_http` | `searxng` or `serpapi`. Fills in the request and response mapping for that service; `serpapi` also sets `endpoint` and `auth`. Fields you set yourself take precedence. |
-| `endpoint` | `custom_http` | URL of the search endpoint. It must also be granted in the `tools.web_search.custom_endpoints` user setting, together with every environment variable the provider reads. |
-| `method` | `custom_http` | `GET` (default) or `POST`. |
-| `auth` | `custom_http` | Object with `location` (`header`, `query`, or `none`, the default), `name` (the header or query parameter name), `key_env` (the environment variable holding the key), and an optional `prefix` such as `"Bearer "`. For `header`, `name` must be `Authorization`, `X-API-Key`, or `X-Subscription-Token`. |
-| `headers` | `custom_http` | Only `Accept` and `Content-Type`; the content type must be `application/json`. Send keys through `auth`, not headers. |
-| `request` | `custom_http` | `query_params` and, for `POST`, `json`. A value written as `{$input: query}`, `{$input: limit}`, `{$input: allowed_domains}`, or `{$input: blocked_domains}` is replaced by that search input, and `{$env: NAME}` by an environment variable. |
-| `response` | `custom_http` | JSON Pointers into the response: `results_pointer` and `url_pointer` (required unless a preset provides them), plus optional `title_pointer` and `snippet_pointer`. |
-
-`exa_mcp`, `bing_html`, `duckduckgo_html`, and `keenable` accept only `type`.
-
-A complete `custom_http` example for the DeepSeek Search API is in [Configure web tools](../guides/configuration/web-tools.md#configure-web-tools). The models and billing supported by DeepSeek's server-side `web_search` are subject to DeepSeek's official documentation.
-
-### tools.web_fetch
-
-`web_fetch` configures the `web_fetch` tool and takes effect only when `builtins` includes `web_fetch`. Omitted fields use the [web tool user settings](./settings.md#web-tools).
-
-```yaml
-tools:
-  builtins: [filesystem.read, search, web_search, web_fetch]
-  web_fetch:
-    mode: on
-    max_tokens: 16000
-    timeout_seconds: 60
-```
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `mode` | `on`, `off`, or Boolean | The `tools.web_fetch.mode` user setting (`on`) | `on` makes `web_fetch` available; `off` leaves it out. `true` means `on`; `false` means `off`. |
-| `max_tokens` | Integer | The `tools.web_fetch.max_tokens` user setting (`16000`) | Most tokens a fetched page returns, from `1` to `64000`. The agent can ask for less, but not more. |
-| `timeout_seconds` | Integer | The `tools.web_fetch.timeout_seconds` user setting (`60`) | Deadline in seconds for a whole fetch call, from `1` to `120`. |
-
-Network access (the proxy, origin lists, and custom endpoint grants) can be set only in user settings, not in agent profiles. See [Web tools](./settings.md#web-tools) in the settings reference.
 
 ## 8. extensions
 
@@ -320,7 +251,7 @@ extensions:
   - tracker
 ```
 
-Ids of the [Python extensions](../guides/extensions/python-extensions.md) the agent loads, in order. An extension that is not installed stays in the list; the agent starts without it, with a warning.
+Ids of the Python extensions the agent loads, in order. An extension that is not installed stays in the list; the agent starts without it, with a warning.
 
 ## 9. approval
 
@@ -401,7 +332,7 @@ Skill scripts are an exception: `run_skill_script` requires approval by default.
 
 Web tools are also an exception: tools of the `web_search` and `web_fetch` kinds require approval by default, even when `default` is `auto`. This rule applies after the rules in `overrides` and before `default`. To change it, explicitly set an approval level for the kind or tool name in `overrides`, for example `web_search: auto`.
 
-Tools from [Python extensions](../guides/extensions/python-extensions.md) follow the same rule, except those their author marked as safe to run unasked. To change it, set an approval level for the extension's kind or one of its tools, for example `extension.tracker: auto`.
+Tools from Python extensions follow the same rule, except those their author marked as safe to run unasked. To change it, set an approval level for the extension's kind or one of its tools, for example `extension.tracker: auto`.
 
 ## 10. skills
 

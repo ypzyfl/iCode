@@ -4,12 +4,14 @@
 
 - 责任人：张治洲
 - 状态：已确认
-- 确认日期：2026-12-27
-- 确认意见：同意 B9 至 B11
+- 确认日期：2026-12-28
+- 确认意见：同意B12
+
 
 > 首版签认覆盖 15 个冲突文件，第一次补签覆盖 B1、B2，第二次补签覆盖 B3 至 B6。
 > 第三次增补覆盖 B7 三个测试文件及两处登记。第四次增补以 B8 修订版为准，须由升级责任人确认修订版。
 > 第五次增补为 B9 至 B11，对应 PR #201 首轮自审的三项发现。原 B8 签认不覆盖本次增补。
+> 第六次增补 B12 仅处理 PR #201 与主线 f93ddc2d 的合并冲突，须由升级责任人补签。
 
 ## 方案概述
 
@@ -68,6 +70,28 @@ R1 评估：已有定制依赖宿主的启动顺序、注册表锁、请求发�
 | `tests/app/cli/test_serve.py` | B8 修订版 | 保留两个测试入口及标记，提取 GBK 与字符集检查，新增定制测试辅助模块导入 | 本轮不超过 +4/−11 | 沿用 C151-C152，登记不变 |
 | `src/chrys/service/profiles/models/loader.py` | 增补 B11 | 在模型 YAML 解析处提供可选观察回调，复用同一次解析的路径和映射。只传递信息，不判断服务端归属 | 本轮不超过 +24/−8 | scan-origin，模型目录解析 |
 | `src/chrys/service/profiles/models/registry.py` | 增补 B11 | read_profiles 将扫描函数和目录交给定制选择模块，在同一视图中完成来源识别 | 本轮不超过 +6/−5 | 沿用 source-priority |
+| `src/chrys/app/tui/screens/agents/panels/skills.py` | B12 | 3 处采用主线已签 F2 只读目录展示，保留工作及引用目录、信任门控和隐藏开关原值 | 与 f93ddc2d 一致 | 沿用 skills-config-dirs 既有标记 |
+| `src/chrys/service/profiles/models/loader.py` | B12 | 1 处组合主线超时默认值和正式版非负重试校验，保留 B11 解析观察 | 相对 eecb2912 不超过 +3/−1 | 沿用 stream-stall-timeout 和 scan-origin |
+| `locales/chrys.pot` | B12 | 2 处按已合并消息源提取，保留正式版新增消息和主线只读目录消息 | 由提取结果决定 | 生成目录，沿用翻译登记规则 |
+| `locales/zh-Hans/LC_MESSAGES/chrys.po` | B12 | 3 处按合并结果更新中文，去除废弃复选框文案，复核占位符与模糊项 | 随消息目录 | 沿用翻译登记规则 |
+
+## PR #201 主线同步增补 B12
+
+将 main_aixcoding_cli 的 f93ddc2d 并入升级分支 eecb2912，共同起点 94acea8b。
+主线新增 25 个提交、101 个文件。预演有 10 个重叠文件，其中 4 个文件存在 9 处文本冲突。
+R1 评估：复用主线已签的目录展示与超时机制，不增加上游挂点、依赖、豁免或新配置。
+升级侧技能面板变化只涉及原复选框及其提示。主线已移除复选框，目录列表接收 workspace_roots
+和 workdir_skills_enabled。保留主线实现，验证引用目录与可信开关，不恢复已删除消息。
+模型加载沿用 ModelProfile.http_read_timeout（630 秒），显式值照旧，http_max_retries 保留 minimum=0。
+保留 B11 在同一解析视图读取来源标记的接线。
+
+模型编辑器、代理配置、主屏配置动作、模型 schema、翻译 ID 和模型加载测试只复核自动合并结果。
+定制测试适配仅涉及 `aixcoding/tests/tui/test_skills_config_wiring.py`。合并验证发现主线测试构造
+RuntimeConfigCallbacks 时未提供正式版新增的必填异步回调 pick_model，导致 6 个 F2 用例在断言之前失败。
+按正式版测试先例补齐 AsyncMock，保留目录列表和信任开关的原断言，不改变生产回调、上游清单或测试选择。
+验证 F2、F4、超时与重试、B9 至 B11、i18n、登记和架构。若实际冲突超出本表，先复核范围。
+保留现有 self-review.md 和 verification.md 的全部未提交内容，不纳入本次冲突处置。
+Git 写命令另行逐条授权，保留现有提交历史。
 
 ## 2026-12-28 首轮独立自审增补 B9 至 B11
 
