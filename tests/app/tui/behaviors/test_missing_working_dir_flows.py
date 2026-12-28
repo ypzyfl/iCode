@@ -34,7 +34,6 @@ from chrys.foundation.events.types import (
     SessionRestored,
     UserMessage,
     WorkspaceChange,
-    WorkspaceChangeFinished,
     WorkspaceUpdated,
 )
 from chrys.foundation.i18n import MessageRef
@@ -225,7 +224,13 @@ async def test_refused_submit_keeps_the_draft_and_continues_in_the_chosen_folder
 
 
 @pytest.mark.parametrize("ending", ["answer", "error"])
-async def test_a_turn_that_outlived_its_folder_asks_for_another_when_it_ends(tmp_path: Path, ending: str) -> None:
+async def test_a_turn_that_outlived_its_folder_asks_for_another_when_it_ends(
+    tmp_path: Path, ending: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Folder recovery is event-driven; native branch watching has dedicated coverage.
+    monkeypatch.setattr(
+        "chrys.app.tui.util.git_branch.GitBranchMonitor._start_observer", lambda _monitor, _target: None
+    )
     workspace, parent, replacement = _folders(tmp_path)
     bus = EventBus()
     engine = _Engine(bus, workspace)
@@ -397,13 +402,13 @@ async def test_resume_current_session_after_its_folder_moves(
             AgentLoadFinished,
             SessionRestored,
             WorkspaceUpdated,
-            WorkspaceChangeFinished,
+            SessionRestore,
         ) as events:
             await _submit(pilot, screen, "/resume")
             dialog = await _top_screen(pilot, ConfirmDialog)
             await _choose_folder(pilot, dialog, parent, replacement)
             await wait_for(
-                lambda: any(isinstance(event, SessionRestored | WorkspaceChangeFinished) for event in events),
+                lambda: any(isinstance(event, SessionRestore) and event.result is not None for event in events),
                 pilot=pilot,
                 description="resume reaches a terminal event",
             )
@@ -418,7 +423,12 @@ async def test_resume_current_session_after_its_folder_moves(
             ]
             assert engine.session.workspace_id is None
             assert registry.snapshot().workspace_id_for_session(session_id) is None
-            await wait_for(hook_output.is_file, pilot=pilot, description="session_restored hook ran")
+            # Opening the report creates it before write_text has flushed its contents.
+            await wait_for(
+                lambda: hook_output.is_file() and hook_output.stat().st_size > 0,
+                pilot=pilot,
+                description="session_restored hook wrote its report",
+            )
             assert Path(hook_output.read_text(encoding="utf-8")).resolve() == replacement.resolve()
             assert not screen._state.run.agent_loading
             assert not screen._state.session.restoring_session

@@ -57,13 +57,14 @@ from chrys.foundation.util.header_charset import (
     header_name_charset_error,
     header_value_charset_error,
     model_id_charset_error,
+    model_id_header_value,
 )
 from chrys.foundation.util.httpx_helpers import BYPASS_PROXY_MOUNTS
 from chrys.foundation.util.imports import import_off_loop
 from chrys.foundation.util.once_close import OnceClose
 from chrys.service.llm.providers import PROVIDERS, ProviderSpec, SdkFamily
 from chrys.service.profiles.models.options import parse_chat_options, parse_http_headers
-from chrys.service.profiles.models.schema import ModelProfile
+from chrys.service.profiles.models.schema import BoundModelProfile, ModelProfile
 
 if TYPE_CHECKING:
     import httpx
@@ -143,7 +144,7 @@ def _build_default_headers(
     if parent_session_id:
         headers[X_PARENT_SESSION_ID_HEADER] = parent_session_id
         headers[PARENT_SESSION_ID_HEADER] = parent_session_id
-    headers[MODEL_ID_HEADER] = profile.model_id
+    headers[MODEL_ID_HEADER] = model_id_header_value(profile.model_id)
     return headers
 
 
@@ -178,7 +179,7 @@ async def _command_credential_auth(
     return CommandCredentialAuth(values)
 
 
-def _validate_wire_charset(profile: ModelProfile, *, api_key: str, headers: dict[str, str]) -> None:
+def validate_wire_charset(profile: ModelProfile, *, api_key: str, headers: dict[str, str]) -> None:
     """Reject profile values that httpx cannot encode into HTTP headers.
 
     Runs after ``{{ENV_VAR}}`` templates and the provider env-fallback
@@ -305,6 +306,10 @@ def _build_profile_http_client(
         "timeout": timeout,
         "follow_redirects": follow_redirects,
     }
+
+    if isinstance(profile, BoundModelProfile):
+        kwargs.update(trust_env=False, follow_redirects=False)
+        raw_http_log_path = None
     if profile.bypass_proxy:
         kwargs["mounts"] = dict(BYPASS_PROXY_MOUNTS)
     if enable_hooks:
@@ -326,6 +331,29 @@ def _build_profile_http_client(
             )
             for event in ("request", "response"):
                 event_hooks[event] = [*event_hooks[event], *raw_hooks.get(event, ())]
+        if isinstance(profile, BoundModelProfile):
+            import httpx
+
+            # AIxCoding llm_call_interception: isolate plugin requests on every SDK attempt.
+            from chrys.service.aixcoding.llm_call_interception.credential_policy import isolate_plugin_request
+
+            target = httpx.URL(profile.base_url)
+
+            async def check_target(request: httpx.Request) -> None:
+                url = request.url
+                if (url.scheme, url.host, url.port) != (target.scheme, target.host, target.port) or not (
+                    url.path == target.path or url.path.startswith(target.path.rstrip("/") + "/")
+                ):
+                    raise ValueError("Managed model request left its approved endpoint.")
+                isolate_plugin_request(request)
+                for key in (
+                    "openai-organization",
+                    "openai-project",
+                    "x-api-key" if profile.provider != "anthropic" else "authorization",
+                ):
+                    request.headers.pop(key, None)
+
+            event_hooks["request"].insert(0, check_target)
         kwargs["event_hooks"] = event_hooks
     if auth is not None:
         kwargs["auth"] = auth
@@ -411,6 +439,24 @@ def _build_openai_sdk_client(
     return RetryGuardedAsyncOpenAI(**kwargs)
 
 
+async def verify_bound_model_admission(profile: BoundModelProfile) -> None:
+    # Auxiliary clients can be created long after the session model was selected.
+    from chrys.foundation.platform import get_platform
+    from chrys.foundation.util.abandonable import run_abandonable
+    from chrys.service.plugins.resolver import verify_managed_admission
+
+    if profile.admission is None or not await run_abandonable(
+        "icode-plugin-authorization",
+        verify_managed_admission,
+        get_platform().config_dir,
+        profile.binding_cwd,
+        skill_pins=None,
+        shortcut_pin=None,
+        admission=profile.admission,
+    ):
+        raise ValueError("Plugin bindings changed. Reload the agent.")
+
+
 async def create_client(
     profile: ModelProfile,
     on_intermediate_text: Callable[[str], None] | None = None,
@@ -459,7 +505,23 @@ async def create_client(
         A chat client stack compatible with Chrys' kernel runtime; closing it
         (``aclose``) closes the provider SDK client and its HTTP pool.
     """
+    from chrys.foundation.util.chrys_headers import RequestRole
     from chrys.service.llm.observer import exchange_connection_facts
+
+    managed = isinstance(profile, BoundModelProfile)
+    if managed:
+        auxiliary = request_role in (
+            RequestRole.SIDE_QUESTION,
+            RequestRole.CONTEXT_RECALL,
+            RequestRole.COMPACTION,
+            RequestRole.APPROVAL_JUDGE,
+        )
+        if not profile.authorization or (
+            not auxiliary and request_role not in (RequestRole.MAIN_AGENT, RequestRole.SUB_AGENT)
+        ):
+            raise ValueError("This client requires an authorized plugin model binding.")
+        if auxiliary:
+            await verify_bound_model_admission(profile)
 
     provider = profile.provider
     # Tool-loop knobs for ToolLoopLayer. Intentional headroom on iterations:
@@ -479,15 +541,20 @@ async def create_client(
     # Hundreds to thousands of modules, which the first client of a run imports.
     await import_off_loop(*_SDK_MODULES[spec.sdk])
 
-    api_key = _resolve_profile_api_key(profile)
+    if isinstance(profile, BoundModelProfile):
+        from chrys.service.plugins.runtime import bound_model_key
+
+        api_key = bound_model_key(profile)
+    else:
+        api_key = _resolve_profile_api_key(profile)
     headers = _build_default_headers(
         session_id,
         profile,
         parent_session_id=parent_session_id,
         sdk_user_agent=_provider_sdk_user_agent(provider),
     )
-    _validate_wire_charset(profile, api_key=api_key, headers=headers)
-    auth = await _command_credential_auth(profile, api_key=api_key, headers=headers)
+    validate_wire_charset(profile, api_key=api_key, headers=headers)
+    auth = None if managed else await _command_credential_auth(profile, api_key=api_key, headers=headers)
 
     import httpx
 
@@ -502,7 +569,7 @@ async def create_client(
     http_client = _build_profile_http_client(
         profile,
         timeout,
-        raw_http_log_path=resolve_raw_http_log_path(session_id, session_dir),
+        raw_http_log_path=None if managed else resolve_raw_http_log_path(session_id, session_dir),
         session_id=session_id,
         auth=auth,
     )
@@ -525,6 +592,7 @@ async def create_client(
         # AIxCoding queue-progress: client factory passthrough
         on_queue_status=on_queue_status,
         queue_cancel_http=queue_cancel_http,
+        allow_gateway_login=not managed,
     )
     try:
         return await _build_client_stack(
@@ -640,6 +708,7 @@ def _assemble_stack(
     # AIxCoding queue-progress: client factory passthrough
     on_queue_status: Callable[[Any], Awaitable[None]] | None = None,
     queue_cancel_http: Mapping[str, Any] | None = None,
+    allow_gateway_login: bool = True,
     connection: Mapping[str, str],
     max_iterations: int,
     max_consecutive_errors: int,
@@ -670,6 +739,7 @@ def _assemble_stack(
             connection=connection,
         ),
         request_headers=RequestHeaders(
+            allow_gateway_login=allow_gateway_login,
             session_id=session_id,
             parent_session_id=parent_session_id,
             use_route_session_context=use_route_session_context,

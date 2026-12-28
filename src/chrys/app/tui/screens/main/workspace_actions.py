@@ -17,7 +17,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 from chrys.app.tui.screens.main.state import MainScreenServices, MainScreenState, WorkspaceActionOwner
-from chrys.foundation.events.types import SessionNew
+from chrys.foundation.events.types import SessionNew, SessionTransitionResult, SideQuestionHistoryRequested
 from chrys.foundation.i18n import DisplayPath, MessageRef, msg
 from chrys.foundation.models.workspace import Workspace, WorkspaceConfirmation, path_identity, same_directory
 from chrys.foundation.platform import safe_getcwd
@@ -156,6 +156,7 @@ class WorkspaceCallbacks:
     is_topmost: Callable[[], bool] = lambda: True
     apply_workflow_cwd: Callable[[str], Awaitable[bool]] | None = None
     workflow_mode: Callable[[], bool] = lambda: False
+    finish_transition: Callable[[SessionTransitionResult], Awaitable[None]] | None = None
     start_new_session: Callable[[SessionNew, Callable[[], bool]], Awaitable[None]] | None = None
 
 
@@ -247,8 +248,39 @@ class WorkspaceController:
             allowed, confirmation = await self.confirm_workspace_leave(resolved)
             if not allowed or current != self._workspace_action_owner() or not self._can_change_workspace():
                 return
-        await self._services.bus.publish(WorkspaceChange(primary_cwd=resolved, confirmation=confirmation))
+        claim = self._state.session.try_claim_transition()
+        if claim is None:
+            return
+        with claim:
+            # Re-capture without agent_loading so an AgentLoadStarted emitted by this
+            # command does not mask its own uncommitted cancellation in finally.
+            settle_owner = self._services.workspace_action_owner(
+                self._state, workflow_mode=self._callbacks.workflow_mode(), ignore_loading=True
+            )
+            command = WorkspaceChange(primary_cwd=resolved, confirmation=confirmation, session_id=current[0][1] or None)
+            try:
+                await self._services.bus.publish(command)
+            finally:
+                current_settle_owner = self._services.workspace_action_owner(
+                    self._state, workflow_mode=self._callbacks.workflow_mode(), ignore_loading=True
+                )
+                if (
+                    command.result is not None
+                    and (command.result.committed or settle_owner == current_settle_owner)
+                    and self._callbacks.finish_transition is not None
+                ):
+                    await self._callbacks.finish_transition(command.result)
         self._callbacks.debug("Chdir", resolved)
+
+    async def _has_content_to_keep(self) -> bool:
+        if self._state.run.has_messages:
+            return True
+        session_id = self._state.runtime.main_usage_source_id
+        if not session_id:
+            return False
+        history = SideQuestionHistoryRequested(session_id=session_id, presence_only=True)
+        await self._services.bus.publish(history)
+        return history.failed or bool(history.entries)
 
     async def confirm_workspace_leave(
         self, resolved: str, session_id: str = "", workspace: Workspace | None = None
@@ -259,7 +291,9 @@ class WorkspaceController:
         source = workspace if session_id else self._state.workspace.membership
         if source is None:
             return True, None
-        offer_new = not session_id and self._state.run.has_messages
+        offer_new = not session_id and await self._has_content_to_keep()
+        if owner != self._workspace_action_owner():
+            return False, None
 
         def prepare() -> tuple[WorkspaceConfirmation, bool, tuple[MessageRef, ...]]:
             confirmation = WorkspaceConfirmation.capture(source.id, resolved)
@@ -318,7 +352,10 @@ class WorkspaceController:
         """Ask whether an existing conversation should move to the selected workspace."""
         owner = self._workspace_action_owner()
         current = self._state.workspace.membership
-        if not self._state.run.has_messages:
+        has_content = await self._has_content_to_keep()
+        if owner != self._workspace_action_owner():
+            return "cancel"
+        if not has_content:
             return "move"
         if target is not None:
             title = (_WORKSPACE_CREATED if created else _SWITCH_WORKSPACE_TITLE).bind(name=target.name)
@@ -363,7 +400,7 @@ class WorkspaceController:
             return False
         if (
             self._state.run.agent_running
-            or self._state.run.agent_loading
+            or self._state.transition_busy
             or self._state.submit.active
             or self._services.execution_busy()
         ):

@@ -26,7 +26,8 @@ from chrys.app.tui.widgets.btw import ChatColumn
 from chrys.app.tui.widgets.chat.messages import AgentMessage, MessageHeaderRow, UserMessage
 from chrys.app.tui.widgets.chat.panel import ChatPanel
 from chrys.app.tui.widgets.markdown import VirtualizedMarkdown
-from chrys.app.tui.widgets.sidebar.panel import SidebarPanel, TabOverflowMark
+from chrys.app.tui.widgets.sidebar.panel import SidebarPanel
+from chrys.app.tui.widgets.tab_overflow import TabOverflowMark
 from chrys.foundation.config.settings import Settings
 from tests.support.pilot_barrier import screen_is_settled
 from tests.support.tui_app_harness import make_chrys_app
@@ -35,8 +36,8 @@ from tests.support.waiting import wait_for
 
 
 def _right_mark_shown(sidebar: SidebarPanel, screen_width: int) -> bool:
-    mark = sidebar.query_one("#sidebar-tabs-overflow-right", TabOverflowMark)
-    return mark.active and mark.region.width == 1 and mark.region.right <= screen_width - 1
+    mark = sidebar.query_one(".-right", TabOverflowMark)
+    return mark.shown and mark.region.width == 1 and mark.region.right <= screen_width - 1
 
 
 def _active_tab_is_underlined(tabs: Tabs) -> bool:
@@ -149,6 +150,7 @@ async def test_closing_the_compact_theme_editor_fits_the_sidebar_beside_the_chat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("locale", "narrow"), [("en", 40), ("zh-Hans", 42)])
+@pytest.mark.usefixtures("settled_pointer_steps")
 async def test_active_sidebar_tab_stays_in_view_and_underlined_across_padding_changes(
     tmp_path: Path, locale: str, narrow: int
 ) -> None:
@@ -233,13 +235,13 @@ async def test_restoring_the_sidebar_refits_the_tab_strip_after_a_hidden_resize(
         sidebar = app.screen.query_one(SidebarPanel)
         tabs = sidebar.query_one(Tabs)
         strip = tabs.query_one("#tabs-scroll")
-        right = sidebar.query_one("#sidebar-tabs-overflow-right", TabOverflowMark)
+        right = sidebar.query_one(".-right", TabOverflowMark)
 
         def strip_fits(overflow: bool, tight: bool) -> bool:
             return (
                 sidebar.display
                 and tabs.has_class("-tight") == tight
-                and right.visible == right.active == overflow
+                and right.visible == right.shown == overflow
                 and strip.region.x == sidebar.content_region.x
                 and strip.region.right == sidebar.content_region.right - int(overflow)
             )

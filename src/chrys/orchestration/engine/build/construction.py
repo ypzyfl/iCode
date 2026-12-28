@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from chrys.foundation.events.types import (
@@ -176,6 +176,7 @@ async def build_agent(
     turn_context: TurnContextHolder,
     mcp_cache: MCPConnectionCache,
     allow_user_interaction: bool,
+    allow_git_writes: Callable[[], bool],
     checkpoints: RecoveryCheckpoints,
     usage_publisher: UsagePublisher,
     fire_pre_compact: Callable[[PreCompactInfo], Awaitable[None]],
@@ -183,6 +184,7 @@ async def build_agent(
     hold_injection_notification: Callable[[asyncio.Task[None]], None],
     staged: StagedBuild,
     build_agent_fn: BuildAgentFn,
+    require_plugin_state: bool = False,
     preserved_history: dict | None = None,
 ) -> CompletedBuild:
     """Build and prepare candidate values before the loader installs any live state.
@@ -296,28 +298,68 @@ async def build_agent(
     from chrys.service.llm.route_sessions import derive_llm_route_session_id
     from chrys.service.profiles.models.resolver import resolve_for_agent, resolve_judge_profile
 
-    # "Use the active model" means the model this agent runs on. A session override or the
-    # agent profile's own model moves that away from ``settings.model_profile``, which may
-    # then name nothing usable at all.
-    judge_fallback = resolve_for_agent(model_registry, staged.loaded.settings, profile)
-    judge_profile = resolve_judge_profile(model_registry, staged.loaded.settings, judge_fallback)
-    judge_session_id = derive_llm_route_session_id(
-        target.session_id,
-        route_kind="approval-judge",
-        model_profile=judge_profile,
-    )
-    approval_judge = ApprovalJudge(
-        judge_profile,
-        auto_review=staged.loaded.settings.approval_auto_review,
-        session_id=judge_session_id,
-        parent_session_id=target.session_id,
-        session_dir=session_dir,
-    )
-
     old_coordinator = target.mutation_coordinator
     runtime_workspace = staged.workspace_plan.workspace
     result: AgentBuildResult | None = None
     try:
+        # "Use the active model" means the model this agent runs on. A session override or the
+        # agent profile's own model moves that away from ``settings.model_profile``, which may
+        # then name nothing usable at all.
+        plugin_catalog = None
+        plugin_admission = None
+        if session.surface in (SessionSurface.CLI, SessionSurface.TUI):
+            from chrys.foundation.platform import get_platform
+            from chrys.service.plugins.resolver import verify_managed_admission
+            from chrys.service.plugins.runtime import prepare_profiles
+
+            primary_cwd = staged.workspace_plan.workspace.primary_cwd
+            plugin_catalog, plugin_admission, profile, agent_registry, model_registry = await run_abandonable(
+                "icode-plugin-profiles",
+                prepare_profiles,
+                primary_cwd,
+                profile,
+                agent_registry,
+                model_registry,
+                staged.loaded.settings,
+                require_plugin_state=require_plugin_state or target.restore_requires_plugin_state,
+            )
+            # Commit the refreshed root, without the build-only attachments added by prepare_profiles.
+            if root := plugin_catalog.agents.get(profile.name):
+                staged = replace(staged, agent_profile=root)
+            if plugin_admission.digest and not await run_abandonable(
+                "icode-plugin-prepare",
+                verify_managed_admission,
+                get_platform().config_dir,
+                primary_cwd,
+                skill_pins=None,
+                shortcut_pin=None,
+                admission=plugin_admission,
+            ):
+                raise ValueError("Plugin bindings changed. Reload the agent.")
+            from chrys.service.plugins.managed_extensions import prepare_extensions
+            from chrys.service.plugins.managed_hooks import merge_managed_hooks
+
+            await prepare_extensions(plugin_catalog.selected_extensions(plugin_admission.selection), str(primary_cwd))
+            manager = merge_managed_hooks(
+                staged.hook_manager, plugin_catalog.hooks, str(primary_cwd), active=target.hook_manager
+            )
+            if manager is not staged.hook_manager:
+                staged = replace(staged, hook_manager=manager)
+        judge_fallback = resolve_for_agent(model_registry, staged.loaded.settings, profile)
+        judge_profile = resolve_judge_profile(model_registry, staged.loaded.settings, judge_fallback)
+        judge_session_id = derive_llm_route_session_id(
+            target.session_id,
+            route_kind="approval-judge",
+            model_profile=judge_profile,
+        )
+        approval_judge = ApprovalJudge(
+            judge_profile,
+            auto_review=staged.loaded.settings.approval_auto_review,
+            session_id=judge_session_id,
+            parent_session_id=target.session_id,
+            session_dir=session_dir,
+        )
+
         result = await build_agent_fn(
             profile=profile,
             settings=staged.loaded.settings,
@@ -347,6 +389,7 @@ async def build_agent(
             todo_tracker=todo_tracker,
             file_change_provider=workspace_change_tracker.take_pending_notice,
             approval_mode=session.approval_mode,
+            allow_git_writes=allow_git_writes,
             approval_judge=approval_judge,
             session_dir=session_dir,
             mcp_cache=mcp_cache,
@@ -358,6 +401,7 @@ async def build_agent(
             allow_user_interaction=allow_user_interaction,
             # `icode run` holds a reply's text until it knows whether it is the final answer; the TUI and ACP stream it.
             shows_answer_text=session.surface is not SessionSurface.CLI,
+            include_managed_skills=session.surface in (SessionSurface.CLI, SessionSurface.TUI),
             # Only the TUI's chat cards show a sub-agent's answer text; `icode run` and ACP show none of it.
             sub_agent_shows_answer_text=session.surface not in (SessionSurface.CLI, SessionSurface.ACP),
             pause_failed_sub_agents=session.pause_failed_sub_agents,
@@ -365,10 +409,21 @@ async def build_agent(
         # The judge creates its client on first evaluation, never during the
         # build, so the build's own rollback has nothing of it to close.
         result.prepared.own(approval_judge.aclose)
+        if plugin_admission and plugin_admission.digest and result.reminder_middleware:
+            from chrys.foundation.models.plugins import MANAGED_PLUGIN_HISTORY_KEY
+
+            # A profile or tool can influence a request without a visible skill catalog.
+            backend = result.bindings.backend
+
+            def mark_delivery(_messages: object) -> None:
+                backend.history_state[MANAGED_PLUGIN_HISTORY_KEY] = True
+
+            result.reminder_middleware.on_request_delivery = mark_delivery
         settings = staged.prepared
         result.loop_recorder.on_pre_wire_barrier = checkpoints.persist_barrier
         result.loop_recorder.on_result_checkpoint = checkpoints.save_checkpoint
         result.bindings.inputs.recovery_input_recorder = turn_state.set_current_input
+        result.bindings.pending_retry_note_id = lambda: turn_state.lease.pending_retry.retry.note_message_id
         if preserved_history is not None:
             # Part of the commit, not of the post-commit cleanup below: once the
             # executor is reachable it can be saved, so the conversation must be
@@ -387,28 +442,37 @@ async def build_agent(
                 agent_profile_fingerprint=manifest.agent_profile_fingerprint,
             )
         resolve_scope = settings.effective.settings.workspace_change_notice
+        workspace_retarget = await run_abandonable(
+            "icode-workspace-folders",
+            (staged.restore_tracker or workspace_change_tracker).resolve_retarget,
+            runtime_workspace,
+            resolve_scope=resolve_scope,
+            freeze_baseline=bool(
+                runtime_workspace.id
+                or target.workspace_id
+                or staged.workspace_transaction
+                or staged.restore_tracker is not None
+            ),
+        )
         if (
-            runtime_workspace.id
-            or target.workspace_id
-            or staged.workspace_transaction
-            or staged.restore_tracker is not None
+            plugin_admission
+            and plugin_admission.digest
+            and not await run_abandonable(
+                "icode-plugin-install",
+                verify_managed_admission,
+                result.runtime.platform.config_dir,
+                result.runtime.cwd,
+                skill_pins=None,
+                shortcut_pin=None,
+                admission=plugin_admission,
+            )
         ):
-            tracker = staged.restore_tracker or workspace_change_tracker
-            # Resolving even the primary directory can outlive cancellation on an unavailable mount.
-            workspace_retarget = await run_abandonable(
-                "icode-workspace-retarget",
-                tracker.resolve_retarget,
-                runtime_workspace,
-                resolve_scope=resolve_scope,
-                freeze_baseline=True,
-            )
-        else:
-            workspace_retarget = workspace_change_tracker.resolve_retarget(
-                runtime_workspace, resolve_scope=resolve_scope
-            )
+            raise ValueError("Plugin bindings changed during preparation. Reload the agent.")
         return CompletedBuild(
             staged=staged,
+            plugin_catalog=plugin_catalog,
             loaded=LoadedAgent(
+                plugin_admission=plugin_admission,
                 prepared=result.prepared,
                 conversation=result.conversation,
                 agent=result.agent,

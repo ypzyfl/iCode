@@ -331,6 +331,11 @@ def test_an_agent_node_without_a_profile_here_points_at_its_declaration(project:
 
 
 def test_a_mistyped_model_lists_the_model_profiles_here(project: Path, validate: Validate) -> None:
+    """The list belongs to the help line, so the error line must not repeat it.
+
+    ``workflow validate`` prints ``_model_hint`` under every model failure; when
+    the message carried the same list the reader saw it twice on one report.
+    """
     models = get_platform().config_dir / "models"
     _plant(models / "main.yaml", "id: main\nname: Main\nprovider: mock\nmodel_id: m\n")
     _plant(models / "hollow.yaml", "id: hollow\nname: Hollow\nprovider: openai\nmodel_id: ''\n")  # not selectable
@@ -338,10 +343,24 @@ def test_a_mistyped_model_lists_the_model_profiles_here(project: Path, validate:
     _plant(project / "wf.py", source + "wf.start(a)\nwf.output(a)\nworkflow = wf.build()\n")
     code, out = validate("wf.py")
     assert code == 1
-    assert out.splitlines()[-2:] == [
-        "  help: model= takes one of the model profiles here: Main (main)",
-        "FAIL wf (file): 1 error",
-    ]
+    lines = out.splitlines()
+    error_line = next(line for line in lines if ": error: " in line)
+    help_line = next(line for line in lines if line.startswith("  help: "))
+    assert "Node 'a' names model profile 'mian', which is not available" in error_line
+    assert "Available model profiles" not in error_line
+    assert help_line == "  help: model= takes one of the model profiles here: Main (main)"
+    assert lines[-1] == "FAIL wf (file): 1 error"
+
+
+def test_mistyped_model_lists_the_workdir_plugin_model(tmp_path: Path, project: Path, validate: Validate) -> None:
+    from tests.orchestration.workflows._hosting import install_workflow_model
+
+    install_workflow_model(tmp_path, project)
+    source = BUILDER + "wf = WorkflowBuilder('t')\na = wf.agent('a', profile='Code', model='typo')\n"
+    _plant(project / "wf.py", source + "wf.start(a)\nwf.output(a)\nworkflow = wf.build()\n")
+    code, out = validate("wf.py")
+    assert code == 1
+    assert "help: model= takes one of the model profiles here: acme/kit:model/local" in out
 
 
 def test_warnings_leave_the_workflow_passing(project: Path, validate: Validate) -> None:
@@ -412,3 +431,36 @@ def test_exit_codes_for_usage_interrupts_and_internal_errors(
     monkeypatch.setattr(workflow_cli, "validate_workflow_path", interrupted)
     assert workflow_cli.main(["validate", "chain.py"]) == workflow_cli.EXIT_INTERRUPTED
     assert "Interrupted" in capsys.readouterr().err
+
+
+def test_unreadable_parent_reports_a_listing_error(
+    project: Path, validate: Validate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = _plant(project / "review.py", CHAIN)
+    scandir = os.scandir
+
+    def list_folder(path):
+        if path == project:
+            raise PermissionError("cannot read this directory")
+        return scandir(path)
+
+    monkeypatch.setattr(validation_module.os, "scandir", list_folder)
+    code, report = _json(validate, str(entry))
+    assert code == 1
+    diagnostic = report["diagnostics"][0]
+    assert (diagnostic["stage"], diagnostic["code"]) == ("resolve", "source_unreadable")
+    assert "cannot read this directory" in diagnostic["message"]
+
+
+def test_real_workflow_folder_wins_over_current_directory_alias(
+    project: Path, validate: Validate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = project / "review"
+    _plant(folder / "review.py", CHAIN)
+    alias = project / "another-name"
+    symlink_or_skip(alias, folder, target_is_directory=True)
+    # Windows preserves a junction's spelling in the current directory.
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: alias))
+    code, report = _json(validate, str(folder))
+    assert code == 0, report["diagnostics"]
+    assert report["target"]["path"] == str(folder)

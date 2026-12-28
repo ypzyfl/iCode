@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from chrys.foundation.events.types import WorkspaceChange
+from chrys.foundation.events.types import Error, Warning, WorkspaceChange
 from chrys.foundation.i18n import DisplayBlock, DisplayPath, MessageRef, msg
 from chrys.foundation.models.workspace import WorkspaceConfirmation, path_identity, same_directory
 from chrys.foundation.models.workspace_operations import WorkspaceDefinitionEdit, WorkspaceOperation
@@ -94,6 +94,9 @@ WORKSPACE_EDIT_APPLIES_ON_REOPEN = msg(
 )
 
 ACP_LIST_ENTRY = msg("workspaces.commands.list_entry", fallback="{name} ({path})")
+ACP_CURRENT_DELETED_LIST_ENTRY = msg(
+    "workspaces.commands.current_deleted_list_entry", fallback="{name} (deleted) ({path}) — current workspace"
+)
 ACP_CURRENT_LIST_ENTRY = msg("workspaces.commands.current_list_entry", fallback="{name} ({path}) — current workspace")
 ACP_CURRENT_UNSPECIFIED = msg("workspaces.commands.current_unspecified", fallback="Unspecified — current")
 ACP_LIST_FOOTER = msg("workspaces.commands.list_footer", fallback="Run /workspace for usage.")
@@ -149,6 +152,7 @@ class WorkspaceCommandReply:
     created: Workspace | None = None
     list_count: int = 0
     observed_workspace: Workspace | None = None
+    diagnostic: Error | Warning | None = None
 
 
 def parse_workspace_command(text: str) -> WorkspaceCommand | WorkspaceCommandReply | None:

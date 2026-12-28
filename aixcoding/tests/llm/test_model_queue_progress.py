@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncIterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from unittest.mock import MagicMock
@@ -315,7 +316,7 @@ async def test_gateway_extra_fields_from_real_frames_reach_acp_verbatim() -> Non
         await client.aclose()
 
     acp_client = _Client()
-    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server = ChrysAcpServer(manager=SimpleNamespace(), initial_vision=False)  # type: ignore[arg-type]
     server.on_connect(acp_client)  # type: ignore[arg-type]
     for event in bus.events:
         await server._handle_turn_event("fallback", event, None)  # type: ignore[arg-type]
@@ -406,7 +407,7 @@ async def test_acp_queue_status_is_deduped_per_session() -> None:
             self.sent.append((method, params))
 
     client = _Client()
-    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server = ChrysAcpServer(manager=SimpleNamespace(), initial_vision=False)  # type: ignore[arg-type]
     server.on_connect(client)  # type: ignore[arg-type]
 
     await server._handle_turn_event("fallback", GatewayQueueStatus(session_id="s1", position=2, queue_size=5), None)  # type: ignore[arg-type]
@@ -441,7 +442,7 @@ async def test_acp_turn_started_resets_the_dedupe() -> None:
             self.sent.append((method, params))
 
     client = _Client()
-    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server = ChrysAcpServer(manager=SimpleNamespace(), initial_vision=False)  # type: ignore[arg-type]
     server.on_connect(client)  # type: ignore[arg-type]
 
     await server._handle_turn_event("fallback", GatewayQueueStatus(session_id="s1", position=2, queue_size=5), None)  # type: ignore[arg-type]
@@ -469,7 +470,7 @@ async def test_acp_payload_carries_the_request_id() -> None:
             self.sent.append((method, params))
 
     client = _Client()
-    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server = ChrysAcpServer(manager=SimpleNamespace(), initial_vision=False)  # type: ignore[arg-type]
     server.on_connect(client)  # type: ignore[arg-type]
 
     await server._handle_turn_event(
@@ -500,7 +501,7 @@ async def test_acp_new_request_same_position_is_not_deduped() -> None:
             self.sent.append((method, params))
 
     client = _Client()
-    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server = ChrysAcpServer(manager=SimpleNamespace(), initial_vision=False)  # type: ignore[arg-type]
     server.on_connect(client)  # type: ignore[arg-type]
 
     await server._handle_turn_event(
@@ -533,7 +534,7 @@ async def test_acp_rejection_payload_is_sent_unduped() -> None:
             self.sent.append((method, params))
 
     client = _Client()
-    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server = ChrysAcpServer(manager=SimpleNamespace(), initial_vision=False)  # type: ignore[arg-type]
     server.on_connect(client)  # type: ignore[arg-type]
 
     rejection = GatewayQueueStatus(
@@ -585,7 +586,7 @@ async def test_acp_rejection_payload_adds_error_code_and_keeps_legacy_fields() -
             self.sent.append((method, params))
 
     client = _Client()
-    server = ChrysAcpServer(manager=object(), initial_vision=False)  # type: ignore[arg-type]
+    server = ChrysAcpServer(manager=SimpleNamespace(), initial_vision=False)  # type: ignore[arg-type]
     server.on_connect(client)  # type: ignore[arg-type]
     raw = {
         "error_code": "S00QQ002",
@@ -781,7 +782,7 @@ class _CallbackCaptured(Exception):
     """Raised by the build stand-in once it has the keyword arguments this test anchors."""
 
 
-async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A restored session's queue events carry the *target* session id, so the chat keeps showing them.
 
     Upstream 0.38.0 builds the client for ``target = staged.restore_session or session``. The frontends
@@ -793,15 +794,19 @@ async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.
     # The approval-judge wiring upstream added in 0.38 is outside this anchor: resolve it to a mock judge.
     import chrys.service.approval.judge as judge_mod
     import chrys.service.llm.route_sessions as route_sessions
+    import chrys.service.plugins.runtime as plugins
     import chrys.service.profiles.models.resolver as resolver
     from chrys.app.tui.screens.main.event_handlers import BackendEventHandler
+    from chrys.foundation.config.settings import Settings
     from chrys.foundation.events.bus import EventBus
     from chrys.kernel.aixcoding.queue_progress import GatewayQueueStatus
     from chrys.orchestration.engine.build import construction
     from chrys.service.aixcoding.llm_queue import QueueStatus
     from chrys.service.profiles.agents.schema import AgentProfile
+    from chrys.service.profiles.models.registry import ModelProfileRegistry
     from chrys.service.profiles.models.schema import ModelProfile
 
+    monkeypatch.setattr(plugins, "profile_catalog", lambda *_args, **_kwargs: plugins.Catalog())
     judge_profile = ModelProfile(id="judge", name="judge", provider="mock", model_id="mock")
     monkeypatch.setattr(resolver, "resolve_for_agent", lambda *args, **kwargs: judge_profile)
     monkeypatch.setattr(resolver, "resolve_judge_profile", lambda *args, **kwargs: judge_profile)
@@ -829,13 +834,15 @@ async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.
         background_tasks=None,
         workspace_id=None,
         runtime_meta=None,
+        restore_requires_plugin_state=False,
+        hook_manager=None,
     )
-    settings = SimpleNamespace(approval_auto_review=False)
+    settings = Settings(approval_auto_review=False)
     staged = SimpleNamespace(
         restore_session=restored,
         loaded=SimpleNamespace(settings=settings),
         workspace_plan=SimpleNamespace(
-            workspace=SimpleNamespace(id=None), missing_working_dirs=[], workspace_folders=[]
+            workspace=SimpleNamespace(id=None, primary_cwd=str(tmp_path)), missing_working_dirs=[], workspace_folders=[]
         ),
         mutation_coordinator=None,
         hook_manager=None,
@@ -857,12 +864,13 @@ async def test_restored_session_queue_events_reach_the_chat(monkeypatch: pytest.
             persistence=SimpleNamespace(state_store=None),
             bus=bus,
             agent_registry=None,
-            model_registry=MagicMock(),
+            model_registry=ModelProfileRegistry(),
             workspace_change_tracker=MagicMock(),
             turn_state=MagicMock(),
             turn_context=MagicMock(),
             mcp_cache=MagicMock(),
             allow_user_interaction=False,
+            allow_git_writes=lambda: False,
             checkpoints=checkpoints,
             usage_publisher=MagicMock(),
             fire_pre_compact=_noop_async,

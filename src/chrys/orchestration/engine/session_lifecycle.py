@@ -10,7 +10,7 @@ import copy
 import logging
 import os
 import shutil
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -42,6 +42,7 @@ from chrys.foundation.events.types import (
 from chrys.foundation.i18n import DisplayBlock, DisplayPath, DisplaySequence, MessageDef, MessageRef, msg
 from chrys.foundation.i18n.formatting import format_message
 from chrys.foundation.models.history_markers import SUB_AGENT_STATE_DISCARDED_MESSAGE, HistoryMarkerKind
+from chrys.foundation.models.plugins import MANAGED_PLUGIN_BINDINGS_KEY
 from chrys.foundation.models.session_surface import SessionSurface
 from chrys.foundation.models.workspace import (
     WorkingDir,
@@ -61,6 +62,14 @@ from chrys.foundation.util.session_ids import session_short_id
 from chrys.orchestration.engine.state import lifecycle_permits
 from chrys.orchestration.engine.state.active_session import ActiveSession, session_pin_overrides
 from chrys.orchestration.engine.state.machine import Trigger
+from chrys.orchestration.engine.transitions import (
+    TransitionRejected,
+    current_transition,
+    transition_committed,
+    transition_complete,
+    transition_exception,
+    transition_missing_cwd,
+)
 from chrys.orchestration.engine.workspaces import (
     FORK_MEMBERSHIP_WRITE_FAILED,
     LEAVE_MEMBERSHIP_WRITE_FAILED,
@@ -79,11 +88,17 @@ from chrys.orchestration.engine.workspaces import (
 )
 from chrys.orchestration.invoker.contracts import AbortCause
 from chrys.orchestration.invoker.runtime import restore_phase4_state
+from chrys.service.agent_middleware.system_reminder import SERVICE_CATALOGS_KEY
 from chrys.service.context.compaction.spill import SpillReconciliationResult, reconcile_spill_storage
+from chrys.service.context.providers.history import CompressibleHistoryProvider
 from chrys.service.mutations.store import SnapshotPolicy, SnapshotStore
 from chrys.service.mutations.tracker import MutationTracker
 from chrys.service.mutations.workspace_changes import WorkspaceChangeTracker
-from chrys.service.profiles.agents.registry import resolve_launch_profile, resolve_profile_selector
+from chrys.service.profiles.agents.registry import (
+    is_managed_agent_name,
+    is_managed_agent_selector,
+    resolve_new_session_profile,
+)
 from chrys.service.profiles.models.resolver import active_model_profile_fields
 from chrys.service.profiles.models.schema import API_STYLE_RESPONSES, is_model_profile_selectable
 from chrys.service.session.history import stamp_history_item_ids
@@ -114,6 +129,7 @@ from chrys.service.workspaces.paths import MissingWorkspacePrimary, resolve_work
 from chrys.service.workspaces.registry import RegistrySnapshot, WorkspaceRegistryError, retry_workspace_write
 
 if TYPE_CHECKING:
+    from chrys.foundation.config.settings import Settings
     from chrys.foundation.config.settings_store import LoadedSettings, PreparedSettings, SettingsHandle
     from chrys.foundation.events.bus import EventBus
     from chrys.orchestration.engine.build.loaded import CompletedBuild, LoadedAgent
@@ -126,7 +142,10 @@ if TYPE_CHECKING:
     from chrys.orchestration.engine.state.session_writer import SessionWriter
     from chrys.orchestration.engine.trajectory import TrajectoryRecorder
     from chrys.orchestration.engine.usage import UsagePublisher
+    from chrys.service.mutations.restore_view import RollbackFiles
+    from chrys.service.mutations.snapshot_files import SnapshotAgent
     from chrys.service.mutations.workspace_changes import WorkspaceRetarget
+    from chrys.service.plugins.runtime import Catalog
     from chrys.service.profiles.agents.registry import AgentProfileRegistry
     from chrys.service.profiles.agents.schema import AgentProfile
     from chrys.service.profiles.models.registry import ModelProfileRegistry
@@ -138,6 +157,19 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+_CLEAR_DELETED_OPEN_FAILED = msg(
+    "session.clear_deleted_open_failed",
+    fallback="The old chat was deleted, but starting a new session failed: {detail}",
+)
+_CLEAR_PARTIAL_FAILED = msg(
+    "session.clear_partial_failed",
+    fallback="Deletion did not finish and some session files may have been deleted: {detail}",
+)
+_SESSION_CLOSING_CANCELLED = msg(
+    "session.transition_closing",
+    fallback="Session transition stopped because the session is closing.",
+)
+
 _SHUTDOWN_POST_RUN_TIMEOUT_SECONDS = 2.0
 _SESSION_FORK_AGENT_LOAD_TIMEOUT_SECONDS = 5.0
 
@@ -219,6 +251,13 @@ _RESTORE_SERVICE_SESSION_INCOMPATIBLE = msg(
         "is not compatible, so {app} will continue from local history only."
     ),
 )
+_RESTORE_SERVICE_USAGE_UNKNOWN = msg(
+    "restore.service_usage_unknown",
+    fallback=(
+        "This session has no saved context size for the OpenAI Responses conversation. "
+        "{app} will use local history to calculate the space available for the next reply."
+    ),
+)
 _RESTORE_SUB_AGENTS_DISCARDED = msg(
     "restore.sub_agents_discarded",
     fallback="{discarded} paused sub-agent(s) from a previous session were discarded: {names}",
@@ -242,12 +281,31 @@ _RESTORE_REQUESTED_AGENT_PROFILE_UNRESOLVED = msg(
     fallback="The requested agent profile {profile} could not be found. Session restore was stopped.",
 )
 _RESTORE_NO_CHECKPOINT = msg("restore.no_checkpoint", fallback="Session {session_id} has no readable chat checkpoint.")
+_RESTORE_WORKSPACE_CHANGED = msg(
+    "session.restore_workspace_changed",
+    fallback="The workspace of this session changed while it was opening. Open the session again.",
+)
+_ROLLBACK_PRIMARY_CHANGED = msg(
+    "workspaces.rollback_primary_changed",
+    fallback=(
+        "Restoring the selected files would change or remove the primary working directory {path}. "
+        "Deselect the affected link or roll back the conversation only."
+    ),
+)
+_RESTORE_FOLDER_CHANGED = msg(
+    "session.restore_folder_changed",
+    fallback="The saved working directory of this session changed while it was opening. Open the session again.",
+)
 _RESTORE_SESSION_CHANGED = msg(
     "restore.session_changed", fallback="Cannot restore because the active session changed before installation."
 )
 _NEW_SESSION_FAILED = msg("engine.new_session_failed", fallback="Could not start a new session: {detail}")
 _NEW_SESSION_NO_AGENT = msg(
     "engine.new_session_no_agent", fallback="Cannot start a new session without an active agent."
+)
+_NEW_SESSION_AGENT_UNAVAILABLE = msg(
+    "engine.new_session_agent_unavailable",
+    fallback="The agent for new sessions is unavailable. Select another agent or enable it and reload.",
 )
 _NEW_SESSION_CHOOSE_CWD = msg(
     "engine.new_session_choose_cwd", fallback="Start an Unspecified session to choose a working directory."
@@ -256,7 +314,9 @@ _NEW_SESSION_CHOOSE_WORKSPACE = msg(
     "engine.new_session_choose_workspace",
     fallback="Choose a workspace or Unspecified. With Unspecified, you can choose a working directory.",
 )
-_CLEAR_SESSION_FAILED = msg("engine.clear_session_failed", fallback="Could not clear the session: {detail}")
+_CLEAR_SESSION_FAILED = msg(
+    "engine.clear_session_failed", fallback="Could not clear the session. The original session has been kept: {detail}"
+)
 
 
 def _restore_profile_override_switch(
@@ -282,6 +342,33 @@ def _restore_profile_override_switch(
         },
     )
     return True
+
+
+def _check_rollback_directory(cwd: str, files: RollbackFiles) -> None:
+    """Plugin scope includes the resolved spelling as well as the device and inode."""
+    from chrys.service.plugins.errors import StateError
+    from chrys.service.plugins.scope import probe_directory_entity
+
+    # A directory recreated by the restore has no surviving identity to compare.
+    with contextlib.suppress(IsADirectoryError, StateError):
+        projected = files.resolve(Path(cwd), for_stat=True)
+        if (
+            projected is not None
+            and projected[1] is None
+            and probe_directory_entity(cwd) == probe_directory_entity(projected[0])
+        ):
+            return
+    raise ConfigValueError(_ROLLBACK_PRIMARY_CHANGED.bind(path=DisplayPath(cwd)))
+
+
+def _same_saved_folder(left: str, right: str) -> bool:
+    """Whether two paths lead to one physical directory, however each is spelled.
+
+    The folder checks an ACP load ran before this one accept a case alias of the
+    same directory, so the restore's own re-check must not reject the spelling
+    they just accepted.
+    """
+    return same_directory(left, right, realpath_fallback=True)
 
 
 def _extra_roots(paths: list[str], primary_cwd: str) -> list[str]:
@@ -431,6 +518,20 @@ class _SessionDeleteFailure:
 
 
 @dataclass(frozen=True, slots=True)
+class _RestartSettings:
+    loaded: LoadedSettings
+    warnings: tuple[Warning, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedFreshSession:
+    workspace_plan: WorkspacePlan | None
+    profile: AgentProfile
+    settings: _RestartSettings
+    require_plugin_state: bool
+
+
+@dataclass(frozen=True, slots=True)
 class _PreparedRestore:
     session: ActiveSession
     tracker: WorkspaceChangeTracker
@@ -548,7 +649,7 @@ class SessionLifecycle:
         """
         await self._trajectory_recorder.close(reason=TrajectoryRuntimeFinishReason.SESSION_SWITCH)
 
-    def prepare(self, profile: AgentProfile | None) -> None:
+    def prepare(self, profile: AgentProfile | str | None) -> None:
         """Seed the fallback profile used by session restores, and the agent new sessions start on.
 
         Seeded here, where the launch profile is known, rather than by the first
@@ -556,8 +657,9 @@ class SessionLifecycle:
         session's own.
         """
         if profile is not None:
-            self._session.agent_profile = profile
-            self._session.new_session_agent = profile.name
+            self._session.launch_agent = profile
+            if not isinstance(profile, str):
+                self._session.agent_profile = profile
 
     async def start(
         self,
@@ -587,7 +689,7 @@ class SessionLifecycle:
             if isinstance(permit, lifecycle_permits.RebuildPermitDenied):
                 raise RuntimeError(permit.message)
         try:
-            await self._start_locked(
+            error = await self._start_locked(
                 profile,
                 operation=operation,
                 staged_loaded=staged_loaded,
@@ -598,6 +700,10 @@ class SessionLifecycle:
                 workspace_snapshot=workspace_snapshot,
                 commit_workspace=commit_workspace,
             )
+            if error is not None:
+                if current_transition.get() is None:
+                    await self._bus.publish(error)
+                raise TransitionRejected(error)
         finally:
             if permit is not None:
                 self._permits.release_rebuild_permit(permit)
@@ -614,14 +720,18 @@ class SessionLifecycle:
         workspace_id: str | None = None,
         workspace_snapshot: RegistrySnapshot | None = None,
         commit_workspace: MembershipWrite | None = None,
-    ) -> None:
+    ) -> Error | None:
         """Start the engine while the caller owns the rebuild boundary."""
         # Every session (fresh, restored, reset) starts here: re-arm the
         # once-per-session ``session_end`` hook fired by shutdown/delete.
         opening_fresh_identity = self._session.session_id is None
         self._session.begin(agent_profile=profile)
+        # The outgoing runtime and the checkpoint can both predate a new attachment.
+        transition = current_transition.get()
+        if transition is not None and not transition.settled and transition.requires_plugin_state:
+            self._session.restore_requires_plugin_state = True
         if not self._session.new_session_agent and operation == "startup":
-            self._session.new_session_agent = profile.name
+            self._session.launch_agent = profile
         session_id = self._session.session_id
         if session_id is None:
             raise RuntimeError("Session begin did not establish a session id.")
@@ -653,9 +763,10 @@ class SessionLifecycle:
         staged_workspace = workspace_plan.workspace
 
         if not self._session.guard.ensure(session_id):
-            message = self._session.guard.conflict_message(session_id)
-            await self._bus.publish(Error(code="session_in_use", message=message, session_id=self._session.session_id))
-            raise RuntimeError(message)
+            message, generation = self._session.guard.conflict_details(session_id)
+            return Error(
+                code="session_in_use", message=message, session_owner_generation=generation, session_id=session_id
+            )
 
         reloaded_settings = None
         if staged_loaded is None:
@@ -718,9 +829,12 @@ class SessionLifecycle:
                 current = self._session.workspace if self._current.loaded is not None else None
                 raise commit_workspace.open_failure(current, exc) from exc
             raise
+        if operation == "new_session" and isinstance(self._session.launch_agent, str):
+            self._session.launch_agent = profile
         if operation in {"startup", "new_session"}:
             await self.workspaces.warn_missing_references(session_id, workspace_plan)
         await self._publish_settings_warnings(reloaded_settings)
+        return None
 
     def _prepare_background_tasks(self, session: ActiveSession, session_id: str) -> None:
         session_dir = session.session_dir if self._persistence.state_store is not None else None
@@ -922,30 +1036,63 @@ class SessionLifecycle:
         self._settings_handle.install_prepared(self._settings_handle.prepare(self._settings_handle.base, session={}))
 
     def new_session_profile(self) -> AgentProfile | None:
-        """The agent a new session starts on, as the registry has it now; None when none was named.
-
-        ``ActiveSession.new_session_agent`` while it is still a main agent, else
-        the launch chain from the configured default agent
-        (:func:`resolve_launch_profile`). None while no agent was named (a host
-        that has not started yet, or started only by restoring a session):
-        callers keep the agent they have.
-        """
+        """Return a live launch profile, or None when unnamed or temporarily unavailable."""
         registry = self._agent_registry
-        name = self._session.new_session_agent
-        if registry is None or not name:
+        launch = self._session.launch_agent
+        if registry is None or launch is None:
             return None
-        kept = resolve_profile_selector(registry.list_profiles(), name)
-        return kept or resolve_launch_profile(registry, self._settings_handle.settings.default_agent)
+        return resolve_new_session_profile(registry, launch, self._settings_handle.settings.default_agent)
 
-    def _restore_fallback_profile(self, *, restoring_current: bool) -> AgentProfile | None:
-        """The agent a restore uses when the saved one does not resolve.
+    async def _prepare_fresh_session(
+        self, current: AgentProfile, plan: WorkspacePlan | None, staged_loaded: LoadedSettings | None = None
+    ) -> _PreparedFreshSession:
+        """Keep the destination settings and binding requirement across teardown."""
+        cwd = plan.workspace.primary_cwd if plan is not None else self._workspace_cwd()
+        restart = await self._prepare_restart_settings(cwd, staged_loaded)
+        settings = self._settings_handle.prepare(restart.loaded, session={}).effective.settings
+        require_plugin_state = False
+        catalog = None
+        if self._session.surface in (SessionSurface.CLI, SessionSurface.TUI):
+            from chrys.service.plugins.runtime import profile_catalog
 
-        The current one when restoring the current session; else the one new
-        sessions start on — never another session's own (a prompt shortcut's).
-        """
-        if restoring_current:
-            return self._session.agent_profile
-        return self.new_session_profile() or self._session.agent_profile
+            # Another workspace may be entirely native. A rebuild in this one must
+            # distinguish an unreadable catalog from a deliberate plugin disable.
+            previous = self._workspace_cwd()
+            require_plugin_state = self._current.has_plugin_bindings() and (
+                cwd == previous or await run_abandonable("icode-workspace-folders", _same_saved_folder, previous, cwd)
+            )
+            catalog = await run_abandonable("icode-plugin-restore", profile_catalog, cwd, required=require_plugin_state)
+        profile = await self._fresh_session_profile(current, cwd, settings, catalog=catalog)
+        if catalog is not None:
+            await self.check_restore_profiles(cwd, settings, profile, catalog=catalog)
+        return _PreparedFreshSession(plan, profile, restart, require_plugin_state)
+
+    async def _fresh_session_profile(
+        self, current: AgentProfile, cwd: str, settings: Settings, *, catalog: Catalog | None = None
+    ) -> AgentProfile:
+        """Resolve the launch choice in the destination before releasing the outgoing session."""
+        registry = self._agent_registry
+        launch = self._session.launch_agent
+        if launch is None or registry is None:
+            return current
+        if self._session.surface in (SessionSurface.CLI, SessionSurface.TUI) and (
+            isinstance(launch, str)
+            or is_managed_agent_name(launch.name)
+            or is_managed_agent_selector(settings.default_agent)
+        ):
+            if catalog is None:
+                from chrys.service.plugins.runtime import profile_catalog
+
+                catalog = await run_abandonable("icode-plugin-restore", profile_catalog, cwd)
+            registry = copy.copy(registry)
+            catalog.publish(registry, None)
+        profile = resolve_new_session_profile(registry, launch, settings.default_agent)
+        if profile is None:
+            # A cold host may prepare a native launch profile without registering it.
+            if self._session.session_id is None and current is launch and not is_managed_agent_name(current.name):
+                return current
+            raise ConfigError(_NEW_SESSION_AGENT_UNAVAILABLE.bind())
+        return profile
 
     async def close_session_in_place(self, *, keep_side_answers: bool = False) -> None:
         """Close the runtime while retaining its lock and process resources.
@@ -1382,6 +1529,36 @@ class SessionLifecycle:
             return False
         return self._current.loaded.bindings.backend.service_session_storage_enabled
 
+    def _restore_service_context(
+        self, loaded: LoadedAgent, state: dict[str, Any], meta: ChatSessionMeta | None, *, saved_workspace: bool
+    ) -> MessageRef | None:
+        """Restore a compatible prefix or explain why the next request will replay history."""
+        reminders = loaded.reminder_middleware
+        reminders.note_archived_memory(state)
+        backend = loaded.bindings.backend
+        if not state or not meta or not meta.service_session_id:
+            reminders.clear_service_catalogs()
+            backend.service_session_id = ""
+            return None
+        if self._can_restore_service_session(meta, saved_workspace=saved_workspace):
+            handle = meta.service_session_id
+            reminders.restore_catalog_checkpoint(handle, state)
+            prefix = reminders.confirmed_prefix(handle)
+            # Older saves have a handle but no occupancy. A delta alone
+            # cannot size that request. Never abandon the only full copy.
+            if (prefix and prefix.tokens) or not any(
+                isinstance(provider, CompressibleHistoryProvider) and provider.can_replay_history(state)
+                for provider in loaded.agent.context_providers
+            ):
+                backend.restore_service_session(handle)
+                return None
+            warning = _RESTORE_SERVICE_USAGE_UNKNOWN
+        else:
+            warning = _RESTORE_SERVICE_SESSION_INCOMPATIBLE
+        reminders.clear_service_catalogs()
+        backend.service_session_id = ""
+        return warning.bind(app=APP_DISPLAY_NAME)
+
     def _restore_terminal_fsm_from_history(self) -> None:
         """Rebuild runtime terminal state from persisted history markers."""
         if not self._history.is_bound:
@@ -1425,11 +1602,27 @@ class SessionLifecycle:
         registry = self._model_registry
         if meta is None or not meta.model_profile_id or registry is None:
             return current
+        bound_profile_id = profile.model.profile_id
+        if bound_profile_id and (":model/" in bound_profile_id or registry.get(bound_profile_id) is not None):
+            return current
+        # Managed model selectors are resolved by the incoming build, never by the outgoing registry.
+        if ":model/" in meta.model_profile_id.casefold() and self._session.surface in (
+            SessionSurface.CLI,
+            SessionSurface.TUI,
+        ):
+            if meta.model_profile_id.startswith("chat:"):
+                return current
+            # A saved session must pin its original source even when settings allow a name.
+            if "@" not in meta.model_profile_id:
+                raise ValueError("Saved managed model is unavailable. Select an authorized model.")
+            return {
+                **current,
+                "model_profile": meta.model_profile_id,
+                "model_profile_override": "",
+                "model_profile_override_sub_agents": False,
+            }
         saved = registry.get(meta.model_profile_id)
         if saved is None or not is_model_profile_selectable(saved):
-            return current
-        bound_profile_id = profile.model.profile_id
-        if bound_profile_id and registry.get(bound_profile_id) is not None:
             return current
         if saved.id == self._settings_handle.prepare(staged_loaded, session=current).effective.settings.model_profile:
             return current
@@ -1456,14 +1649,30 @@ class SessionLifecycle:
         *,
         resume_at: _RestoreResume | None,
         fallback_display: MessageDef,
+        code: str = "session_restore_failed",
         failure_hint: Callable[[], MessageRef | None] | None = None,
+        after_clear: bool = False,
     ) -> None:
         """Close the failed build and report it against the session the request named."""
         await self._discard_incomplete_session(resume_at)
+        if isinstance(exc, TransitionRejected) and not after_clear:
+            if current_transition.get() is not None:
+                transition_complete(exc.error)
+            else:
+                await self._bus.publish(exc.error)
+            return
         detail = str(exc)
-        display_message = workspace_error_display(exc) or fallback_display.bind(
-            detail=DisplayBlock(detail) if fallback_display.multiline else detail
+        original_display = (
+            exc.error.display_message if isinstance(exc, TransitionRejected) else workspace_error_display(exc)
         )
+        display_message = (
+            _CLEAR_DELETED_OPEN_FAILED.bind(detail=original_display or detail)
+            if after_clear
+            else original_display
+            or fallback_display.bind(detail=DisplayBlock(detail) if fallback_display.multiline else detail)
+        )
+        if after_clear:
+            detail = format_message(_CLEAR_DELETED_OPEN_FAILED.bind(detail=detail))
         display_hint = None
         if failure_hint is not None:
             try:
@@ -1472,15 +1681,14 @@ class SessionLifecycle:
                     display_hint = hint
             except Exception:
                 logger.warning("Failed to build the restart failure hint for %s", session_id, exc_info=True)
-        await self._bus.publish(
-            Error(
-                code="session_restore_failed",
-                message=detail,
-                display_message=display_message,
-                display_hint=display_hint,
-                session_id=session_id,
-            )
-        )
+        error = transition_exception(exc, code=code, session_id=session_id)
+        error.message = detail
+        error.display_message = display_message
+        error.display_hint = display_hint or error.display_hint
+        if current_transition.get() is not None:
+            transition_complete(error)
+        else:
+            await self._bus.publish(error)
 
     async def reset_after_failed_startup_restore(
         self, *, reload_settings: bool = True, resume_at: _RestoreResume | None = None
@@ -1554,6 +1762,7 @@ class SessionLifecycle:
         session_id: str,
         *,
         write_lock_held: bool = False,
+        restart_settings: _RestartSettings | None = None,
         after_delete: Callable[[], Awaitable[None]] | None = None,
         before_restart: Callable[[], None] | None = None,
         failure_hint: Callable[[], MessageRef | None] | None = None,
@@ -1580,6 +1789,7 @@ class SessionLifecycle:
                             return False
 
             profile = self._session.agent_profile
+            require_plugin_state = self._current.has_plugin_bindings()
             resume_at = await self._restore_resume()
             restore_state = (
                 _reset_restore_history_state(self._current.loaded.bindings.backend.history_state)
@@ -1623,6 +1833,7 @@ class SessionLifecycle:
                             todos=restore_todos,
                             turn_number=restore_turn_number,
                             runtime_meta=restore_runtime_meta,
+                            require_plugin_state=require_plugin_state,
                         )
                         return False
 
@@ -1642,9 +1853,16 @@ class SessionLifecycle:
                             before_restart()
 
                     self.reset_for_restart(session_id)
+                    self._session.restore_requires_plugin_state = require_plugin_state
                     await self._reconcile_existing_spill_storage()
                     if profile is not None:
-                        await self.start(profile, operation="reset")
+                        await self.start(
+                            profile,
+                            operation="reset",
+                            staged_loaded=restart_settings.loaded if restart_settings else None,
+                        )
+                        if restart_settings is not None:
+                            await self._publish_restart_warnings(restart_settings.warnings)
                 except Exception as exc:
                     await self._report_failed_session_restart(
                         session_id,
@@ -1677,10 +1895,12 @@ class SessionLifecycle:
         todos: list[dict[str, str]] | None,
         turn_number: int,
         runtime_meta: SessionRuntimeMetadata,
+        require_plugin_state: bool,
     ) -> None:
         # This restart restores live memory after a partially failed delete,
         # rather than hydrating a verified checkpoint.
         self.reset_for_restart(session_id)
+        self._session.restore_requires_plugin_state = require_plugin_state
         if state is not None and has_real_messages(state):
             self._session.pending_conversation_save = object()
         await self._reconcile_existing_spill_storage()
@@ -1728,6 +1948,7 @@ class SessionLifecycle:
             if self._current.loaded is not None:
                 loaded = self._current.loaded
                 restore_phase4_state(loaded.reminder_middleware, loaded.last_words, state)
+                loaded.reminder_middleware.note_archived_memory(state)
             stamp_history_item_ids(self._current.loaded.bindings.backend.history_state)
             self._history.bind(self._current.loaded.bindings.backend.history_state)
 
@@ -1749,6 +1970,7 @@ class SessionLifecycle:
         try:
             if profile is None:
                 if not explicit:
+                    transition_complete()
                     return
                 raise ConfigError(_NEW_SESSION_NO_AGENT.bind())
             if explicit:
@@ -1756,15 +1978,22 @@ class SessionLifecycle:
             else:
                 plan = await self._plan_implicit_new_session(outgoing_id) if self._session.workspace_id else None
                 staged_loaded = None
+            prepared = await self._prepare_fresh_session(profile, plan, staged_loaded)
             resume_at = await self._restore_resume()
             if self._process_closing:
+                transition_complete(
+                    Error(
+                        code="session_transition_cancelled",
+                        message="Session transition stopped because the session is closing.",
+                        display_message=_SESSION_CLOSING_CANCELLED.bind(),
+                        session_id=outgoing_id,
+                    )
+                )
                 return
             self._permits.commit_session_transition(owner)
             committed = True
             await self._permits.finish_committed_session_step(
-                lambda: self._start_fresh_session(
-                    plan, staged_loaded, outgoing_id=outgoing_id, profile=profile, resume_at=resume_at
-                )
+                lambda: self._start_fresh_session(prepared, outgoing_id=outgoing_id, resume_at=resume_at)
             )
         except Exception as exc:
             error = exc
@@ -1774,15 +2003,17 @@ class SessionLifecycle:
             else:
                 self._permits.abort_prepared_session_transition(owner)
         if error is None:
+            transition_complete()
             return
         if committed and self._session.session_id is None:
             # A failed restart has already reported its terminal error.
             raise error
-        await self._bus.publish(
+        transition_complete(
             Error(
                 code="session_new_failed",
                 message=str(error),
                 display_message=workspace_error_display(error) or _NEW_SESSION_FAILED.bind(detail=str(error)),
+                display_hint=transition_exception(error, code="session_new_failed").display_hint,
                 session_id=self._session.session_id if committed else outgoing_id,
             )
         )
@@ -1864,7 +2095,30 @@ class SessionLifecycle:
         staged, _ = route_restart_settings(reattribute_command_line(candidate, old_loaded), old_loaded)
         return staged
 
-    async def _settings_for_build(self, cwd: str) -> LoadedSettings | None:
+    async def _prepare_restart_settings(
+        self,
+        cwd: str,
+        staged_loaded: LoadedSettings | None = None,
+        *,
+        settings_loader: Callable[..., LoadedSettings] | None = None,
+    ) -> _RestartSettings:
+        """Keep the preflight choice, including a fallback to the installed settings, across deletion."""
+        warnings: list[Warning] = []
+        if staged_loaded is None:
+            staged_loaded = await self._settings_for_build(
+                cwd, settings_loader=settings_loader, deferred_warnings=warnings
+            )
+        if staged_loaded is not None:
+            warnings.extend(settings_warning_events(staged_loaded))
+        return _RestartSettings(staged_loaded or self._settings_handle.base, tuple(warnings))
+
+    async def _settings_for_build(
+        self,
+        cwd: str,
+        *,
+        settings_loader: Callable[..., LoadedSettings] | None = None,
+        deferred_warnings: list[Warning] | None = None,
+    ) -> LoadedSettings | None:
         """Stage settings for *cwd* when the installed ones belong to another directory.
 
         ``None`` means keep the installed settings: they were loaded for this
@@ -1878,10 +2132,13 @@ class SessionLifecycle:
         if installed is None or installed == await run_abandonable("icode-workspace-folders", path_identity, cwd):
             return None
         try:
-            return await self.stage_workspace_settings(cwd)
+            return await self.stage_workspace_settings(cwd, settings_loader=settings_loader)
         except Exception:
             logger.warning("Settings re-derivation for %s failed; keeping the installed settings", cwd, exc_info=True)
-            await self._publish_settings_read_failure(cwd)
+            if deferred_warnings is None:
+                await self._publish_settings_read_failure(cwd)
+            else:
+                deferred_warnings.append(workdir_config_read_failure(cwd))
             return None
 
     async def _publish_settings_read_failure(self, cwd: str) -> None:
@@ -1891,21 +2148,24 @@ class SessionLifecycle:
         """Report the warnings of settings loaded for a directory, once they are in use."""
         if loaded is None:
             return
-        for warning in settings_warning_events(loaded):
+        await self._publish_restart_warnings(settings_warning_events(loaded))
+
+    async def _publish_restart_warnings(self, warnings: Sequence[Warning]) -> None:
+        for warning in warnings:
             await self._bus.publish(replace(warning, session_id=self._session.session_id))
 
     async def _start_fresh_session(
         self,
-        workspace_plan: WorkspacePlan | None,
-        staged_loaded: LoadedSettings | None,
+        prepared: _PreparedFreshSession,
         *,
         outgoing_id: str | None,
-        profile: AgentProfile,
         resume_at: _RestoreResume | None,
+        after_clear: bool = False,
     ) -> None:
         """Close the previous conversation after the transition has committed."""
         if self._process_closing:
             return
+        workspace_plan = prepared.workspace_plan
         session_workspace = (
             workspace_plan.workspace if workspace_plan is not None and workspace_plan.workspace_id else None
         )
@@ -1923,11 +2183,12 @@ class SessionLifecycle:
                 return
             self.reset_turn_runtime_after_session_shutdown()
             self.reset_for_restart(None)
+            self._session.restore_requires_plugin_state = prepared.require_plugin_state
             self.workspaces.begin_session()
             await self.start(
-                self._session.agent_profile or profile,
+                prepared.profile,
                 operation="new_session",
-                staged_loaded=staged_loaded,
+                staged_loaded=prepared.settings.loaded,
                 workspace_plan=workspace_plan,
                 commit_workspace=commit,
             )
@@ -1939,7 +2200,12 @@ class SessionLifecycle:
                 raise
             if isinstance(exc, Exception):
                 await self._report_failed_session_restart(
-                    outgoing_id, exc, resume_at=resume_at, fallback_display=_NEW_SESSION_FAILED
+                    outgoing_id,
+                    exc,
+                    resume_at=resume_at,
+                    fallback_display=_CLEAR_DELETED_OPEN_FAILED if after_clear else _NEW_SESSION_FAILED,
+                    code="session_clear_failed" if after_clear else "session_new_failed",
+                    after_clear=after_clear,
                 )
             else:
                 await self._discard_incomplete_session(resume_at)
@@ -1961,17 +2227,18 @@ class SessionLifecycle:
                 self._fresh_restart_task = None
                 _FRESH_RESTART.reset(token)
         if not self._process_closing:
-            await self._publish_settings_warnings(staged_loaded)
+            await self._publish_restart_warnings(prepared.settings.warnings)
+            transition_complete()
 
     async def on_session_clear(self, event: SessionClear) -> None:
         """Delete the ACTIVE session and start a fresh one as one fenced transition.
 
         Prompt admission is closed before the deletion starts and stays closed
         until the fresh session is ready, so no prompt can be admitted against the
-        detached session in between.  The transition is committed only after the
-        delete succeeded: a failed delete leaves the current session and its turn
-        state intact (admission simply reopens), reports
-        ``Error(code="session_clear_failed")``, and never starts a new session.
+        detached session in between. Failure is returned through ``result.error``
+        without a terminal broadcast and never starts a fresh session. A failure
+        before deletion preserves the archive; once deletion starts, irreversible
+        partial deletion is possible and ``committed`` records that uncertainty.
         """
         if event.session_id is None:
             raise ValueError("This session event requires a session ID.")
@@ -1980,6 +2247,7 @@ class SessionLifecycle:
             raise RuntimeError("Session transition acquisition unexpectedly failed")
         failure_message: str | None = None
         failure_display: MessageRef | None = None
+        failure_hint: MessageRef | None = None
         try:
             # Sample under the fence: a queued restore/new/switch cannot move the
             # active session while we hold the gate.
@@ -1992,36 +2260,158 @@ class SessionLifecycle:
                 has_workspace = self._session.workspace_id is not None
                 try:
                     plan = await self._plan_implicit_new_session(event.session_id) if has_workspace else None
+                    prepared = await self._prepare_fresh_session(profile, plan)
                 except Exception as exc:
                     failure_message = str(exc)
                     failure_display = workspace_error_display(exc) or _CLEAR_SESSION_FAILED.bind(detail=failure_message)
+                    failure_hint = transition_exception(exc, code="session_clear_failed").display_hint
                 else:
                     resume_at = await self._restore_resume()
                     if self._process_closing:
+                        transition_complete(
+                            Error(
+                                code="session_transition_cancelled",
+                                message="Session transition stopped because the session is closing.",
+                                display_message=_SESSION_CLOSING_CANCELLED.bind(),
+                                session_id=event.session_id,
+                            )
+                        )
                         return
                     failure = await self._delete_session_reporting(event.session_id)
                     if failure is not None:
-                        failure_message = failure.message
+                        if failure.code != "session_delete_failed":
+                            failure_message = failure.message
+                            failure_display = _CLEAR_SESSION_FAILED.bind(detail=failure_message)
                     else:
                         self._permits.commit_session_transition(transition_owner)
                         await self._permits.finish_committed_session_step(
                             lambda: self._start_fresh_session(
-                                plan, None, profile=profile, outgoing_id=event.session_id, resume_at=resume_at
+                                prepared,
+                                outgoing_id=event.session_id,
+                                resume_at=resume_at,
+                                after_clear=True,
                             )
                         )
         finally:
             self._permits.finish_session_transition(transition_owner)
-        # Published after the fence is released — an Error handler must not find
-        # the gate still held by the failed clear.
+        # The outer handler settles this failure after the fence is released.
         if failure_message is not None:
-            await self._bus.publish(
+            transition_complete(
                 Error(
                     code="session_clear_failed",
                     message=failure_message,
-                    display_message=failure_display,
+                    display_message=failure_display or _CLEAR_SESSION_FAILED.bind(detail=failure_message),
+                    display_hint=failure_hint,
                     session_id=event.session_id,
                 ),
             )
+
+        else:
+            transition_complete()
+
+    def rollback_agent_cwd(self, saved_cwd: str) -> str:
+        """Rollback keeps a selected workspace, otherwise it reopens the snapshot's folder."""
+        return self._workspace_cwd() if self._session.workspace_id else saved_cwd or self._workspace_cwd()
+
+    def _saved_native_profile(self, name: str, saved_id: str) -> AgentProfile | None:
+        registry = self._agent_registry
+        if registry is None:
+            return None
+        return registry.get_native_profile(name, saved_id)
+
+    async def check_rollback_bindings(
+        self, agent: SnapshotAgent | None, *, reset_to_welcome: bool = False, files: RollbackFiles | None = None
+    ) -> _RestartSettings | None:
+        """Resolve the rollback build on copies before publishing the checkpoint."""
+        cwd = self.rollback_agent_cwd(agent.primary_cwd if agent else "")
+        if files is not None:
+            await run_abandonable("icode-workspace-folders", _check_rollback_directory, cwd, files)
+        if agent and is_managed_agent_name(agent.name):
+            profile = await self.resolve_managed_restore_agent(agent.name, agent.profile_id, cwd, files=files)
+            if profile is None:
+                raise ValueError(f"Managed agent '{agent.name}' is unavailable in the target workspace.")
+        else:
+            profile = self._saved_native_profile(agent.name, agent.profile_id) if agent else None
+            profile = profile or self._session.agent_profile
+        if profile is None or self._session.surface not in (SessionSurface.CLI, SessionSurface.TUI):
+            await self.check_restore_profiles(cwd, self._settings_handle.settings, profile)
+            return None
+
+        # Project settings cannot select models, web tools or workdir hooks. Only
+        # the trusted user file needs a preview for plugin admission.
+        loader = partial(load_settings, user_settings_preview=files) if files else None
+        restart = None
+        if reset_to_welcome:
+            restart = await self._prepare_restart_settings(cwd, settings_loader=loader)
+            loaded = restart.loaded
+        else:
+            loaded = await self.stage_workspace_settings(cwd, settings_loader=loader)
+        settings = self._settings_handle.prepare(
+            loaded, session=self._settings_handle.session_values
+        ).effective.settings
+
+        await self.check_restore_profiles(
+            cwd,
+            settings,
+            profile,
+            require_plugin_state=self._current.has_plugin_bindings() or bool(agent and agent.has_plugin_bindings),
+            files=files,
+        )
+        if files is None or restart is None:
+            return restart
+        # Keep an explicit read failure and its warning. Otherwise start() checks
+        # the directory again after restoration and reuses unchanged settings.
+        if restart.loaded is self._settings_handle.base and restart.warnings:
+            return restart
+        return None
+
+    async def check_restore_profiles(
+        self,
+        cwd: str,
+        settings: Settings,
+        profile: AgentProfile | None,
+        *,
+        catalog: Catalog | None = None,
+        require_plugin_state: bool = False,
+        files: RollbackFiles | None = None,
+    ) -> None:
+        """Check the same static bindings as the incoming build before closing the session."""
+        if profile is not None and self._session.surface in (SessionSurface.CLI, SessionSurface.TUI):
+            from chrys.service.plugins.runtime import check_session_profiles
+
+            has_bindings = await run_abandonable(
+                "icode-plugin-restore",
+                check_session_profiles,
+                cwd,
+                profile,
+                self._agent_registry,
+                self._model_registry,
+                settings,
+                catalog=catalog,
+                require_plugin_state=require_plugin_state,
+                files=files,
+            )
+            transition = current_transition.get()
+            if has_bindings and transition is not None and not transition.settled:
+                transition.requires_plugin_state = True
+            return
+
+        selector = settings.model_profile_override or (profile.model.profile_id if profile else "")
+        if ":model/" in selector.casefold() or ":model/" in settings.model_profile.casefold():
+            from chrys.service.plugins.runtime import profile_catalog
+
+            catalog = await run_abandonable("icode-plugin-restore", profile_catalog, cwd)
+            catalog.models_for_agent(settings, self._model_registry, profile)
+
+    async def resolve_managed_restore_agent(
+        self, name: str, saved_id: str, cwd: str, *, files: RollbackFiles | None = None
+    ) -> AgentProfile | None:
+        """Resolve a selected root in the incoming workspace without altering the live registry."""
+        from chrys.service.plugins.runtime import restorable_agent
+
+        if self._agent_registry is None or self._session.surface not in (SessionSurface.CLI, SessionSurface.TUI):
+            return None
+        return await run_abandonable("icode-plugin-restore", restorable_agent, cwd, name, saved_id, files=files)
 
     async def on_session_restore(self, event: SessionRestore, *, for_rollback: bool = False) -> None:
         """Handle session restore by loading saved state and rebuilding the agent."""
@@ -2033,14 +2423,12 @@ class SessionLifecycle:
         confirmation = event.confirmation
         # A workspace restore leaves the target's files untouched until it commits.
         defer_file_repairs = strict or confirmation is not None
-        snapshot = event.workspace_snapshot
-        if snapshot is None:
-            snapshot = RegistrySnapshot() if for_rollback else await self.workspaces.read_snapshot()
         target_lock: FileLock | None = None
         transition_owner: str | None = None
         restore_incomplete = False
         resume_at = None
         commit_workspace = None
+        original_build_hint: MessageRef | None = None
 
         def release_restore_boundaries() -> None:
             nonlocal target_lock, transition_owner
@@ -2060,7 +2448,7 @@ class SessionLifecycle:
                 raise RuntimeError(error.message)
             # EventBus handlers may request another transition inline.
             release_restore_boundaries()
-            await self._bus.publish(error)
+            transition_complete(error)
 
         try:
             if state_store is None:
@@ -2149,6 +2537,7 @@ class SessionLifecycle:
                 return False
 
             async def refuse_missing_cwd(path: str, *, primary_error: MissingWorkspacePrimary | None = None) -> None:
+                transition_missing_cwd(path)
                 await reject_restore(
                     Error(
                         code="session_cwd_missing",
@@ -2168,7 +2557,87 @@ class SessionLifecycle:
                 )
 
             saved_cwd = meta.primary_cwd if meta and meta.primary_cwd else ""
+            # Only membership sampled under the target lock is authoritative for this open.
+            snapshot = (
+                (event.workspace_snapshot or RegistrySnapshot())
+                if for_rollback
+                else await self.workspaces.read_snapshot()
+            )
+            registry_error = snapshot.error
+            warned_registry = bool(registry_error) and not for_rollback
             early_workspace = snapshot.session_workspace(membership_session_id)
+            acp_cold_load = event.workspace_snapshot is not None and self._session.surface is SessionSurface.ACP
+            prevalidated_cwd = acp_cold_load or (
+                event.workspace_operation is WorkspaceOperation.SELECT
+                and self._session.session_id is None
+                and self._session.surface in (SessionSurface.CLI, SessionSurface.TUI)
+            )
+
+            opened_cwd = (event.primary_cwd if prevalidated_cwd else "") or event.opened_cwd
+
+            async def revalidate_restore_target() -> bool:
+                nonlocal opened_cwd
+                selection = event.workspace_snapshot
+                if selection is None:
+                    opened_cwd = ""
+                    return True
+                if snapshot.error is not None and selection.error is None:
+                    # Nothing under the lock can confirm what the selection showed.
+                    await reject_restore(
+                        Error(
+                            code=snapshot.error.code,
+                            message=str(snapshot.error),
+                            display_message=snapshot.error.display_message,
+                            session_id=event.session_id,
+                        )
+                    )
+                    return False
+
+                def identity(workspace: Workspace | None) -> tuple[str, str] | None:
+                    return None if workspace is None else (workspace.id, workspace.primary_cwd)
+
+                changed = identity(selection.session_workspace(membership_session_id)) != identity(early_workspace)
+                if event.workspace_id is not None:
+                    changed = changed or identity(selection.workspace(event.workspace_id)) != identity(
+                        snapshot.workspace(event.workspace_id)
+                    )
+
+                if (
+                    not changed
+                    and opened_cwd
+                    and not await run_abandonable("icode-workspace-folders", os.path.isdir, opened_cwd)
+                ):
+                    target = snapshot.workspace(event.workspace_id) if event.workspace_id else early_workspace
+                    await refuse_missing_cwd(
+                        opened_cwd,
+                        primary_error=None
+                        if target is None
+                        else MissingWorkspacePrimary(opened_cwd, workspace_name=target.name),
+                    )
+                    return False
+                if changed or (
+                    acp_cold_load
+                    and early_workspace is None
+                    and not await run_abandonable(
+                        "icode-workspace-folders", _same_saved_folder, saved_cwd, event.primary_cwd
+                    )
+                ):
+                    detail = (_RESTORE_WORKSPACE_CHANGED if changed else _RESTORE_FOLDER_CHANGED).bind()
+                    await reject_restore(
+                        Error(
+                            code="session_workspace_changed",
+                            message=format_message(detail),
+                            display_message=detail,
+                            session_id=event.session_id,
+                        )
+                    )
+                    return False
+                return True
+
+            if not for_rollback and not await revalidate_restore_target():
+                return
+            if warned_registry and registry_error is not None:
+                await self.workspaces.publish_unreadable(event.session_id, registry_error)
             saved_workspace_membership = snapshot.maps_session(membership_session_id) or (
                 for_rollback and self._session.workspace_id is not None
             )
@@ -2178,11 +2647,6 @@ class SessionLifecycle:
                 and early_workspace is None
                 and (not for_rollback or self._session.workspace_id is None)
             )
-            registry_error = snapshot.error
-            warned_registry = bool(registry_error) and not for_rollback
-            if warned_registry and registry_error is not None:
-                await self.workspaces.publish_unreadable(event.session_id, registry_error)
-            opened_cwd = event.opened_cwd
             requested_cwd = None
             if ordinary_unspecified:
                 requested_cwd = event.primary_cwd or saved_cwd or self._workspace_cwd()
@@ -2213,15 +2677,23 @@ class SessionLifecycle:
             profile_switch: tuple[str, str] | None = None
             profile_resolution_warning: Warning | None = None
             if profile_selector and self._agent_registry:
-                if event.profile_name:
-                    resolved = self._agent_registry.resolve_selector(event.profile_name)
-                elif saved_profile_id:
-                    resolved = self._agent_registry.get_by_id(
-                        saved_profile_id,
-                        disambiguating_name=profile_name,
+                registry = self._agent_registry
+                managed = (
+                    is_managed_agent_selector(event.profile_name)
+                    if event.profile_name
+                    else is_managed_agent_name(profile_name)
+                )
+                if managed:
+                    cwd = opened_cwd or requested_cwd or (early_workspace.primary_cwd if early_workspace else saved_cwd)
+                    if for_rollback:
+                        cwd = self.rollback_agent_cwd(saved_cwd)
+                    resolved = await self.resolve_managed_restore_agent(
+                        profile_name, "" if event.profile_name else saved_profile_id, cwd
                     )
+                elif event.profile_name:
+                    resolved = registry.resolve_selector(event.profile_name)
                 else:
-                    resolved = self._agent_registry.get(profile_name)
+                    resolved = self._saved_native_profile(profile_name, saved_profile_id)
                 if resolved is not None:
                     profile = resolved
                     profile_name = resolved.name
@@ -2236,80 +2708,23 @@ class SessionLifecycle:
                             to_display=to_display,
                         ):
                             profile_switch = (from_display, to_display)
-                else:
-                    saved_profile_name = profile_name
-                    if event.profile_name:
-                        logger.warning(
-                            "Requested agent profile '%s' could not be resolved; stopping session restore",
-                            event.profile_name,
+                elif event.profile_name or managed:
+                    logger.warning(
+                        "Requested agent profile '%s' could not be resolved; stopping session restore",
+                        profile_name,
+                    )
+                    await reject_restore(
+                        Error(
+                            code="requested_agent_profile_unresolved",
+                            message=(
+                                f"Requested agent profile '{profile_name}' could not be resolved; "
+                                "session restore was stopped."
+                            ),
+                            display_message=_RESTORE_REQUESTED_AGENT_PROFILE_UNRESOLVED.bind(profile=profile_name),
+                            session_id=event.session_id,
                         )
-                        await reject_restore(
-                            Error(
-                                code="requested_agent_profile_unresolved",
-                                message=(
-                                    f"Requested agent profile '{event.profile_name}' could not be resolved; "
-                                    "session restore was stopped."
-                                ),
-                                display_message=_RESTORE_REQUESTED_AGENT_PROFILE_UNRESOLVED.bind(
-                                    profile=event.profile_name
-                                ),
-                                session_id=event.session_id,
-                            )
-                        )
-                        return
-                    unresolved_saved_identity = bool(saved_profile_id)
-                    saved_display = (meta.agent_display_name if meta else "") or saved_profile_name or saved_profile_id
-                    fallback_profile = self._restore_fallback_profile(restoring_current=restoring_current)
-                    if fallback_profile is not None:
-                        profile_name = fallback_profile.name
-                        logger.warning(
-                            "Agent profile '%s' not found, keeping current profile '%s'",
-                            saved_profile_name,
-                            profile_name,
-                        )
-                        if unresolved_saved_identity:
-                            current_display = fallback_profile.display_name or profile_name
-                            profile_resolution_warning = Warning(
-                                code="saved_agent_profile_unresolved",
-                                message=(
-                                    f"Saved agent profile id '{saved_profile_id}' for '{saved_profile_name}' "
-                                    f"could not be uniquely resolved; keeping current profile '{profile_name}'."
-                                ),
-                                display_message=_RESTORE_AGENT_PROFILE_UNRESOLVED_USING_CURRENT.bind(
-                                    saved=saved_display,
-                                    current=current_display,
-                                ),
-                                session_id=event.session_id,
-                            )
-                    elif unresolved_saved_identity:
-                        logger.warning(
-                            "Agent profile id '%s' for saved profile '%s' could not be uniquely resolved; "
-                            "stopping restore because no current profile is active",
-                            saved_profile_id,
-                            saved_profile_name,
-                        )
-                        await reject_restore(
-                            Error(
-                                code="saved_agent_profile_unresolved",
-                                message=(
-                                    f"Saved agent profile id '{saved_profile_id}' for '{saved_profile_name}' "
-                                    "could not be uniquely resolved, and no current profile is active."
-                                ),
-                                display_message=_RESTORE_AGENT_PROFILE_UNRESOLVED.bind(saved=saved_display),
-                                session_id=event.session_id,
-                            )
-                        )
-                        return
-                    else:
-                        available = self._agent_registry.list_profiles()
-                        if available:
-                            profile = available[0]
-                            logger.warning(
-                                "Agent profile '%s' not found, falling back to '%s'",
-                                saved_profile_name,
-                                profile.name,
-                            )
-                            profile_name = profile.name
+                    )
+                    return
 
             def restore_workspace(cwd: str) -> Workspace:
                 if event.working_dirs is not None:
@@ -2325,12 +2740,6 @@ class SessionLifecycle:
             resume_at = await self._restore_resume()
 
             left_name = None
-            if confirmation is not None:
-                # A picker snapshot describes what the user saw. Check its confirmation
-                # against membership under the restore lock and transition fence.
-                snapshot = await self.workspaces.read_snapshot()
-                early_workspace = snapshot.session_workspace(membership_session_id)
-                saved_workspace_membership = snapshot.maps_session(membership_session_id)
             if ordinary_workspace is not None:
                 workspace_plan = self.workspaces.plan(workspace=ordinary_workspace, snapshot=RegistrySnapshot())
                 initial_plan = workspace_plan
@@ -2338,16 +2747,6 @@ class SessionLifecycle:
                 baseline_cwd = saved_cwd or self._workspace_cwd()
                 live_plan = self._session.workspace_plan if for_rollback else None
                 requested_workspace = restore_workspace(event.primary_cwd or baseline_cwd)
-                acp_cold_load = (
-                    early_workspace is not None
-                    and event.workspace_snapshot is not None
-                    and self._session.surface is SessionSurface.ACP
-                )
-                prevalidated_cwd = (
-                    event.workspace_operation is WorkspaceOperation.SELECT
-                    and self._session.session_id is None
-                    and self._session.surface in (SessionSurface.CLI, SessionSurface.TUI)
-                ) or acp_cold_load
                 try:
                     workspace_plan = (
                         live_plan
@@ -2365,7 +2764,7 @@ class SessionLifecycle:
                             target_cwd="" if prevalidated_cwd else event.primary_cwd,
                             require_leave_confirmation=event.require_leave_confirmation,
                             confirmation=confirmation,
-                            opened_cwd=(event.primary_cwd if prevalidated_cwd else "") or opened_cwd,
+                            opened_cwd=opened_cwd,
                             use_target_cwd=self._session.surface is SessionSurface.CLI,
                             reference_override=event.working_dirs if acp_cold_load else None,
                         )
@@ -2419,11 +2818,79 @@ class SessionLifecycle:
             # anything is torn down — so an unreadable config file aborts the
             # restore with the current session intact.
             staged_loaded = await self.stage_workspace_settings(workspace_plan.workspace.primary_cwd)
+            if restoring_current and self._current.has_plugin_bindings():
+                state[MANAGED_PLUGIN_BINDINGS_KEY] = True
+            if (
+                not for_rollback
+                and self._session.surface in (SessionSurface.CLI, SessionSurface.TUI)
+                and state.get(MANAGED_PLUGIN_BINDINGS_KEY)
+            ):
+                from chrys.service.plugins.runtime import profile_catalog
+
+                await run_abandonable(
+                    "icode-plugin-restore", profile_catalog, workspace_plan.workspace.primary_cwd, required=True
+                )
             if profile is None:
-                # Sampled after the transition fence, like the live agent was:
-                # a switch that won the gate meanwhile is the one in force.
-                profile = self._restore_fallback_profile(restoring_current=restoring_current)
-                if not profile_name and profile is not None:
+                # Only a restore of this same session may reuse its session-only agent.
+                profile = self._session.agent_profile
+                if not restoring_current and profile is not None:
+                    defaults = self._settings_handle.prepare(staged_loaded, session={}).effective.settings
+                    profile = await self._fresh_session_profile(profile, workspace_plan.workspace.primary_cwd, defaults)
+                if profile_selector and self._agent_registry:
+                    saved_profile_name = profile_name
+                    unresolved_saved_identity = bool(saved_profile_id)
+                    saved_display = (meta.agent_display_name if meta else "") or saved_profile_name or saved_profile_id
+                    if profile is not None:
+                        profile_name = profile.name
+                        logger.warning(
+                            "Agent profile '%s' not found, keeping current profile '%s'",
+                            saved_profile_name,
+                            profile_name,
+                        )
+                        if unresolved_saved_identity:
+                            current_display = profile.display_name or profile_name
+                            profile_resolution_warning = Warning(
+                                code="saved_agent_profile_unresolved",
+                                message=(
+                                    f"Saved agent profile id '{saved_profile_id}' for '{saved_profile_name}' "
+                                    f"could not be uniquely resolved; keeping current profile '{profile_name}'."
+                                ),
+                                display_message=_RESTORE_AGENT_PROFILE_UNRESOLVED_USING_CURRENT.bind(
+                                    saved=saved_display,
+                                    current=current_display,
+                                ),
+                                session_id=event.session_id,
+                            )
+                    elif unresolved_saved_identity:
+                        logger.warning(
+                            "Agent profile id '%s' for saved profile '%s' could not be uniquely resolved; "
+                            "stopping restore because no current profile is active",
+                            saved_profile_id,
+                            saved_profile_name,
+                        )
+                        await reject_restore(
+                            Error(
+                                code="saved_agent_profile_unresolved",
+                                message=(
+                                    f"Saved agent profile id '{saved_profile_id}' for '{saved_profile_name}' "
+                                    "could not be uniquely resolved, and no current profile is active."
+                                ),
+                                display_message=_RESTORE_AGENT_PROFILE_UNRESOLVED.bind(saved=saved_display),
+                                session_id=event.session_id,
+                            )
+                        )
+                        return
+                    else:
+                        available = self._agent_registry.list_profiles()
+                        if available:
+                            profile = available[0]
+                            logger.warning(
+                                "Agent profile '%s' not found, falling back to '%s'",
+                                saved_profile_name,
+                                profile.name,
+                            )
+                            profile_name = profile.name
+                elif not profile_name and profile is not None:
                     profile_name = profile.name
             if for_rollback and profile is None:
                 raise RuntimeError("Agent profile not configured.")
@@ -2486,6 +2953,7 @@ class SessionLifecycle:
                     prepared_restore=prepared,
                 )
                 restore_incomplete = False
+                transition_complete()
 
             try:
                 try:
@@ -2519,12 +2987,17 @@ class SessionLifecycle:
                             profile = prepared.build.staged.agent_profile
                         if not strict:
                             await commit_workspace.save_async(validate_restore_membership)
+                    elif not for_rollback and profile is not None and self._current.loaded is not None:
+                        choices = self._settings_handle.session_values if restoring_current else {}
+                        if event.apply_saved_model:
+                            choices = self._restored_session_choice(meta, profile, staged_loaded, current=choices)
+                        incoming = self._settings_handle.prepare(staged_loaded, session=choices)
+                        await self.check_restore_profiles(
+                            workspace_plan.workspace.primary_cwd, incoming.effective.settings, profile
+                        )
                     if transition_owner is not None:
                         self._permits.commit_session_transition(transition_owner)
-                    if prepared is None:
-                        await open_restored_session()
-                    else:
-                        await self._permits.finish_committed_session_step(open_restored_session)
+                    await self._permits.finish_committed_session_step(open_restored_session)
                 finally:
                     if (
                         prepared is not None
@@ -2544,6 +3017,7 @@ class SessionLifecycle:
                         if not restore_incomplete and not restoring_current and self._current.loaded is not None
                         else None
                     )
+                    original_build_hint = transition_exception(exc, code="session_restore_failed").display_hint
                     raise commit_workspace.open_failure(current, exc) from exc
                 raise
             finally:
@@ -2569,37 +3043,34 @@ class SessionLifecycle:
                 await self._bus.publish(
                     workspace_selected_warning(event.session_id, early_workspace, workspace_plan.workspace)
                 )
+            transition_complete()
         except BaseException as exc:
             if for_rollback:
                 # The rollback owns failure cleanup from the moment it swaps the checkpoint.
                 raise
-            retire_runtime = restore_incomplete or (
-                commit_workspace is not None
-                and commit_workspace.saved
-                and self._session.guard.owns(requested_session_id)
-            )
+            retire_runtime = restore_incomplete
             if retire_runtime:
                 await self._discard_incomplete_session(resume_at)
             release_restore_boundaries()
-            if isinstance(exc, Exception):
-                # The interactive callers publish this event with the bus's
-                # default swallow-and-log delivery: without a terminal event the
-                # restore loading UI has nothing to clear it. Published after the
-                # fence is released — an Error handler must not find the gate
-                # still held by the failed restore.
-                await self._bus.publish(
+            if isinstance(exc, TransitionRejected):
+                transition_complete(exc.error)
+            elif isinstance(exc, Exception):
+                # Preserve the specific refusal and original build hint for the
+                # request owner; observer events do not carry terminal outcomes.
+                transition_complete(
                     Error(
                         code=(
                             "workspace_leave_confirmation_required"
                             if isinstance(exc, LeaveConfirmationRequired)
                             else exc.code
                             if isinstance(exc, WorkspaceRegistryError)
-                            and exc.code == "workspace_membership_saved_open_failed"
                             else "session_restore_failed"
                         ),
                         message=str(exc),
                         display_message=workspace_error_display(exc)
                         or (SESSION_RESTART_FAILED.bind(detail=DisplayBlock(str(exc))) if retire_runtime else None),
+                        display_hint=original_build_hint
+                        or transition_exception(exc, code="session_restore_failed").display_hint,
                         session_id=event.session_id,
                     )
                 )
@@ -2622,6 +3093,8 @@ class SessionLifecycle:
             await target.todo_tracker.restore(state.get("chrys_todos"))
         target.mutation_coordinator = None
         target.runtime_meta = SessionRuntimeMetadata.from_state_dict(state)
+        # Recheck at build time, even if the outgoing runtime was already closed.
+        target.restore_requires_plugin_state = bool(state.get(MANAGED_PLUGIN_BINDINGS_KEY))
 
     async def _prepare_strict_restore(
         self,
@@ -2820,44 +3293,38 @@ class SessionLifecycle:
         for warning in restore_warnings:
             await self._bus.publish(replace(warning, session_id=self._session.session_id))
 
-        if (loaded := self._current.loaded) is not None and state:
-            if spill_reconciliation is not None:
+        if (loaded := self._current.loaded) is not None:
+            if state and spill_reconciliation is not None:
                 self._restore_history_state(loaded, state, spill_reconciliation)
-            if meta and meta.service_session_id:
-                if self._can_restore_service_session(meta, saved_workspace=saved_workspace_membership):
-                    loaded.bindings.backend.service_session_id = meta.service_session_id
-                else:
-                    loaded.bindings.backend.service_session_id = ""
-                    await self._bus.publish(
-                        Warning(
-                            code="service_session_incompatible",
-                            message=(
-                                "This session was saved with an OpenAI Responses service session. "
-                                "The active agent/model profile, workspace, service endpoint, or storage mode "
-                                "is not compatible, "
-                                f"so {APP_DISPLAY_NAME} will continue from local history only."
-                            ),
-                            display_message=_RESTORE_SERVICE_SESSION_INCOMPATIBLE.bind(app=APP_DISPLAY_NAME),
-                            session_id=event.session_id,
-                        )
-                    )
-            backend = self._current.require_loaded().bindings.backend
-            if prepared_build is None:
-                stamp_history_item_ids(backend.history_state)
-                self._history.bind(backend.history_state)
+            service_warning = self._restore_service_context(
+                loaded, state, meta, saved_workspace=saved_workspace_membership
+            )
+            if state:
+                state.pop(SERVICE_CATALOGS_KEY, None)
+                backend = loaded.bindings.backend
+                if prepared_build is None:
+                    stamp_history_item_ids(backend.history_state)
+                    self._history.bind(backend.history_state)
 
-            # ``engine.start`` above already hydrated the fresh strategy through
-            # ``_publish_results``; this covers the no-rebuild path (``profile is
-            # None``) where the surviving executor's strategy is the only target.
-            # The provenance gate makes the repeat call idempotent.
-            if (
-                self._session.runtime_meta.context_calibration is not None
-                and (strategy := backend.compaction_strategy) is not None
-            ):
-                self._session.runtime_meta.restore_context_calibration(
-                    strategy,
-                    model_profile_fingerprint=self._current.manifest.model_profile_fingerprint,
-                    agent_profile_fingerprint=self._current.manifest.agent_profile_fingerprint,
+                # A fresh strategy was hydrated by engine.start. The provenance
+                # gate makes this safe for both fresh and reused strategies.
+                if (
+                    self._session.runtime_meta.context_calibration is not None
+                    and (strategy := backend.compaction_strategy) is not None
+                ):
+                    self._session.runtime_meta.restore_context_calibration(
+                        strategy,
+                        model_profile_fingerprint=self._current.manifest.model_profile_fingerprint,
+                        agent_profile_fingerprint=self._current.manifest.agent_profile_fingerprint,
+                    )
+            if service_warning is not None:
+                await self._bus.publish(
+                    Warning(
+                        code="service_session_incompatible",
+                        message=format_message(service_warning),
+                        display_message=service_warning,
+                        session_id=event.session_id,
+                    )
                 )
 
         restored_history_changed = profile_switch is not None
@@ -3048,9 +3515,10 @@ class SessionLifecycle:
         """Delete *session_id* from disk, detaching the engine first when it is the active session.
 
         Publishes ``SessionDeleted`` on success and returns ``None``; on failure
-        returns the reason with the engine's session ownership restored, leaving
-        the caller to report it (``on_session_delete`` publishes the raw code,
-        ``on_session_clear`` folds it into ``session_clear_failed``).
+        returns the reason after attempting to restore session ownership.
+        Deletion may already have partially changed the archive. For clear, the
+        helper records ``session_clear_failed`` on the active transition;
+        ``on_session_delete`` instead publishes the returned failure code.
         """
         if self._persistence.state_store is None:
             return _SessionDeleteFailure(code="no_state_store", message="State store not configured")
@@ -3099,6 +3567,7 @@ class SessionLifecycle:
         try:
             await self._persistence.delete_session(session_id, allow_active=release_current_lock)
             delete_succeeded = True
+            transition_committed()
         except TimeoutError as exc:
             if release_current_lock:
                 self._session.reattach_after_failed_delete(detached_session_id)
@@ -3111,7 +3580,17 @@ class SessionLifecycle:
                 message=self._session.guard.conflict_message(session_id),
             )
         except Exception as exc:
+            transition_committed()
             logger.exception("Failed to delete session %s", session_id)
+            transition_complete(
+                Error(
+                    code="session_clear_failed",
+                    message=f"Failed to delete session: {exc}",
+                    display_message=_CLEAR_PARTIAL_FAILED.bind(detail=str(exc)),
+                    display_hint=transition_exception(exc, code="session_clear_failed").display_hint,
+                    session_id=session_id,
+                )
+            )
             if release_current_lock:
                 self._session.reattach_after_failed_delete(detached_session_id)
             return _SessionDeleteFailure(code="session_delete_failed", message=f"Failed to delete session: {exc}")

@@ -4,7 +4,7 @@
 
 Run from the repository root, with uv and the pinned Python available::
 
-    python scripts/check_wheel.py dist/icode_tui-<version>-py3-none-any.whl [--all-ripgrep]
+    python scripts/check_wheel.py dist/icode_tui-<version>-py3-none-any.whl [--all-ripgrep] [--python X.Y.Z]
 
 The wheel's metadata and bundled user guide are read straight from the
 archive. Then ``uv tool install`` puts the wheel into a fresh tool
@@ -12,7 +12,8 @@ environment, resolving its dependencies from the index as a user's install
 does — ``uv.lock`` plays no part — and the installed ``icode`` and its
 interpreter are probed: the version, every command's help, the TUI and
 optional-feature imports, the bundled guide, the zh-Hans translations the
-build compiled into it (the MO is generated, not tracked) and the bundled
+build compiled into it (the MO is generated, not tracked), the vendored
+sandbox engine (``jiuwenbox``, including its policy YAML) and the bundled
 ripgrep.
 ``--all-ripgrep`` requires the ripgrep of every platform the wheel serves
 (the release wheel, built after ``fetch_rg.sh --all``).
@@ -26,6 +27,7 @@ import argparse
 import configparser
 import email.parser
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -37,6 +39,10 @@ WHEEL_PREFIX = "icode_tui-"
 BUNDLED_DOCS_PREFIX = "chrys/app/tui/screens/guides/_docs/"
 # Compiled from locales/ by hatch_build.py; scripts/i18n_mo.py::PACKAGE_MO_PATH.
 ZH_HANS_CATALOG = "chrys/foundation/i18n/_catalogs/zh-Hans/LC_MESSAGES/chrys.mo"
+# hatch_build.py force-includes third_party/jiuwenbox/src/jiuwenbox at this prefix.
+VENDORED_ENGINE_SOURCE = "third_party/jiuwenbox/src/"
+PROCESS_BACKEND = "chrys/foundation/sandbox/process/"
+VENDORED_ENGINE_POLICY = "jiuwenbox/configs/code-agent-policy.yaml"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # The one command the wheel installs.
 # AIxCoding branding: wheel command probe
@@ -49,6 +55,7 @@ HELP_COMMANDS = (
     ("agents",),
     ("model",),
     ("approval",),
+    ("sandbox",),
     ("hook",),
     ("acp",),
     ("serve",),
@@ -62,6 +69,7 @@ PLURAL_ALIASES = {"agents": "agent"}
 
 # Runs inside the installed tool environment.
 _PROBE = """
+import io
 import subprocess
 import sys
 from pathlib import Path
@@ -75,17 +83,54 @@ from chrys.foundation.vendor import _TRIPLE_MAP, VENDOR_RIPGREP, find_rg
 # readers, every telemetry module setup_otel loads, the browser host and the
 # TUI's services.
 import chrys.app.tui.app
+import chrys.app.tui.widgets.markdown.parser
 import chrys.foundation.observability.exporters
 import docx, lxml.etree, openpyxl, pptx, pypdf, xlrd
-import opentelemetry.exporter.otlp.proto.grpc._log_exporter
+import opentelemetry.exporter.otlp.proto.grpc.log_exporter
 import opentelemetry.exporter.otlp.proto.grpc.metric_exporter
 import opentelemetry.exporter.otlp.proto.grpc.trace_exporter
 import opentelemetry.instrumentation.logging.handler
-import opentelemetry.sdk._logs.export, opentelemetry.sdk.metrics.export, opentelemetry.sdk.trace.export
+import opentelemetry.sdk.logs.export, opentelemetry.sdk.metrics.export, opentelemetry.sdk.trace.export
 import PIL.Image, psutil, textual_serve.server, watchdog.observers
+import fastapi, uvicorn
+import jiuwenbox
+import jiuwenbox.server.launcher
+from chrys.foundation import guard
+from importlib.resources import as_file, files
 
 package = Path(chrys.__file__).resolve().parent
 problems = []
+python = ".".join(map(str, sys.version_info[:3]))
+if python != sys.argv[3]:
+    problems.append(f"installed interpreter is Python {python}, expected {sys.argv[3]}")
+# Exercise the native codecs and XML parser from the wheels selected for this Python.
+png = io.BytesIO()
+PIL.Image.new("RGB", (1, 1), (1, 2, 3)).save(png, format="PNG")
+with PIL.Image.open(png, formats=("PNG",)) as image:
+    if image.getpixel((0, 0)) != (1, 2, 3):
+        problems.append("Pillow failed to round-trip a PNG")
+if lxml.etree.fromstring(b"<document/>").tag != "document":
+    problems.append("lxml failed to parse XML")
+if sys.platform != "win32":
+    # The subprocess stub is only loaded when a sandboxed command starts.
+    from chrys.foundation.sandbox.process.runtime import stub
+
+    if stub._loads('{"pass_fds":[1,2]}') != {"pass_fds": [1, 2]}:
+        problems.append("the process sandbox stub could not decode its command metadata")
+try:
+    process_backend = Path(guard._load_process_guard().__file__).resolve()
+    if not process_backend.is_relative_to(package):
+        problems.append(f"the process backend is outside the installed wheel: {process_backend}")
+except Exception as exc:
+    problems.append(f"the bundled process sandbox cannot load: {exc}")
+engine = Path(jiuwenbox.__file__).resolve().parent
+launcher = Path(jiuwenbox.server.launcher.__file__).resolve()
+if not launcher.is_relative_to(engine):
+    problems.append(f"jiuwenbox.server.launcher resolves to {launcher}, not the package at {engine}")
+with as_file(files(jiuwenbox).joinpath("configs", "code-agent-policy.yaml")) as policy_path:
+    policy = policy_path.resolve()
+    if not policy.is_file() or not policy.is_relative_to(engine):
+        problems.append(f"the sandbox policy resolves to {policy}, not the copy bundled under {engine}")
 if chrys.__version__ != sys.argv[1]:
     problems.append(f"chrys.__version__ is {chrys.__version__}, expected {sys.argv[1]}")
 docs = resolve_docs_root()
@@ -111,7 +156,30 @@ if problems:
 print(f"    chrys {chrys.__version__} at {package}")
 print(f"    guide {docs}")
 print(f"    rg    {rg}")
+print(f"    engine {engine}")
+print(f"    policy {policy}")
 """
+
+
+def _requirement_name(requirement: str) -> str:
+    """Distribution name from one Requires-Dist value, without extras or markers."""
+    name = requirement.split(";", 1)[0].strip()
+    name = re.split(r"[\[<>=!~\s@]", name, maxsplit=1)[0]
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _git_paths(prefix: str) -> set[str]:
+    """Tracked files under ``prefix``, as wheel member names (forward slashes, no prefix)."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", prefix],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        stdin=subprocess.DEVNULL,
+    )
+    root = prefix.rstrip("/") + "/"
+    return {path.removeprefix(root) for path in listed.stdout.split("\0") if path.startswith(root)}
 
 
 def _wheel_version(wheel: Path) -> str:
@@ -138,6 +206,9 @@ def check_archive(wheel: Path, version: str) -> None:
         problems.append(f"METADATA declares extras {extras}; every dependency belongs to the base install")
     if metadata["Description-Content-Type"] != "text/markdown" or not str(metadata.get_payload()).strip():
         problems.append("METADATA carries no Markdown project description")
+    vendored = [item for item in (metadata.get_all("Requires-Dist") or []) if _requirement_name(item) == "jiuwenbox"]
+    if vendored:
+        problems.append("METADATA Requires-Dist includes jiuwenbox; the engine ships inside the wheel")
     commands = sorted(entry_points["console_scripts"]) if entry_points.has_section("console_scripts") else []
     if commands != [COMMAND]:
         problems.append(f"the wheel installs the commands {commands}, not only {COMMAND}")
@@ -159,17 +230,34 @@ def check_archive(wheel: Path, version: str) -> None:
     catalogs = names.count(ZH_HANS_CATALOG)
     if catalogs != 1:
         problems.append(f"the wheel carries {catalogs} copies of {ZH_HANS_CATALOG}, not one")
+    engine_tracked = _git_paths(VENDORED_ENGINE_SOURCE.rstrip("/"))
+    engine_bundled = {name for name in names if name.startswith("jiuwenbox/") and not name.endswith("/")}
+    engine_missing = sorted(engine_tracked - engine_bundled)
+    if engine_missing:
+        problems.append(f"the wheel is missing vendored engine files: {engine_missing}")
+    if VENDORED_ENGINE_POLICY not in engine_bundled:
+        problems.append(f"the wheel is missing {VENDORED_ENGINE_POLICY}")
+    process_tracked = _git_paths(f"src/{PROCESS_BACKEND}".rstrip("/"))
+    process_bundled = {name.removeprefix(PROCESS_BACKEND) for name in names if name.startswith(PROCESS_BACKEND)}
+    if missing_process := sorted(process_tracked - process_bundled):
+        problems.append(f"the wheel is missing process sandbox files: {missing_process}")
+    if not process_tracked or "runtime/stub.py" not in process_bundled:
+        problems.append("the wheel does not contain the complete process sandbox")
+    if entry_points.has_section("chrys.runtime_guards") or any(name.startswith("icode_sandbox/") for name in names):
+        problems.append("the wheel contains the obsolete process sandbox plugin")
+    if any(_requirement_name(item) == "icode-sandbox" for item in metadata.get_all("Requires-Dist") or []):
+        problems.append("process sandbox must ship in the main wheel, not depend on a second distribution")
     if problems:
         sys.exit("\n".join(problems))
     print(
-        f"==> {wheel.name}: metadata, all {len(tracked)} user-guide files and the zh-Hans catalog present",
+        f"==> {wheel.name}: metadata, all {len(tracked)} user-guide files, "
+        f"all {len(engine_tracked)} vendored engine files and the zh-Hans catalog present",
         flush=True,
     )
 
 
-def check_install(wheel: Path, version: str, *, all_ripgrep: bool) -> None:
+def check_install(wheel: Path, version: str, *, all_ripgrep: bool, python: str) -> None:
     """Install the wheel into a fresh uv tool environment and probe it."""
-    python = (REPO_ROOT / ".python-version").read_text(encoding="utf-8").strip()
     with tempfile.TemporaryDirectory(prefix="icode-wheel-") as scratch:
         root = Path(scratch)
         bin_dir = root / "bin"
@@ -237,7 +325,7 @@ def check_install(wheel: Path, version: str, *, all_ripgrep: bool) -> None:
 
         tool_env = root / "tools" / DISTRIBUTION_NAME.lower()
         interpreter = tool_env / ("Scripts/python.exe" if windows else "bin/python")
-        probe = run(interpreter, "-I", "-c", _PROBE, version, "all" if all_ripgrep else "current")
+        probe = run(interpreter, "-I", "-c", _PROBE, version, "all" if all_ripgrep else "current", python)
         print("==> installed package probes pass")
         sys.stdout.write(probe.stdout)
 
@@ -245,12 +333,20 @@ def check_install(wheel: Path, version: str, *, all_ripgrep: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("wheel", type=Path)
+    parser.add_argument(
+        "--python",
+        default=(REPO_ROOT / ".python-version").read_text(encoding="utf-8").strip(),
+        metavar="X.Y.Z",
+        help="exact interpreter version for the installed tool (default: .python-version)",
+    )
     parser.add_argument("--all-ripgrep", action="store_true", help="require every platform's bundled ripgrep")
     args = parser.parse_args()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.python):
+        parser.error("--python requires an exact version (X.Y.Z)")
     version = _wheel_version(args.wheel)
     check_archive(args.wheel, version)
     try:
-        check_install(args.wheel, version, all_ripgrep=args.all_ripgrep)
+        check_install(args.wheel, version, all_ripgrep=args.all_ripgrep, python=args.python)
     except subprocess.CalledProcessError as exc:
         command = " ".join("<probe>" if arg == _PROBE else str(arg) for arg in exc.cmd)
         sys.stderr.write(f"{command} exited {exc.returncode}\n{exc.stdout or ''}{exc.stderr or ''}")

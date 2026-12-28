@@ -126,6 +126,59 @@ def test_a_typed_name_resolves_to_one_answer_every_entry_acts_on() -> None:
     assert handler.resolve_typed_name("plain text").kind == "none"
 
 
+def test_managed_shortcuts_resolve_aliases_for_the_current_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import create_autospec
+
+    from chrys.foundation.events.types import RuntimeExtensionDetails
+    from chrys.foundation.models.plugins import ComponentRef
+    from chrys.service.plugins import resolver
+    from chrys.service.prompt_shortcuts import load_prompt_shortcuts
+
+    def entry(plugin, uses):
+        pin = SimpleNamespace(component_ref=ComponentRef(plugin, "local", "shortcut/check"))
+        return resolver.ManagedShortcutEntry("check", Path(plugin) / "check.md", "", plugin, pin, uses)
+
+    route = "acme/lint:extension/checks"
+    lint = entry("acme/lint", ((route, "", ("lint_check",)),))
+    other = entry("acme/review", ())
+    view = SimpleNamespace(shortcuts=(lint, other))
+    monkeypatch.setattr(
+        resolver, "resolve_effective_view", create_autospec(resolver.resolve_effective_view, return_value=view)
+    )
+    screen = make_suggestion_screen()
+    handler = make_suggestion_handler(screen)
+
+    def refresh():
+        handler._prompt_shortcuts_folders = handler._prompt_shortcut_folders()
+        handler._prompt_shortcuts = load_prompt_shortcuts(**handler._prompt_shortcuts_folders)
+
+    refresh()
+    assert handler.resolve_typed_name("/check").shortcut.plugin_pin is other.pin
+    matches = handler._prompt_shortcuts_matching("check")
+    assert {c.name for c in matches} == {"check", other.pin.component_ref.qualified_route}
+    assert all(c.plugin_pin is other.pin for c in matches)
+    view.shortcuts = (lint,)
+    refresh()
+    assert handler._prompt_shortcuts_matching("check") == []
+    for name in ("check", lint.pin.component_ref.qualified_route):
+        typed = handler.resolve_typed_name(f"/{name} file")
+        assert handler.expand_typed_name(typed)
+        assert "lint_check" in screen.notifications[-1]
+    screen.state.runtime.details.extensions = {
+        f"{route}@other": RuntimeExtensionDetails(binding_id="other", instance_id="audit", tools=["lint_check"])
+    }
+    refresh()
+    assert handler._prompt_shortcuts_matching("check") == []
+    screen.state.runtime.details.extensions = {
+        f"{route}@binding": RuntimeExtensionDetails(binding_id="binding", tools=["lint_check"])
+    }
+    view.shortcuts = (lint, other)
+    refresh()
+    assert handler.resolve_typed_name("/CHECK").shortcut.plugin_pin is lint.pin
+
+
 def test_show_suggestions_titles_popup_per_mode() -> None:
     """The popup border names what is being suggested; files mode names the
     same root the file scanner is scoped to."""
@@ -993,6 +1046,22 @@ def _register_agent_profiles(screen: SuggestionScreen) -> None:
             AgentProfileStub(name="QA", description="QA agent"),
         ]
     )
+
+
+@pytest.mark.parametrize("shared_label", [False, True])
+def test_agent_search_limits_profiles_after_ranking_both_names(shared_label: bool) -> None:
+    screen = make_suggestion_screen()
+    profiles = [
+        AgentProfileStub(name=f"qa{i:02}b", display_name="qa" if shared_label else f"qa{i:02}a") for i in range(31)
+    ]
+    # The last profile's display name is a better match than either name of the others.
+    profiles.append(AgentProfileStub(name="last", display_name="Q"))
+    screen.services.agent_registry = AgentRegistryStub(profiles)
+    handler = make_suggestion_handler(screen)
+    screen.input_bar.value = "#q"
+    handler.on_agent_triggered()
+
+    assert suggestion_values(screen.suggestion_list.last_items) == ["last", *(p.name for p in profiles[:29])]
 
 
 def _register_model_profiles(screen: SuggestionScreen) -> None:

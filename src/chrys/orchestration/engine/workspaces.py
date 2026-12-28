@@ -21,11 +21,18 @@ from chrys.foundation.models.workspace import (
     WorkspaceConfirmation,
     WorkspaceDeparture,
     path_identity,
-    same_directory,
 )
 from chrys.foundation.util.abandonable import run_abandonable
 from chrys.foundation.util.once_close import finish_close
-from chrys.service.workspaces.paths import MissingWorkspacePrimary, resolve_workspace_directory
+from chrys.orchestration.engine.transitions import transition_committed
+from chrys.service.workspaces.paths import (
+    MissingWorkspacePrimary,
+    keeps_workspace_primary,
+    resolve_workspace_directory,
+)
+from chrys.service.workspaces.paths import (
+    resolve_reference_dirs as _resolve_reference_dirs,
+)
 from chrys.service.workspaces.registry import WORKSPACE_CHANGED as WORKSPACE_CHANGED
 from chrys.service.workspaces.registry import (
     RegistrySnapshot,
@@ -51,17 +58,6 @@ def validate_workspace_primary(path: str, *, workspace_name: str | None = None) 
     if (resolved := resolve_workspace_directory(path)) is None:
         raise MissingWorkspacePrimary(path, workspace_name=workspace_name)
     return resolved
-
-
-def _resolve_reference_dirs(workspace: Workspace) -> tuple[Workspace, tuple[str, ...]]:
-    working_dirs = []
-    missing = []
-    for directory in workspace.working_dirs:
-        if (resolved := resolve_workspace_directory(directory.path)) is None:
-            missing.append(directory.path)
-        else:
-            working_dirs.append(replace(directory, path=resolved))
-    return replace(workspace, working_dirs=working_dirs), tuple(missing)
 
 
 _INHERITED_WORKSPACE_MISSING = msg(
@@ -109,6 +105,10 @@ _DELETED_OPEN_FAILED = msg(
     fallback="Workspace “{target}” was deleted, but applying it to this session failed: {detail}",
 )
 
+_MEMBERSHIP_SAVED_OPEN_FAILED_NAMED = msg(
+    "workspaces.membership_saved_open_failed_named",
+    fallback="Membership was saved for {target}. This run is still in workspace {running_name} at {running}. Reopening uses {target}. Opening failed: {detail}",
+)
 _MEMBERSHIP_SAVED_OPEN_FAILED = msg(
     "workspaces.membership_saved_open_failed",
     fallback="Membership was saved for {target}. This run is at {running}. Reopening uses {target}. Opening failed: {detail}",
@@ -116,6 +116,10 @@ _MEMBERSHIP_SAVED_OPEN_FAILED = msg(
 _MEMBERSHIP_SAVED_NO_RUNTIME = msg(
     "workspaces.membership_saved_no_runtime",
     fallback="Membership was saved for {target}. There is no active session in this run. Reopening uses {target}. Opening failed: {detail}",
+)
+_MEMBERSHIP_CLEARED_OPEN_FAILED_NAMED = msg(
+    "workspaces.membership_cleared_open_failed_named",
+    fallback="Workspace membership was cleared. This run is still in workspace {running_name} at {running}. The session reopens as Unspecified in its saved directory. Opening failed: {detail}",
 )
 _MEMBERSHIP_CLEARED_OPEN_FAILED = msg(
     "workspaces.membership_cleared_open_failed",
@@ -296,6 +300,8 @@ class MembershipWrite:
                 raise
             self.failure = error
         else:
+            if self.saved:
+                transition_committed()
             # Pre-build membership writes leave Stop armed until installation. A best-effort failure leaves it armed too.
             if stop_at_write and gate is not None and self.saved:
                 gate.close()
@@ -347,12 +353,23 @@ class MembershipWrite:
             target = self.workspace.name
             if current is None:
                 detail = _MEMBERSHIP_SAVED_NO_RUNTIME.bind(target=target, detail=str(cause))
+            elif current.id:
+                detail = _MEMBERSHIP_SAVED_OPEN_FAILED_NAMED.bind(
+                    target=target,
+                    running_name=current.name,
+                    running=DisplayPath(current.primary_cwd),
+                    detail=str(cause),
+                )
             else:
                 detail = _MEMBERSHIP_SAVED_OPEN_FAILED.bind(
                     target=target, running=DisplayPath(current.primary_cwd), detail=str(cause)
                 )
         elif current is None:
             detail = _MEMBERSHIP_CLEARED_NO_RUNTIME.bind(detail=str(cause))
+        elif current.id:
+            detail = _MEMBERSHIP_CLEARED_OPEN_FAILED_NAMED.bind(
+                running_name=current.name, running=DisplayPath(current.primary_cwd), detail=str(cause)
+            )
         else:
             detail = _MEMBERSHIP_CLEARED_OPEN_FAILED.bind(running=DisplayPath(current.primary_cwd), detail=str(cause))
         return WorkspaceRegistryError(format_message(detail), detail, code="workspace_membership_saved_open_failed")
@@ -569,13 +586,10 @@ class SessionWorkspaces:
                 leaving = True
         elif session_workspace is not None:
             target = replace(session_workspace, primary_cwd=opened_cwd) if opened_cwd else session_workspace
-            if target_cwd and not (
-                target_cwd == baseline.primary_cwd
-                or (
-                    (live_plan is not None or registered_cwd is not None)
-                    and (resolved_target := resolve_workspace_directory(target_cwd)) is not None
-                    and same_directory(baseline_cwd, resolved_target)
-                )
+            if target_cwd and not keeps_workspace_primary(
+                baseline.primary_cwd,
+                target_cwd,
+                resolved_primary=baseline_cwd if live_plan is not None or registered_cwd is not None else None,
             ):
                 if require_leave_confirmation and confirmation is None:
                     raise LeaveConfirmationRequired()

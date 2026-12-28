@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from chrys.foundation import guard
 from chrys.foundation.config.context import EvalContext
 from chrys.foundation.config.errors import RELOAD_SESSION_CHANGED, ConfigError, ConfigValueError
 from chrys.foundation.config.process_settings import reattribute_command_line, route_restart_settings
@@ -29,13 +30,13 @@ from chrys.foundation.events.types import (
     ModelProfileSwitched,
     ProfileSwitched,
     SessionOnlySwitch,
+    SessionRestore,
     SetApprovalMode,
     SetModelProfile,
     SettingsReload,
     SettingsReloaded,
     Warning,
     WorkspaceChange,
-    WorkspaceChangeFinished,
     WorkspaceOperation,
     WorkspaceUpdated,
 )
@@ -45,6 +46,7 @@ from chrys.foundation.models.session_surface import SessionSurface
 from chrys.foundation.models.workspace import Workspace, same_directory
 from chrys.foundation.platform import safe_getcwd
 from chrys.foundation.platform.files import surrogate_safe_text
+from chrys.foundation.sandbox.selection import SANDBOX_KEYS
 from chrys.foundation.util.abandonable import run_abandonable
 from chrys.foundation.util.once_close import finish_close
 from chrys.orchestration.engine.reload_resources import (
@@ -55,6 +57,12 @@ from chrys.orchestration.engine.reload_resources import (
 )
 from chrys.orchestration.engine.state.active_session import session_pin_overrides
 from chrys.orchestration.engine.state.lifecycle_permits import RebuildControlToken, RebuildPermit, RebuildPermitDenied
+from chrys.orchestration.engine.transitions import (
+    transition_committed,
+    transition_complete,
+    transition_exception,
+    transition_workspace_update,
+)
 from chrys.orchestration.engine.workspaces import (
     LEAVE_MEMBERSHIP_WRITE_FAILED,
     LeaveConfirmationRequired,
@@ -68,9 +76,15 @@ from chrys.orchestration.engine.workspaces import (
 )
 from chrys.orchestration.session_hooks import read_hooks_strict
 from chrys.service.approval.policy import ApprovalMode
-from chrys.service.profiles.agents.registry import resolve_launch_profile
+from chrys.service.profiles.agents.registry import (
+    is_managed_agent_name,
+    is_managed_agent_selector,
+    resolve_launch_profile,
+)
 from chrys.service.profiles.models.resolver import (
     active_model_profile_fields,
+    is_managed_model_id,
+    is_private_model,
     model_for_agent,
     resolve_for_agent,
     resolve_selectable_profile,
@@ -95,6 +109,11 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+_PREJUDGE_UNAVAILABLE = msg(
+    "controls.prejudge_unavailable",
+    fallback="Structured Pre-Judge is disabled. Check the YAML at {path} and the parser installation, then restart iCode.",
+)
 
 _RELOAD_DONE = msg(
     "controls.reload_done",
@@ -172,15 +191,23 @@ _CONTROLS_MODEL_SWITCH_NOT_READY = msg(
 )
 _CONTROLS_WORKSPACE_SWITCH_NOT_READY = msg(
     "controls.workspace_switch_not_ready",
-    fallback="No active agent — cannot change workspace",
+    fallback="No active agent — cannot change the working directory or workspace",
 )
 _CONTROLS_WORKSPACE_MISSING = msg(
     "controls.workspace_missing",
     fallback="Cannot change the working directory: {path} does not exist.",
 )
-_WORKSPACE_CHANGE_FAILED = msg("controls.workspace_change_failed", fallback="Could not change workspace: {detail}")
-_WORKSPACE_CHANGE_CANCELLED = msg("controls.workspace_change_cancelled", fallback="Workspace change was cancelled.")
+_WORKSPACE_CHANGE_FAILED = msg(
+    "controls.workspace_change_failed", fallback="Could not change the working directory or workspace: {detail}"
+)
+_WORKSPACE_CHANGE_CANCELLED = msg(
+    "controls.workspace_change_cancelled", fallback="Changing the working directory or workspace was cancelled."
+)
 _WORKSPACE_SESSION_CHANGED = msg("controls.workspace_session_changed", fallback="The active session changed.")
+_SANDBOX_CONFLICT = msg(
+    "controls.sandbox_conflict",
+    fallback="Sandbox settings conflict. Check sandbox.backend, sandbox.enabled and sandbox.files.enabled before restarting.",
+)
 _CONTROLS_SETTINGS_RESTART_REQUIRED = msg(
     "controls.settings_restart_required",
     fallback="Restart to apply these settings: {keys}.",
@@ -285,12 +312,9 @@ class RuntimeControls:
             logger.warning("Unknown approval mode: %r", event.mode)
             return
         self._session.approval_mode = mode
+        prejudge_path = None
         if self._current.loaded is not None:
-            self._current.loaded.bindings.approval.set_approval_mode(mode)
-        # Propagate to sub-agent tools so each fresh sub-agent invocation
-        # constructs its ApprovalMiddleware with the live mode.
-        if self._current.loaded is not None and self._current.loaded.sub_agent_tools is not None:
-            self._current.loaded.sub_agent_tools.set_approval_mode(mode)
+            prejudge_path = self._current.loaded.set_approval_mode(mode)
         self._workflows.set_approval_mode(mode)
         updated = ApprovalModeUpdated(mode=mode.value, session_id=self._session.session_id)
         if event.persist == "frontend":
@@ -309,6 +333,16 @@ class RuntimeControls:
                 )
             else:
                 updated.saved_as_default = True
+        if prejudge_path is not None:
+            display = _PREJUDGE_UNAVAILABLE.bind(path=DisplayPath(str(prejudge_path)))
+            prejudge_warning = Warning(
+                code="prejudge_unavailable",
+                message=format_message(display),
+                display_message=display,
+                session_id=self._session.session_id,
+            )
+            updated.prejudge_warning = prejudge_warning
+            await self._bus.publish(prejudge_warning)
         await self._bus.publish(updated)
 
     async def on_profile_switch(self, event: AgentProfileSwitch) -> None:
@@ -368,12 +402,14 @@ class RuntimeControls:
     def _record_new_session_agent(self, event: AgentProfileSwitch, profile: AgentProfile) -> None:
         """Make the user's own pick the agent new sessions start on; a fallback only repairs a dead one."""
         if event.source == "user":
-            self._session.new_session_agent = profile.name
+            self._session.launch_agent = profile
+            return
+        launch = self._session.launch_agent
+        if isinstance(launch, str) or (launch is not None and is_managed_agent_name(launch.name)):
             return
         registry = self._agent_registry
-        kept = registry.get(self._session.new_session_agent) if registry is not None else None
-        if kept is None or kept.sub_agent_only:
-            self._session.new_session_agent = profile.name
+        kept = registry.get_native_profile(launch.name, launch.id) if registry and launch else None
+        self._session.launch_agent = kept if kept is not None and not kept.sub_agent_only else profile
 
     async def on_session_only_switch(self, event: SessionOnlySwitch) -> None:
         """Switch this session's own agent and/or model in one rebuild, or neither (a prompt shortcut's).
@@ -529,12 +565,8 @@ class RuntimeControls:
         )
         self._session.model_profile_pinned = True
 
-    async def _publish_workspace_updated_snapshot(
-        self, session_id: str | None, *, primary_cwd: str | None = None
-    ) -> WorkspaceUpdated:
+    async def _publish_workspace_updated_snapshot(self, session_id: str | None) -> WorkspaceUpdated:
         update = workspace_updated_event(self._session, session_id=session_id)
-        if primary_cwd is not None:
-            update.primary_cwd = primary_cwd
         await self._bus.publish(update)
         return update
 
@@ -549,19 +581,6 @@ class RuntimeControls:
         ):
             self._pin_session_model_profile(profile_id)
             await self._publish_model_switched_snapshot(profile_id, session_id)
-            return
-        await self._publish_rebuild_denied(denied, session_id)
-
-    async def _publish_workspace_satisfied_or_denied(
-        self,
-        primary_cwd: str,
-        denied: RebuildPermitDenied,
-        session_id: str | None,
-    ) -> None:
-        if _denial_allows_already_satisfied_success(denied) and _workspace_primary_matches(
-            self._session.workspace, primary_cwd
-        ):
-            await self._publish_workspace_updated_snapshot(session_id, primary_cwd=primary_cwd)
             return
         await self._publish_rebuild_denied(denied, session_id)
 
@@ -716,6 +735,7 @@ class RuntimeControls:
 
         report: list[MessageRef] = []
         profiles = None
+        selected = None
         resources: ReloadResources | None = None
         kept_model = False
         release_pin = False
@@ -746,6 +766,12 @@ class RuntimeControls:
                     pins["session_scoped_model"] = event.session_scoped_model
                 # Before the read: a choice confirmed after it may be newer than what was read.
                 confirmed = self._settings_handle.confirmed_overrides() if event.manual else {}
+                sandbox_revision = self._settings_handle.sandbox_write_revision
+                # A confirmed F10 edit can cancel a switch deferred by /reload.
+                # Read it without the parent window's startup overlay.
+                sandbox_edited = sandbox_revision > (old_loaded.sandbox_write_revision or 0)
+                if sandbox_edited:
+                    pins["reload_sandbox"] = True
                 candidate = await asyncio.to_thread(
                     load_settings,
                     workdir=self._session_workdir(),
@@ -759,7 +785,12 @@ class RuntimeControls:
                     profiles.check_versions()
                     report.extend(profiles.report)
                     own_model = self._settings_handle.session_model
-                    if own_model and resolve_selectable_profile(profiles.models, own_model) is None:
+                    # A bound agent can temporarily mask a session's original plugin source.
+                    if (
+                        own_model
+                        and not is_managed_model_id(own_model)
+                        and resolve_selectable_profile(profiles.models, own_model) is None
+                    ):
                         session = {}
                         report.append(_SESSION_MODEL_REMOVED.bind(model=own_model))
                     pinned = pins.get("model_profile_override") if self._session.model_profile_pinned else None
@@ -785,6 +816,7 @@ class RuntimeControls:
                     report.append(
                         (_RELOAD_DONE if self._session.agent_profile is not None else _RELOAD_SETTINGS_ONLY).bind()
                     )
+                    selected = await self._reload_agent_profile(candidate.settings, profiles, report)
                     candidate, kept_model = self._reload_model_default(candidate, profiles, report)
                 # Routed after the load, not excluded from it: the reload still has
                 # to report a RESTART value the user typed wrong, it just must not
@@ -796,10 +828,32 @@ class RuntimeControls:
                     reattribute_command_line(candidate, old_loaded),
                     old_loaded,
                 )
+                loaded = dataclasses.replace(loaded, sandbox_write_revision=sandbox_revision)
+                consume_fork_selection = (event.manual or sandbox_edited) and set(deferred_keys).isdisjoint(
+                    SANDBOX_KEYS
+                )
                 # A reload is the moment a user finds out their edit did not take.
                 # Startup already reports these; dropping them here would make the
                 # same bad value silent from the second read onwards.
-                for warning in settings_warning_events(loaded):
+                warnings = settings_warning_events(loaded)
+                if loaded.sandbox_next_invalid:
+                    # Retain the fork snapshot, but never recommend restarting
+                    # into an invalid selector. Individual errors already warn.
+                    deferred_keys = tuple(key for key in deferred_keys if not key.startswith("sandbox."))
+                    request = candidate.requested_sandbox_selection or candidate.settings.sandbox_selection()
+                    if request.problem and candidate.sealed_keys.isdisjoint(SANDBOX_KEYS):
+                        conflict = _SANDBOX_CONFLICT.bind()
+                        if event.manual:
+                            report.append(conflict)
+                        else:
+                            warnings.append(
+                                Warning(
+                                    code="sandbox_config_error",
+                                    message=format_message(conflict),
+                                    display_message=conflict,
+                                )
+                            )
+                for warning in warnings:
                     await self._bus.publish(dataclasses.replace(warning, session_id=self._session.session_id))
                 if deferred_keys and not event.manual:
                     display_message = _CONTROLS_SETTINGS_RESTART_REQUIRED.bind(keys=DisplaySequence(deferred_keys))
@@ -816,16 +870,8 @@ class RuntimeControls:
                 # saved to user YAML (e.g. MCP enabled/disabled) take effect immediately.
                 profile_for_restart = self._session.agent_profile
                 if profile_for_restart is not None and profiles is not None and profiles.agents is not None:
-                    current = profile_for_restart
-                    view = profiles.agents
-                    selected = profiles.updated_agent(current)
-                    if selected is None or selected not in view.list_profiles():
-                        selected = resolve_launch_profile(view, loaded.settings.default_agent)
-                        if selected is None:
-                            raise ConfigValueError(_NO_AGENT.bind())
-                        report.append(_PROFILE_FALLBACK.bind(old=current.name, new=selected.name))
-                    elif selected.name != current.name:
-                        report.append(_PROFILE_RENAMED.bind(old=current.name, new=selected.name))
+                    if selected is None:
+                        raise ConfigValueError(_NO_AGENT.bind())
                     previous_model = self._current.manifest.active_profile
                     if previous_model and is_model_profile_selectable(previous_model):
                         effective = self._settings_handle.prepare(loaded, session=session).effective.settings
@@ -839,7 +885,9 @@ class RuntimeControls:
                             and not selected.model.profile_id
                             and resolve_selectable_profile(profiles.models, previous_model.id) is not None
                         )
-                        if not is_model_profile_selectable(resolved) and not cleared_default:
+                        # Private plugin models are resolved on the build-local registry.
+                        private_model = is_private_model(selected.model.profile_id)
+                        if not private_model and not is_model_profile_selectable(resolved) and not cleared_default:
                             raise ConfigValueError(_RELOAD_UNAVAILABLE.bind(model=previous_model.name))
                     profile_for_restart = selected
                 elif profile_for_restart is not None and self._agent_registry is not None:
@@ -909,8 +957,13 @@ class RuntimeControls:
                         session=session,
                     )
                 finally:
-                    if release_pin and self._settings_handle.base is not old_loaded:
-                        self._session.model_profile_pinned = False
+                    if self._settings_handle.base is not old_loaded:
+                        # Retire an inherited selection only when the explicit change lands,
+                        # including a rebuild that fails after installing it.
+                        if consume_fork_selection:
+                            guard.clear_fork_selection()
+                        if release_pin:
+                            self._session.model_profile_pinned = False
                 if resources is not None:
                     report.extend(mcp_refresh_report(resources.mcp))
                 if (
@@ -926,6 +979,8 @@ class RuntimeControls:
                         await finish_close(asyncio.create_task(asyncio.to_thread(profiles.normalize)))
                         profiles.check_versions()
                     self._settings_handle.install_prepared(self._settings_handle.prepare(loaded, session=session))
+                    if consume_fork_selection:
+                        guard.clear_fork_selection()
                     if release_pin:
                         self._session.model_profile_pinned = False
                     if profiles is not None:
@@ -943,8 +998,8 @@ class RuntimeControls:
                     )
                     raise
             if event.manual:
-                if profile_for_restart is not None:
-                    report.extend(self._profile_reference_report(profile_for_restart))
+                if self._session.agent_profile is not None:
+                    report.extend(self._profile_reference_report(self._session.agent_profile))
                 new = self._settings_handle.loaded
                 before = dataclasses.asdict(old_effective.settings) | self._launch_defaults | event.tui_projection
                 after = dataclasses.asdict(new.settings)
@@ -976,7 +1031,10 @@ class RuntimeControls:
                     if not (name == "model_profile" and kept_model)
                     and name in new.file_values
                     and new.file_values[name] != after[name]
-                    and new.source_for(entry.key).layer in upper_layers
+                    and (
+                        new.next_source_for(entry.key) if entry.key in SANDBOX_KEYS else new.source_for(entry.key)
+                    ).layer
+                    in upper_layers
                 )
                 if shadowed:
                     report.append(_RELOAD_SHADOWED.bind(keys=DisplaySequence(tuple(shadowed))))
@@ -991,11 +1049,19 @@ class RuntimeControls:
         report: list[MessageRef] = []
         models = self._model_registry
         bound = profile.model.profile_id
-        if bound and active is not None and models is not None and models.get(bound) is None:
+        if (
+            bound
+            and not is_private_model(bound)
+            and active is not None
+            and models is not None
+            and models.get(bound) is None
+        ):
             report.append(_MISSING_BOUND_MODEL.bind(agent=profile.name, missing=bound, actual=active.id))
         for ref in profile.sub_agents.agents:
             tool = ref.tool_name or ref.profile
             child = self._agent_registry.get(ref.profile) if self._agent_registry is not None else None
+            if ":agent/" in ref.profile and tool in manifest.runtime_details.sub_agent_tools:
+                continue
             if child is None or tool not in manifest.runtime_details.sub_agent_tools:
                 report.append(_UNAVAILABLE_CHILD.bind(parent=profile.name, child=ref.profile, tool=tool))
             elif (
@@ -1007,6 +1073,42 @@ class RuntimeControls:
                 actual = resolve_for_agent(models, self._settings_handle.settings, child, fallback=active)
                 report.append(_MISSING_BOUND_MODEL.bind(agent=child.name, missing=bound, actual=actual.id))
         return report
+
+    async def _reload_agent_profile(
+        self, settings: Settings, profiles: ProfileReload, report: list[MessageRef]
+    ) -> AgentProfile | None:
+        """Resolve the current identity before discovering newly enabled public profiles."""
+        current = self._session.agent_profile
+        agents = profiles.agents
+        selected = profiles.updated_agent(current) if current is not None else None
+        fallback = current is not None and agents is not None and selected not in agents.list_profiles()
+        if fallback:
+            selected = resolve_launch_profile(agents, settings.default_agent)
+
+        if self._session.surface in (SessionSurface.CLI, SessionSurface.TUI):
+            missing_agent = fallback and selected is None and is_managed_agent_selector(settings.default_agent)
+            bound = selected.model.profile_id if selected else ""
+            missing_model = profiles.models is not None and any(
+                ":model/" in selector.casefold()
+                and not is_private_model(selector)
+                and resolve_selectable_profile(profiles.models, selector) is None
+                for selector in (settings.model_profile, bound)
+            )
+            if missing_agent or missing_model:
+                from chrys.service.plugins.runtime import discover_profiles
+
+                await asyncio.to_thread(
+                    discover_profiles, self._session_workdir(), agents if missing_agent else None, profiles.models
+                )
+                profiles.check_versions()
+                if missing_agent and agents is not None:
+                    selected = resolve_launch_profile(agents, settings.default_agent)
+        if current and selected:
+            if fallback:
+                report.append(_PROFILE_FALLBACK.bind(old=current.name, new=selected.name))
+            elif selected.name != current.name:
+                report.append(_PROFILE_RENAMED.bind(old=current.name, new=selected.name))
+        return selected
 
     def _reload_model_default(
         self, candidate: LoadedSettings, profiles: ProfileReload, report: list[MessageRef]
@@ -1034,7 +1136,9 @@ class RuntimeControls:
                     model_edit=ModelFileChange(candidate.file_model, same_id.id, candidate.source_for(key), revision),
                     settings=dataclasses.replace(candidate.settings, model_profile=same_id.id),
                 ), False
-        if not requested or selected is not None:
+        # A source-pinned default may be masked by the current agent. Keep it
+        # until the user chooses again, even if its source is no longer installed.
+        if not requested or selected is not None or (not candidate.model_edit and is_managed_model_id(requested)):
             return candidate, False
         if candidate.model_edit and (not previous or resolve_selectable_profile(profiles.models, previous) is not None):
             if self._current.loaded is None:
@@ -1056,7 +1160,9 @@ class RuntimeControls:
             replacement = next(
                 (
                     p
-                    for p in sorted(profiles.models.list_profiles(), key=lambda p: (p.name.casefold(), p.id))
+                    for p in sorted(
+                        profiles.models.list_profiles(include_managed=False), key=lambda p: (p.name.casefold(), p.id)
+                    )
                     if is_model_profile_selectable(p)
                 ),
                 None,
@@ -1079,7 +1185,7 @@ class RuntimeControls:
         """The session's own choices a reload commits: without its model once the user chose one or it is gone."""
         session = self._settings_handle.session_values
         model_id = self._settings_handle.session_model
-        if model_id and (model_chosen or not self._model_selectable(model_id)):
+        if model_id and (model_chosen or (not is_managed_model_id(model_id) and not self._model_selectable(model_id))):
             return {}
         return session
 
@@ -1102,8 +1208,8 @@ class RuntimeControls:
         """Describe a workspace change refused before it committed."""
         if missing is None:
             code = "runtime_mutation_not_ready"
-            message = "No active agent — cannot change workspace"
             display_message = _CONTROLS_WORKSPACE_SWITCH_NOT_READY.bind()
+            message = format_message(display_message)
         else:
             code = "workspace_change_failed"
             message = f"Working directory does not exist: {surrogate_safe_text(missing)}"
@@ -1112,93 +1218,92 @@ class RuntimeControls:
 
     def _workspace_change_failure(self, exc: Exception, *, session_id: str | None = None) -> Error:
         detail = clean_error_message(exc)
+        error = transition_exception(
+            exc, code="workspace_change_failed", session_id=session_id or self._session.session_id
+        )
         return Error(
             code="workspace_change_failed",
             message=detail,
             display_message=workspace_error_display(exc) or _WORKSPACE_CHANGE_FAILED.bind(detail=detail),
+            display_hint=error.display_hint,
             session_id=session_id or self._session.session_id,
         )
 
-    async def on_workspace_change(self, event: WorkspaceChange) -> None:
-        """Use the ordinary cwd rebuild unless this request carries workspace intent."""
-        if (
-            self._session.workspace_id is None
-            and event.workspace_operation is WorkspaceOperation.NONE
-            and event.confirmation is None
-        ):
-            await self._change_unspecified_workspace(event)
-            return
-
-        error = None
-        update = None
-        try:
-            with stoppable_workspace_change(event.stop):
-                result = await self._change_workspace(event)
-            if isinstance(result, Error):
-                error = result
-                if event.report_error:
-                    await self._bus.publish(error)
+    async def on_workspace_change(self, event: WorkspaceChange | SessionRestore) -> None:
+        """Run either workspace core and record its facts on the active transition."""
+        with stoppable_workspace_change(event.stop if isinstance(event, WorkspaceChange) else None):
+            if (
+                isinstance(event, WorkspaceChange)
+                and self._session.workspace_id is None
+                and event.workspace_operation is WorkspaceOperation.NONE
+                and event.confirmation is None
+            ):
+                outcome = await self._change_unspecified_workspace(event)
             else:
-                update = result
-        except asyncio.CancelledError:
-            display = _WORKSPACE_CHANGE_CANCELLED.bind()
-            error = Error(code="workspace_change_cancelled", message=format_message(display), display_message=display)
-            raise
-        except Exception as exc:
-            error = self._workspace_change_failure(exc, session_id=event.session_id)
-            raise
-        finally:
-            finished = WorkspaceChangeFinished(
-                request_id=event.event_id,
-                session_id=event.session_id or self._session.session_id,
-                workspace_update=update,
-                error=error,
-            )
-            await finish_close(asyncio.create_task(self._bus.publish(finished)))
+                outcome = await self._change_workspace(event)
+        if isinstance(outcome, Error):
+            transition_complete(outcome)
+        else:
+            transition_workspace_update(outcome)
+            transition_complete()
 
-    async def _change_unspecified_workspace(self, event: WorkspaceChange) -> None:
-        """Handle workspace/cwd change — rebuild agent with new workspace."""
+    async def _change_unspecified_workspace(self, event: WorkspaceChange) -> WorkspaceUpdated | Error:
+        """Rebuild Unspecified even when the requested directory is unchanged."""
         if self._session.agent_profile is None:
-            await self._bus.publish(self._workspace_refusal())
-            return
-        if event.primary_cwd and (missing := Workspace.from_cwd(event.primary_cwd).missing_primary()) is not None:
-            await self._bus.publish(self._workspace_refusal(missing=missing))
-            return
+            return self._workspace_refusal()
         token = self._permits.capture_control_token()
+        if event.session_id is not None and not self._session.owns_runtime_id(event.session_id):
+            return Error(
+                code="workspace_change_failed",
+                message=format_message(_WORKSPACE_SESSION_CHANGED.bind()),
+                display_message=_WORKSPACE_SESSION_CHANGED.bind(),
+                session_id=event.session_id,
+            )
+        if event.primary_cwd:
+            missing = await run_abandonable(
+                "icode-workspace-folders", Workspace.from_cwd(event.primary_cwd).missing_primary
+            )
+            if missing is not None:
+                return self._workspace_refusal(missing=missing)
         permit = await self._permits.acquire_rebuild_permit(token)
         if isinstance(permit, RebuildPermitDenied):
-            await self._publish_workspace_satisfied_or_denied(event.primary_cwd, permit, token.session_id)
-            return
-
-        new_workspace = Workspace.from_cwd(event.primary_cwd)
+            if _denial_allows_already_satisfied_success(permit) and _workspace_primary_matches(
+                self._session.workspace, event.primary_cwd
+            ):
+                return await self._publish_workspace_updated_snapshot(token.session_id)
+            return Error(
+                code=permit.code,
+                message=permit.message,
+                display_message=permit.display_message,
+                session_id=token.session_id,
+            )
         starting_without_executor = self._current.loaded is None
         try:
-            try:
-                staged_loaded = await self._lifecycle.stage_workspace_settings(
-                    new_workspace.primary_cwd, settings_loader=load_settings
+            if event.session_id is not None and not self._session.owns_runtime_id(event.session_id):
+                return Error(
+                    code="workspace_change_failed",
+                    message=format_message(_WORKSPACE_SESSION_CHANGED.bind()),
+                    display_message=_WORKSPACE_SESSION_CHANGED.bind(),
+                    session_id=event.session_id,
                 )
-            except Exception as exc:
-                # Same shape as a reload's load failure: it aborts before the
-                # rebuild publishes any completion event, and the bus swallows
-                # handler exceptions — without an explicit terminal event here a
-                # caller awaiting the change would hang until its timeout.
-                await self._bus.publish(
-                    Error(code="workspace_change_failed", message=str(exc), session_id=self._session.session_id)
-                )
-                raise
+            workspace = Workspace.from_cwd(event.primary_cwd)
+            staged = await self._lifecycle.stage_workspace_settings(
+                workspace.primary_cwd, settings_loader=load_settings
+            )
             await self._start_or_restart_with_permit(
                 permit,
                 self._session.agent_profile,
                 operation="workspace_change",
-                workspace_plan=self._lifecycle.workspaces.plan(workspace=new_workspace, snapshot=RegistrySnapshot()),
-                staged_loaded=staged_loaded,
+                workspace_plan=self._lifecycle.workspaces.plan(workspace=workspace, snapshot=RegistrySnapshot()),
+                staged_loaded=staged,
             )
             if starting_without_executor:
-                await self._publish_workspace_updated_snapshot(token.session_id)
+                return await self._publish_workspace_updated_snapshot(token.session_id)
+            return workspace_updated_event(self._session, session_id=token.session_id)
         finally:
             self._permits.release_rebuild_permit(permit)
 
-    async def _change_workspace(self, event: WorkspaceChange) -> WorkspaceUpdated | Error:
+    async def _change_workspace(self, event: WorkspaceChange | SessionRestore) -> WorkspaceUpdated | Error:
         if self._session.agent_profile is None:
             return self._workspace_refusal()
         token = self._permits.capture_control_token()
@@ -1210,8 +1315,8 @@ class RuntimeControls:
                 isinstance(permit, RebuildPermitDenied)
                 and _denial_allows_already_satisfied_success(permit)
                 and token.session_id == self._session.session_id
-                and event.delete_workspace is None
-                and event.edit_workspace is None
+                and (not isinstance(event, WorkspaceChange) or event.delete_workspace is None)
+                and (not isinstance(event, WorkspaceChange) or event.edit_workspace is None)
                 and (operation is WorkspaceOperation.NONE or event.workspace_id == self._session.workspace_id)
             ):
                 superseded = permit
@@ -1234,7 +1339,8 @@ class RuntimeControls:
                         session_id=event.session_id,
                     )
                 workspaces = self._lifecycle.workspaces
-                deleting, editing = event.delete_workspace, event.edit_workspace
+                deleting = event.delete_workspace if isinstance(event, WorkspaceChange) else None
+                editing = event.edit_workspace if isinstance(event, WorkspaceChange) else None
                 registry = workspaces.registry
                 if operation is WorkspaceOperation.ALIGN_MEMBERSHIP:
                     installed = self._current.loaded
@@ -1354,7 +1460,7 @@ class RuntimeControls:
                         plan.workspace,
                         delete=deleting,
                         edit=editing,
-                        report_error=event.report_error,
+                        report_error=False,
                         folders_checked=editing is not None,  # The preview above probed them on a thread.
                     )
                     if (deleting is not None or editing is not None) and registry is not None
@@ -1431,13 +1537,7 @@ class RuntimeControls:
                     workspace.primary_cwd, settings_loader=load_settings
                 )
             except Exception as exc:
-                detail = str(exc)
-                return Error(
-                    code="workspace_change_failed",
-                    message=detail,
-                    display_message=workspace_error_display(exc) or _WORKSPACE_CHANGE_FAILED.bind(detail=detail),
-                    session_id=self._session.session_id,
-                )
+                return self._workspace_change_failure(exc)
 
             if commit is not None and not commit.best_effort and not commit.edits_definition:
                 try:
@@ -1487,6 +1587,8 @@ class RuntimeControls:
                 failure = commit.open_failure(
                     self._session.workspace, RuntimeError(format_message(_WORKSPACE_CHANGE_CANCELLED.bind()))
                 )
+                transition_committed()
+                transition_complete()
                 await finish_close(
                     asyncio.create_task(
                         self._bus.publish(
@@ -1501,13 +1603,15 @@ class RuntimeControls:
                 )
             raise
         except Exception as exc:
-            if commit is not None and commit.saved:
+            if commit is not None and commit.saved and self._current.loaded is before:
                 current = self._session.workspace if self._current.loaded is not None else None
+                original_hint = transition_exception(exc, code="workspace_change_failed").display_hint
                 error = commit.open_failure(current, exc)
                 return Error(
                     code=error.code,
                     message=str(error),
                     display_message=error.display_message,
+                    display_hint=original_hint,
                     session_id=self._session.session_id,
                 )
             raise

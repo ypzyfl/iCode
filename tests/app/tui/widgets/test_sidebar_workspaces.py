@@ -13,7 +13,7 @@ import pytest
 from rich.cells import cell_len
 from textual.color import Color as ThemeColor
 from textual.containers import Vertical
-from textual.events import Show
+from textual.events import Hide, Resize, Show
 from textual.screen import Screen
 from textual.widgets import TabbedContent, Tree
 
@@ -265,7 +265,10 @@ async def test_workspace_page_is_always_a_tab_except_in_workflow():
 
 
 @pytest.mark.parametrize("hidden_by", ["sidebar-toggle", "workflow"])
-async def test_workspace_page_refreshes_after_a_hide_without_show(workspace_registry, tmp_path, hidden_by):
+@pytest.mark.parametrize("hide_delivery", ["before-return", "after-return"])
+async def test_workspace_page_refreshes_after_a_hide_without_show(
+    workspace_registry, tmp_path, hidden_by, hide_delivery, monkeypatch
+):
     registry, workspace = workspace_registry
     store = JsonFileStateStore(tmp_path / "sessions", workspace_registry=registry)
     await store.save_session("first", {"messages": []}, title="First", primary_cwd=workspace.primary_cwd)
@@ -283,21 +286,56 @@ async def test_workspace_page_refreshes_after_a_hide_without_show(workspace_regi
         assert panel._clock is not None and panel._clock._active.is_set()
         # Textual may rebuild its compositor map before reflow and omit Show.
         panel.disable_messages(Show)
+        if hide_delivery == "after-return":
+            panel.disable_messages(Hide)
         if hidden_by == "sidebar-toggle":
             sidebar.toggle()
         else:
             sidebar.set_workflow_mode(True)
-        await wait_for(lambda: not panel._clock._active.is_set(), pilot=pilot)
+        await wait_for(lambda: not is_widget_shown_on_active_screen(panel), pilot=pilot)
+        if hide_delivery == "before-return":
+            await wait_for(lambda: not panel._clock._active.is_set(), pilot=pilot)
 
         await store.save_session("later", {"messages": []}, title="Later", primary_cwd=workspace.primary_cwd)
         registry.set_session_workspace("later", workspace.id)
         assert not panel.can_restore_session("later")
+        before_layout = hide_delivery == "before-return"
+        activation_ran = asyncio.Event()
+        if before_layout:
+            # The activation callback can run before the restored ancestor's layout reaches the screen.
+            # Omit widget notifications too: only the completed screen layout can retry this read.
+            panel.disable_messages(Hide, Resize)
+            readable, start_refresh = panel._page_readable, panel._start_refresh
+
+            def page_readable():
+                return not before_layout and readable()
+
+            def start_before_layout():
+                nonlocal before_layout
+                start_refresh()
+                if before_layout and all(node.display for node in panel.ancestors_with_self):
+                    before_layout = False
+                    activation_ran.set()
+
+            monkeypatch.setattr(panel, "_page_readable", page_readable)
+            monkeypatch.setattr(panel, "_start_refresh", start_before_layout)
         if hidden_by == "sidebar-toggle":
             sidebar.toggle()
         else:
             sidebar.set_workflow_mode(False)
+        if hide_delivery == "before-return":
+            await wait_for(activation_ran.is_set, pilot=pilot)
+            panel.refresh(layout=True)
+        if hide_delivery == "after-return":
+            await wait_for(lambda: is_widget_shown_on_active_screen(panel), pilot=pilot)
+            await settle_workspace_page_reads(panel)
+            # Deliver the previous frame's Hide only after activation's resume callback has run.
+            panel.enable_messages(Hide)
+            assert panel.post_message(Hide())
+            await pilot.pause()
         await wait_for(lambda: panel.can_restore_session("later"), pilot=pilot)
         assert panel._clock._active.is_set()
+        assert panel._layout_refresh_screen is None
 
 
 @pytest.mark.parametrize(
@@ -553,6 +591,32 @@ def test_registry_membership_alone_groups_saved_chats_and_excludes_workflows(wor
     registry.path.write_text("broken", encoding="utf-8")
     unreadable = registry.snapshot()
     assert _entries_by_group(listing, unreadable, "") == ({}, None, False)
+
+
+@pytest.mark.parametrize(("locale", "suffix"), [("en", " (deleted)"), ("zh-Hans", "\uff08已删除\uff09")])
+async def test_deleted_current_workspace_keeps_group_without_actions(workspace_registry, locale, suffix):
+    from chrys.app.tui.i18n import LocaleController
+    from chrys.foundation.config.settings import Settings
+
+    registry, workspace = workspace_registry
+    panel = WorkspacePanel(locale_controller=LocaleController(Settings(locale=locale)))
+    async with WidgetApp(lambda: panel).run_test(size=(80, 24)):
+        panel.set_session(workspace, None, "current", "Live", registry=registry)
+        registry.delete(workspace.id)
+        panel.refresh_sessions()
+        await settle_workspace_page_reads(panel)
+        group = f"__workspace__:{workspace.id}"
+        node = next(node for node in panel.query_one(Tree).root.children if node.data == group)
+        assert f"{workspace.name}{suffix}" in node.label.plain
+        panel._group_nodes[group] = replace(workspace, name="A long workspace name that fills the sidebar")
+        panel._rows_width = 28
+        label = panel._group_label(group)
+        assert f"…{suffix}" in label.plain
+        assert label.cell_len <= 28
+        assert panel._link_spans[group] == ()
+        panel._rows_width = 10
+        # No room for any of the name: the mark alone, with no gap before it.
+        assert not panel._group_label(group).plain.startswith("  ")
 
 
 async def test_current_chat_sits_in_the_unspecified_group_until_it_enters_a_workspace(workspace_registry):
