@@ -5,3 +5,4 @@
 - 决定：`translate_models_payload()` 仅在 `completionOptions.reasoning` 为字面 `true` 时写入 `chat_options = '{"extra_body":{"think":true}}'`；`false`、缺失或非布尔值不写；用户自管 profile 不受影响。
 - 否决项：沿用 `catalog-field-mapping` 裁决 A（明确丢弃）——新需求要求开启思考，丢弃不再满足业务。
 - 详证：PR #184（`src/chrys/service/aixcoding/models/catalog.py`、`aixcoding/tests/catalog/test_catalog_sync.py`、`aixcoding/mock/model_catalog/README.md`）
+- 扩展（2026-12-25）：批次 `model-reasoning-effort` 扩展了本条规则——字面 `true` 时按用户状态合成 `chat_options`（未选择时仍为 `'{"extra_body":{"think":true}}'`，关闭为 `think:false`，指定档位为 `think:true` 加 `reasoning_effort`）；字面 `false` 时写 `'{"extra_body":{"think":false}}'`；缺失或非布尔值仍不写。本条“`false` 不写”一句自此失效。决策见 `aixcoding/docs/standards/adr/model-reasoning-effort--sync-composed-chat-options.md`。

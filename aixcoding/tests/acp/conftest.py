@@ -11,11 +11,24 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
 DETAIL_LEVEL = 5
 """Mirrors ``DETAIL_LEVEL`` in ``kernel/aixcoding/diagnostics/logging_support``."""
+
+
+@pytest.fixture
+def models_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Point the model catalog at a throwaway models directory."""
+    from chrys.service.aixcoding.models import catalog as catalog_module
+
+    directory = tmp_path / "models"
+    monkeypatch.setattr(catalog_module, "catalog_directory", lambda: directory)
+    monkeypatch.setattr(catalog_module, "catalog_write_directory", lambda: directory)
+    monkeypatch.setattr(catalog_module, "catalog_state_path", lambda: directory / catalog_module.STATE_FILENAME)
+    return directory
 
 
 @pytest.fixture

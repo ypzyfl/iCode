@@ -52,6 +52,7 @@ publish — see ``aixcoding/docs/batches/catalog-sync/design.md``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -61,7 +62,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -71,6 +72,22 @@ import httpx
 from chrys.foundation.text.encoding import decode_bytes
 from chrys.foundation.text.yaml_io import dump_yaml
 from chrys.service.aixcoding.config import load_config
+from chrys.service.aixcoding.models.reasoning import (
+    DEFAULT_REASONING_EFFORT_KEY,
+    REASONING_EFFORTS_KEY,
+    REASONING_STATE_KEY,
+    STATE_DEFAULT,
+    STATE_OFF,
+    SYNCED_FROM_SERVER_KEY,
+    THINK_OFF_CHAT_OPTIONS,
+    THINK_ON_CHAT_OPTIONS,
+    ReasoningSettings,
+    ReasoningSpec,
+    compose_chat_options,
+    normalize_spec,
+    normalize_state,
+    spec_from_mapping,
+)
 from chrys.service.profiles.file_scan import read_profile_mapping
 from chrys.service.profiles.models.loader import load_profile_from_yaml
 from chrys.service.profiles.models.registry import ModelProfileRegistry
@@ -113,7 +130,7 @@ def _join_bounded(ids: tuple[str, ...]) -> str:
 #: Only a literal ``True`` marks a file as server-owned and therefore deletable;
 #: absent / false / non-bool means a user's own profile, which a sync preserves.
 #: The key is sync-only metadata: ``ModelProfile`` / the loader never see it.
-_SYNCED_FROM_SERVER_KEY = "synced_from_server"
+_SYNCED_FROM_SERVER_KEY = SYNCED_FROM_SERVER_KEY
 
 #: Fork-private configuration contract: read and parsed by this module alone
 #: (never declared in the settings system), so they carry the ``AIXCODING_``
@@ -202,9 +219,19 @@ class ModelCatalog:
     items: tuple[ModelProfile, ...]
     version: str = ""
     default_profile_id: str = ""
+    #: Server-declared reasoning specs keyed by profile id (a tuple, not a
+    #: dict, so the frozen catalog stays hashable). Only thinking models
+    #: (``completionOptions.reasoning`` literal ``true``) carry an entry.
+    reasoning: tuple[tuple[str, ReasoningSpec], ...] = ()
 
     def profile_ids(self) -> tuple[str, ...]:
         return tuple(profile.id for profile in self.items)
+
+    def reasoning_for(self, profile_id: str) -> ReasoningSpec | None:
+        for candidate, spec in self.reasoning:
+            if candidate == profile_id:
+                return spec
+        return None
 
 
 @dataclass(frozen=True)
@@ -230,6 +257,9 @@ class CatalogSyncResult:
     preserved_profiles: tuple[ModelProfile, ...] = ()
     #: Server ids that overwrote a same-id user profile, for the post-sync warning.
     overwritten_custom_ids: tuple[str, ...] = ()
+    #: Server profiles carrying the composed ``chat_options`` that were written
+    #: to disk — what ``_publish`` installs so memory matches the files.
+    composed_items: tuple[ModelProfile, ...] = ()
 
     @property
     def removed_profile_ids(self) -> tuple[str, ...]:
@@ -432,8 +462,11 @@ def _coerce_version(catalog: ModelCatalog) -> str:
     the ids alone would call such a payload "unchanged" and leave the previous
     values on disk.
 
-    What is hashed is exactly what :func:`_write_profile` puts in each YAML, so
-    the fingerprint changes if and only if the directory's content would.
+    What is hashed is exactly what :func:`_write_profile` puts in each YAML
+    (minus the user's ``reasoning_state``): the profile fields plus the
+    server-declared reasoning spec, so the fingerprint changes if and only if
+    the directory's server content would and never moves when the user
+    switches reasoning state.
 
     Order participates: ``items`` is a tuple hashed in its own order, so
     reordering otherwise identical models counts as a change (the rewrite that
@@ -443,8 +476,21 @@ def _coerce_version(catalog: ModelCatalog) -> str:
     not a skip mechanism: every sync rewrites the directory wholesale, as the
     0.28 deployment did before it (no unchanged-shortcut was ever shipped).
     """
+    items_payload: Any = [_profile_to_dict(profile) for profile in catalog.items]
+    if catalog.reasoning:
+        items_payload = {
+            "items": items_payload,
+            "reasoning": [
+                {
+                    "id": profile_id,
+                    "efforts": list(spec.efforts),
+                    "default_effort": spec.default_effort,
+                }
+                for profile_id, spec in catalog.reasoning
+            ],
+        }
     payload = json.dumps(
-        [_profile_to_dict(profile) for profile in catalog.items],
+        items_payload,
         separators=(",", ":"),
         sort_keys=True,
         default=str,
@@ -463,9 +509,9 @@ CONTINUE_PROVIDER = "openai"
 CONTINUE_API_STYLE = API_STYLE_CHAT_COMPLETIONS
 CONTINUE_BASE_URL = "https://openrouter.ai/api/v1"
 #: ``chat_options`` written for a served model whose ``completionOptions.reasoning``
-#: is literal ``true``: the provider's thinking switch, as compact JSON matching the
-#: profile YAML.
-REASONING_CHAT_OPTIONS = '{"extra_body":{"think":true}}'
+#: is literal ``true`` (no level selected): the provider's thinking switch, as
+#: compact JSON matching the profile YAML.
+REASONING_CHAT_OPTIONS = THINK_ON_CHAT_OPTIONS
 
 
 def derive_profile_id(model: str) -> str:
@@ -537,6 +583,7 @@ def translate_models_payload(payload: dict[str, Any]) -> dict[str, Any]:
         raise ModelCatalogError(f"服务端目录的 'models' 必须是列表，实际为 {type(entries).__name__!r}")
 
     items: list[dict[str, Any]] = []
+    reasoning_specs: list[tuple[str, ReasoningSpec]] = []
     taken: set[str] = set()
     for index, entry in enumerate(entries, start=1):
         if not isinstance(entry, dict):
@@ -572,14 +619,49 @@ def translate_models_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 if source in nested:
                     item[target] = nested[source]
         completion_options = entry.get("completionOptions")
-        if isinstance(completion_options, dict) and completion_options.get("reasoning") is True:
-            # Only a literal ``true`` turns on the provider's thinking switch.
-            item["chat_options"] = REASONING_CHAT_OPTIONS
+        if isinstance(completion_options, dict):
+            reasoning = completion_options.get("reasoning")
+            if reasoning is True:
+                # A literal ``true`` declares a thinking model: the level array
+                # and default ride along as a bypass field, and the default
+                # thinking switch is composed here (the user's state is
+                # applied on write).
+                spec = normalize_spec(
+                    completion_options.get("reasoningEffort"),
+                    completion_options.get("defaultReasoningEffort"),
+                    context=f"模型 {profile_id}",
+                )
+                reasoning_specs.append((profile_id, spec))
+                item["chat_options"] = compose_chat_options(spec, "")
+            elif reasoning is False:
+                # Owner ruling 2026-12-25: a literal ``false`` still sends
+                # ``think:false``; no level declaration and no thinking entry.
+                item["chat_options"] = THINK_OFF_CHAT_OPTIONS
+            # Missing or non-boolean: leave chat_options unwritten, as before.
         items.append(item)
 
     # The server's shape carries no version and no default: the caller
-    # fingerprints the id list, and a cold start takes the first entry.
-    return {"items": items, "version": "", "default_profile_id": items[0]["id"] if items else ""}
+    # fingerprints the item set, and a cold start takes the first entry.
+    return {
+        "items": items,
+        "version": "",
+        "default_profile_id": items[0]["id"] if items else "",
+        "reasoning": tuple(reasoning_specs),
+    }
+
+
+def _coerce_reasoning_entries(raw: object) -> tuple[tuple[str, ReasoningSpec], ...]:
+    """Keep only well-formed ``(profile_id, ReasoningSpec)`` pairs from the bypass field."""
+    if not isinstance(raw, list | tuple):
+        return ()
+    return tuple(
+        (item[0], item[1])
+        for item in raw
+        if isinstance(item, list | tuple)
+        and len(item) == 2
+        and isinstance(item[0], str)
+        and isinstance(item[1], ReasoningSpec)
+    )
 
 
 def parse_catalog(payload: object) -> ModelCatalog:
@@ -592,6 +674,7 @@ def parse_catalog(payload: object) -> ModelCatalog:
     items_raw: object
     version = ""
     default_profile_id = ""
+    reasoning_raw: object = ()
 
     if isinstance(payload, dict):
         if "models" in payload and "items" not in payload:
@@ -599,6 +682,7 @@ def parse_catalog(payload: object) -> ModelCatalog:
         items_raw = payload.get("items")
         version = str(payload.get("version", "") or "")
         default_profile_id = str(payload.get("default_profile_id", "") or "")
+        reasoning_raw = payload.get("reasoning", ())
     else:
         items_raw = payload
 
@@ -644,12 +728,18 @@ def parse_catalog(payload: object) -> ModelCatalog:
         seen.add(profile.id)
         profiles.append(profile)
 
-    catalog = ModelCatalog(items=tuple(profiles), version=version, default_profile_id=default_profile_id)
+    catalog = ModelCatalog(
+        items=tuple(profiles),
+        version=version,
+        default_profile_id=default_profile_id,
+        reasoning=_coerce_reasoning_entries(reasoning_raw),
+    )
     if not catalog.version:
         catalog = ModelCatalog(
             items=catalog.items,
             version=_coerce_version(catalog),
             default_profile_id=catalog.default_profile_id,
+            reasoning=catalog.reasoning,
         )
     return catalog
 
@@ -844,34 +934,45 @@ def _remove_orphan_tmp(directory: Path) -> None:
             _detail_log.log(_DETAIL_LEVEL, "无法删除遗留暂存文件 %s；下次同步将重试。", path)
 
 
-def _write_profile(path: Path, profile: ModelProfile) -> None:
+def _write_profile(
+    path: Path,
+    profile: ModelProfile,
+    spec: ReasoningSpec | None = None,
+    state: str = "",
+) -> None:
     """Serialize *profile* to *path* (final or staging — same content).
 
     Server-sync writes carry the ``synced_from_server`` marker so a later sync
-    can tell them from a user's own profile. The key is injected into the YAML
-    mapping only: ``ModelProfile`` and the loader stay unaware of it.
+    can tell them from a user's own profile. Thinking models additionally
+    carry their declared ``reasoning_efforts`` / ``default_reasoning_effort``
+    and, when the user chose one, ``reasoning_state``. The keys are injected
+    into the YAML mapping only: ``ModelProfile`` and the loader stay unaware
+    of them.
     """
     data = _profile_to_dict(profile)
     data[_SYNCED_FROM_SERVER_KEY] = True
+    if spec is not None:
+        data[REASONING_EFFORTS_KEY] = list(spec.efforts)
+        if spec.default_effort:
+            data[DEFAULT_REASONING_EFFORT_KEY] = spec.default_effort
+        if state:
+            data[REASONING_STATE_KEY] = state
     path.write_text(dump_yaml(data), encoding="utf-8")
     if profile.api_key:
         # Credentials were supplied by the catalog: keep them off group/other.
         path.chmod(0o600)
 
 
-def _probe_server_marker(path: Path) -> bool | None:
-    """True/False = definitive marker state; None = unreadable or malformed.
+def _read_profile_mapping_file(path: Path) -> dict[str, Any] | None:
+    """Read a profile's full YAML mapping; ``None`` (with a detail log) on failure.
 
-    Keeping "cannot tell" distinct from "no marker" lets callers refuse the
-    destructive first-upgrade clear when any probe failed: a system-wide parse
-    failure must not look like an all-unmarked directory and wipe it (R6).
     Reads through the loader's own ``decode_bytes`` detection, so encoding is
     never a reason to be unreadable — a utf-8-only read would mislabel a
     foreign-encoded file and veto the upgrade clear forever (B1).
     """
     try:
         text = decode_bytes(path.read_bytes(), errors="strict")
-        return read_profile_mapping(text).get(_SYNCED_FROM_SERVER_KEY) is True
+        return read_profile_mapping(text)
     except Exception:
         # yaml.ScannerError/ParserError/ConstructorError are not ValueError;
         # neither are decode or IO failures. A file we cannot read is no proof
@@ -882,22 +983,54 @@ def _probe_server_marker(path: Path) -> bool | None:
         return None
 
 
+def _probe_server_marker(path: Path) -> bool | None:
+    """True/False = definitive marker state; None = unreadable or malformed.
+
+    Keeping "cannot tell" distinct from "no marker" lets callers refuse the
+    destructive first-upgrade clear when any probe failed: a system-wide parse
+    failure must not look like an all-unmarked directory and wipe it (R6).
+    """
+    mapping = _read_profile_mapping_file(path)
+    if mapping is None:
+        return None
+    return mapping.get(_SYNCED_FROM_SERVER_KEY) is True
+
+
 def _is_server_synced(path: Path) -> bool:
     """Whether *path* carries the server marker; unreadable => not server-owned."""
     return _probe_server_marker(path) is True
 
 
-def _server_owned_names(directory: Path) -> tuple[set[str], bool]:
-    """Filenames carrying the marker, plus whether any marker probe failed."""
+def _scan_server_owned(directory: Path) -> tuple[set[str], bool, dict[str, Any]]:
+    """One read pass: marked filenames, probe-failure flag, raw reasoning states.
+
+    The marker probe already parses each file's full mapping, so the user's
+    ``reasoning_state`` rides along without a second disk read.
+    """
     names: set[str] = set()
     probe_failed = False
+    reasoning_states: dict[str, Any] = {}
     for pattern in ("*.yaml", "*.yml"):
         for path in directory.glob(pattern):
-            marker = _probe_server_marker(path)
-            if marker is None:
+            mapping = _read_profile_mapping_file(path)
+            if mapping is None:
                 probe_failed = True
-            elif marker:
-                names.add(path.name)
+                continue
+            if mapping.get(_SYNCED_FROM_SERVER_KEY) is not True:
+                continue
+            names.add(path.name)
+            if REASONING_STATE_KEY in mapping:
+                # Keyed by normcase, like the lookup in apply_catalog: a rewrite
+                # asked for with another letter case (an ACP modelId, a renamed
+                # file) keeps that case in the on-disk name on a case-insensitive
+                # filesystem, and an exact-name key would miss the user's choice.
+                reasoning_states[os.path.normcase(path.name)] = mapping[REASONING_STATE_KEY]
+    return names, probe_failed, reasoning_states
+
+
+def _server_owned_names(directory: Path) -> tuple[set[str], bool]:
+    """Filenames carrying the marker, plus whether any marker probe failed."""
+    names, probe_failed, _states = _scan_server_owned(directory)
     return names, probe_failed
 
 
@@ -935,7 +1068,21 @@ def _profile_to_dict(profile: ModelProfile) -> dict[str, Any]:
     return profile_to_dict(profile)
 
 
+#: Serializes the two writers of server-owned model files: the catalog sync
+#: (daemon thread) and :func:`rewrite_profile_reasoning` (UI / ACP caller).
+#: Both stage through the same ``<id>.yaml.tmp`` and the sync must read the
+#: user's ``reasoning_state`` under the same exclusion it writes with, or a
+#: switch landing mid-sync either fails after saving or is overwritten.
+_profile_write_lock = threading.Lock()
+
+
 def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> CatalogSyncResult:
+    """Apply *catalog* to the models directory; see :func:`_apply_catalog_locked`."""
+    with _profile_write_lock:
+        return _apply_catalog_locked(catalog, source=source)
+
+
+def _apply_catalog_locked(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> CatalogSyncResult:
     """Publish *catalog* over the model directory, in two file-level phases.
 
     Phase one stages every profile as ``<id>.yaml.tmp`` carrying the
@@ -953,6 +1100,12 @@ def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> Cata
     still holds its previous content or already holds its new one — and the
     next sync converges the directory, which is why there is no resume
     bookkeeping to keep honest.
+
+    Thinking models (those with a server-declared reasoning spec) preserve the
+    user's ``reasoning_state`` from the existing server-owned file and
+    recompose ``chat_options`` against the new declaration before writing;
+    the returned result carries those composed items so the in-memory snapshot
+    matches the disk.
 
     Raises:
         ModelCatalogError: if the catalog is unusable or the directory cannot
@@ -977,10 +1130,11 @@ def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> Cata
     # same-stem .yml is a different file os.replace never touches (B2).
     server_owned: set[str] = set()
     marker_probe_failed = False
+    reasoning_states: dict[str, Any] = {}
     custom_files: tuple[tuple[str, ModelProfile], ...] = ()
     profile_files: tuple[Path, ...] = ()
     if directory.is_dir():
-        server_owned, marker_probe_failed = _server_owned_names(directory)
+        server_owned, marker_probe_failed, reasoning_states = _scan_server_owned(directory)
         custom_files = _load_custom_profiles(directory)
         profile_files = tuple(sorted({*directory.glob("*.yaml"), *directory.glob("*.yml")}))
     # First-upgrade migration: a directory that has profile files but not a
@@ -1016,13 +1170,34 @@ def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> Cata
         final_names[os.path.normcase(name)] for name, _ in custom_files if os.path.normcase(name) in final_names
     )
     preserved_profiles = tuple(profile for name, profile in custom_files if os.path.normcase(name) not in final_names)
+    composed_items: list[ModelProfile] = []
     try:
         directory.mkdir(parents=True, exist_ok=True)
         _remove_orphan_tmp(directory)
         staged: list[tuple[Path, Path]] = []
         for profile in catalog.items:
+            spec = catalog.reasoning_for(profile.id)
+            state = ""
+            composed = profile
+            if spec is not None:
+                raw_state = reasoning_states.get(os.path.normcase(f"{profile.id}.yaml"))
+                try:
+                    state = normalize_state(raw_state, spec, context=f"模型 {profile.id}")
+                    composed = replace(profile, chat_options=compose_chat_options(spec, state))
+                except Exception:
+                    # Defensive: a single profile's composition failure must
+                    # never fail the sync — fall back to the pre-batch value.
+                    _detail_log.log(
+                        _DETAIL_LEVEL,
+                        "模型 %s 的思考参数合成失败；回落为默认值。",
+                        profile.id,
+                        exc_info=True,
+                    )
+                    state = ""
+                    composed = replace(profile, chat_options=REASONING_CHAT_OPTIONS)
+            composed_items.append(composed)
             tmp_path = directory / f"{profile.id}{PROFILE_TMP_SUFFIX}"
-            _write_profile(tmp_path, profile)
+            _write_profile(tmp_path, composed, spec, state)
             staged.append((tmp_path, directory / f"{profile.id}.yaml"))
 
         for tmp_path, final_path in staged:
@@ -1087,6 +1262,7 @@ def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> Cata
         previous_profile_ids=previous_ids,
         preserved_profiles=preserved_profiles,
         overwritten_custom_ids=overwritten,
+        composed_items=tuple(composed_items),
     )
     _detail_log.log(
         _DETAIL_LEVEL,
@@ -1106,6 +1282,68 @@ def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> Cata
             ", ".join(overwritten),
         )
     return result
+
+
+def rewrite_profile_reasoning(profile_id: str, state: str) -> ReasoningSettings:
+    """Rewrite one server-owned model file for a reasoning-state change.
+
+    Runs under :data:`_profile_write_lock` so it never interleaves with a
+    catalog sync; see :func:`_rewrite_profile_reasoning_locked`.
+    """
+    with _profile_write_lock:
+        return _rewrite_profile_reasoning_locked(profile_id, state)
+
+
+def _rewrite_profile_reasoning_locked(profile_id: str, state: str) -> ReasoningSettings:
+    """Rewrite one server-owned model file for a reasoning-state change.
+
+    Validates the profile id, the server marker and the requested state, loads
+    the profile through the real loader, replaces ``chat_options`` with the
+    composed value and writes through the same writer the catalog sync uses
+    (two-phase: ``<id>.yaml.tmp`` then ``os.replace``). The resulting file is
+    byte-identical to what a sync would write for the same state.
+
+    Raises:
+        ModelCatalogError: when the id is unusable, the file is missing,
+            unreadable or not server-owned, the model declares no reasoning
+            levels, the state is not valid for the model, or the write fails.
+    """
+    if not isinstance(profile_id, str) or not SAFE_PROFILE_ID.match(profile_id):
+        raise ModelCatalogError(f"模型配置 id 不可用：{profile_id!r}")
+    directory = catalog_write_directory()
+    path = directory / f"{profile_id}.yaml"
+    if not path.is_file():
+        raise ModelCatalogError(f"模型配置 {profile_id!r} 不存在，无法设置思考状态。")
+    mapping = _read_profile_mapping_file(path)
+    if mapping is None:
+        raise ModelCatalogError(f"模型配置 {profile_id!r} 无法读取，无法设置思考状态。")
+    if mapping.get(_SYNCED_FROM_SERVER_KEY) is not True:
+        raise ModelCatalogError(f"模型配置 {profile_id!r} 不是服务端下发的，拒绝改写。")
+    spec = spec_from_mapping(mapping, context=f"模型配置 {path}")
+    if spec is None:
+        raise ModelCatalogError(f"模型 {profile_id!r} 不支持思考设置。")
+    requested = state.strip() if isinstance(state, str) else ""
+    if requested not in (STATE_OFF, STATE_DEFAULT) and requested not in spec.efforts:
+        raise ModelCatalogError(f"模型 {profile_id!r} 不支持思考状态 {state!r}。")
+    try:
+        profile = load_profile_from_yaml(path)
+    except Exception as exc:
+        _detail_log.log(_DETAIL_LEVEL, "模型配置 %s 无法加载，拒绝改写。", path, exc_info=True)
+        raise ModelCatalogError(f"模型配置 {profile_id!r} 无法加载，拒绝改写。") from exc
+    composed = replace(profile, chat_options=compose_chat_options(spec, requested))
+    tmp_path = directory / f"{profile_id}{PROFILE_TMP_SUFFIX}"
+    final_path = directory / f"{profile_id}.yaml"
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        _write_profile(tmp_path, composed, spec, requested)
+        os.replace(tmp_path, final_path)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        _detail_log.log(_DETAIL_LEVEL, "模型配置 %s 的思考状态写入失败：%s", path, exc)
+        raise ModelCatalogError(f"模型配置写入失败：{exc}") from exc
+    _detail_log.log(_DETAIL_LEVEL, "模型 %s 的思考状态已更新为 %r，chat_options 已重新合成。", profile_id, requested)
+    return ReasoningSettings(spec=spec, state=requested)
 
 
 async def sync_catalog(
@@ -1355,10 +1593,12 @@ class _SyncRuntime:
             # A kept file whose YAML id collides with a server id must NOT win
             # here — install_snapshot is a dict keyed by id (last one wins), so
             # filtering those out keeps the "backend wins an id collision"
-            # ruling true in memory too (peer review R1).
-            server_ids = {profile.id for profile in catalog.items}
+            # ruling true in memory too (peer review R1). The server side is
+            # the composed snapshot written to disk, never the raw catalog.
+            server_items = result.composed_items or catalog.items
+            server_ids = {profile.id for profile in server_items}
             kept = tuple(profile for profile in result.preserved_profiles if profile.id not in server_ids)
-            registry.install_snapshot((*catalog.items, *kept))
+            registry.install_snapshot((*server_items, *kept))
         except Exception:
             _detail_log.log(_DETAIL_LEVEL, "模型目录注册表安装失败；下次同步将重试。", exc_info=True)
             return

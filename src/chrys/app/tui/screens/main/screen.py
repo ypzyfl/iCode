@@ -979,7 +979,10 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
         )
 
     def _new_slash_command_actions(self) -> SlashCommandActions:
-        from chrys.app.aixcoding.tui import login_actions  # AIxCoding tui: /login /logout
+        from chrys.app.aixcoding.tui import (
+            login_actions,  # AIxCoding tui: /login /logout
+            think_actions,  # AIxCoding tui: /think
+        )
 
         return SlashCommandActions(
             list_themes=lambda: sorted(self.app.available_themes),
@@ -1028,6 +1031,9 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
             warn=self._warn_slash_command,
             open_login=lambda: login_actions.open_login_dialog(self),  # AIxCoding tui: /login /logout
             perform_account_logout=lambda: login_actions.perform_logout(self),
+            list_think_options=lambda: think_actions.think_options(self),
+            get_think=lambda: think_actions.current_think(self),
+            change_think=lambda arg: think_actions.set_think(self, arg),
         )
 
     def action_btw(self, question: str) -> None:

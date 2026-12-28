@@ -417,11 +417,11 @@ def test_publish_fault_injection_stage_one_write_fails(monkeypatch: pytest.Monke
     real_write = catalog_module._write_profile
     written: list[str] = []
 
-    def _fail_on_second_write(path: Path, profile: ModelProfile) -> None:
+    def _fail_on_second_write(path: Path, profile: ModelProfile, *args: Any, **kwargs: Any) -> None:
         written.append(path.name)
         if len(written) == 2:
             raise OSError("disk full")
-        real_write(path, profile)
+        real_write(path, profile, *args, **kwargs)
 
     monkeypatch.setattr(catalog_module, "_write_profile", _fail_on_second_write)
 
@@ -566,7 +566,7 @@ def test_nested_catalog_blocks_with_missing_keys_keep_profile_defaults() -> None
 
 @pytest.mark.parametrize("reasoning", [False, None, "true", 1, [], {}])
 def test_chat_options_written_only_for_literal_true_reasoning(reasoning: object) -> None:
-    """Only a JSON ``true`` turns on ``extra_body.think``; other values write nothing."""
+    """Literal ``false`` sends ``think:false``; other non-true values write nothing."""
     payload = {
         "models": [
             {
@@ -576,6 +576,11 @@ def test_chat_options_written_only_for_literal_true_reasoning(reasoning: object)
         ]
     }
     item = catalog_module.translate_models_payload(payload)["items"][0]
+    if reasoning is False:
+        assert item["chat_options"] == '{"extra_body":{"think":false}}'
+        assert "extra_headers" not in item
+        assert catalog_module.parse_catalog(payload).items[0].chat_options == '{"extra_body":{"think":false}}'
+        return
     assert "chat_options" not in item
     assert "extra_headers" not in item
     assert catalog_module.parse_catalog(payload).items[0].chat_options == ""
@@ -605,7 +610,8 @@ def test_translated_profile_is_published_and_reloaded_with_the_three_fields(
     assert "verify_ssl" in published
     assert "chat_options" in published
     assert "extra_headers" not in published
-    assert "reasoning" not in published
+    assert "reasoning:" not in published, "the server's nested reasoning flag never becomes a profile field"
+    assert "reasoning_efforts: []" in published, "a thinking model with no declared levels still declares the array"
 
     reloaded = load_profile_from_yaml(path)
     assert reloaded.provider == "openai"
@@ -1917,7 +1923,7 @@ def test_upgrade_publish_failure_preserves_old_files(
 
     real_write = catalog_module._write_profile
 
-    def _fail_first_write(path: Path, profile: ModelProfile) -> None:
+    def _fail_first_write(path: Path, profile: ModelProfile, *args: Any, **kwargs: Any) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(catalog_module, "_write_profile", _fail_first_write)
