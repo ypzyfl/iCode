@@ -45,7 +45,7 @@ from chrys.orchestration.engine.trajectory import TrajectoryRecorder
 from chrys.service.approval.policy import ApprovalMode
 from chrys.service.context.providers.history import CompressibleHistoryProvider
 from chrys.service.llm.mock import MockChatClient, MockResponse
-from chrys.service.profiles.agents.schema import ToolsConfig
+from chrys.service.profiles.agents.schema import MemoryConfig, ModelConfig, ToolsConfig
 from chrys.service.state.store import JsonFileStateStore
 from chrys.service.tools.background import crash as background_crash
 from chrys.service.trajectory.session import trajectory_events_path
@@ -545,9 +545,16 @@ async def test_cleanup_fault_still_finalizes_the_admitted_prompt(
         warnings: list[Warning] = []
         await engine.event_bus.subscribe(RollbackResult, lambda event: collect_events(results, event))
         await engine.event_bus.subscribe(Warning, lambda event: collect_events(warnings, event))
-        await engine.event_bus.publish(UserRollback(relative_turns=1))
+        await engine.event_bus.publish(transition_command := UserRollback(relative_turns=1))
         assert results == []
-        assert [warning.code for warning in warnings] == ["rollback_unavailable"]
+        assert transition_command.result is not None
+        assert warnings == []
+        assert [
+            warning.code
+            for warning in (
+                [transition_command.result.error] if isinstance(transition_command.result.error, Warning) else []
+            )
+        ] == ["rollback_unavailable"]
         assert engine.session.turn_number == count
 
 
@@ -673,13 +680,74 @@ async def test_no_work_replacement_rewrites_its_start_snapshot(
     warnings: list[Warning] = []
     await engine.event_bus.subscribe(RollbackResult, lambda event: collect_events(results, event))
     await engine.event_bus.subscribe(Warning, lambda event: collect_events(warnings, event))
-    await engine.event_bus.publish(UserRollback(target_turn=1))
+    await engine.event_bus.publish(transition_command := UserRollback(target_turn=1))
 
     assert len(results) == 1
     assert results[0].rolled_back_user_text == "fresh input"
     assert results[0].discarded_turn_count == 1
+    assert transition_command.result is not None
     assert warnings == []
+    assert ([transition_command.result.error] if isinstance(transition_command.result.error, Warning) else []) == []
     assert engine.session.turn_number == 1
+
+
+async def test_retiring_restored_failed_input_reoffers_archived_memory_withdrawal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent_engine
+) -> None:
+    settings, models = make_mock_settings_and_registry(stream=True)
+    settings = replace(settings, workspace_change_notice=False, max_transient_retries=0)
+    client = _EndingClient("failed", tmp_path / "unused")
+    monkeypatch.setattr(
+        builder_module, "create_client", create_autospec(builder_module.create_client, return_value=client)
+    )
+    # Restore reloads settings. Keep the streaming model that raises on the second call.
+    profile = replace(
+        _PROFILE, model=ModelConfig(profile_id=settings.model_profile), memory=MemoryConfig(files=["AGENTS.md"])
+    )
+    registry = _make_registry()
+    registry.register(profile)
+    memory = tmp_path / "AGENTS.md"
+    memory.write_text("old project rules", encoding="utf-8")
+    engine = agent_engine(
+        EventBus(),
+        settings=settings,
+        agent_registry=registry,
+        model_registry=models,
+        state_store=JsonFileStateStore(tmp_path / "sessions"),
+        initial_workspace=Workspace.from_cwd(str(tmp_path)),
+    )
+    await engine.start(profile)
+    await _ask(engine, "completed input")
+    sid = engine.session_id
+    assert sid is not None
+    state = engine.current.require_loaded().bindings.backend.history_state
+    marker_id = state["messages"][-1].additional_properties["_turn_id"]
+    CompressibleHistoryProvider.compress(state, marker_id, "completed summary")
+    await engine.writer.save_current_session()
+    memory.unlink()
+
+    def withdrawal_carriers() -> list[str]:
+        messages = engine.current.require_loaded().bindings.backend.history_state["messages"]
+        return [
+            msg.text
+            for msg in messages
+            if any(
+                item.get("name") == "memory" and "no longer apply" in item["text"]
+                for item in msg.additional_properties.get(HistoryMarkerKind.SYSTEM_REMINDERS_KEY, [])
+            )
+        ]
+
+    await engine.on_session_restore(SessionRestore(session_id=sid))
+    await _ask(engine, "failed input")
+    assert engine.state is EngineState.FAILED
+    assert withdrawal_carriers() == ["failed input"]
+    previous = engine.current.require_loaded()
+    await engine.on_session_restore(SessionRestore(session_id=sid))
+    assert engine.current.require_loaded() is not previous
+    assert engine.state is EngineState.FAILED
+    await _ask(engine, "fresh input")
+    assert engine.state is EngineState.IDLE
+    assert withdrawal_carriers() == ["fresh input"]
 
 
 async def test_compacted_completed_turn_is_not_retired_with_the_empty_interrupted_turn(
@@ -866,7 +934,7 @@ async def test_first_empty_turn_replacement_never_snapshots_the_unsaved_old_prom
     assert engine.session.turn_number == 1
     assert not (session_dir / "snapshots" / "turn_1.json").exists()
     assert engine.available_rollback_turns() == [0]
-    await engine.on_session_restore(SessionRestore(session_id=sid))
+    await engine.on_session_restore(transition_command := SessionRestore(session_id=sid))
     state = engine.current.require_loaded().bindings.backend.history_state
     assert [message.text for message in state["messages"] if message.role == "user"] == ["B replacement"]
     assert engine.available_rollback_turns() == [0]
@@ -884,9 +952,11 @@ async def test_first_empty_turn_replacement_never_snapshots_the_unsaved_old_prom
     warnings: list[Warning] = []
     await engine.event_bus.subscribe(RollbackResult, lambda event: collect_events(results, event))
     await engine.event_bus.subscribe(Warning, lambda event: collect_events(warnings, event))
-    await engine.event_bus.publish(UserRollback(target_turn=1))
+    await engine.event_bus.publish(transition_command := UserRollback(target_turn=1))
     assert not results
-    assert warnings
+    assert transition_command.result is not None
+    assert warnings == []
+    assert [transition_command.result.error] if isinstance(transition_command.result.error, Warning) else []
     assert engine.session.turn_number == 2
 
     # A damaged copy must not recover A from an incorrectly targeted turn_1 snapshot.

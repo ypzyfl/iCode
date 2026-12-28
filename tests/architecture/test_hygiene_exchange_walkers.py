@@ -14,6 +14,7 @@ from tests.architecture._hygiene_core import (
     _SCOPE_BOUNDARY_NODES,
     _allowlist_target_trees,
     _meta_guard_problem,
+    _module_nodes,
     _pins_allowlist,
     _qualified_name,
     _src_sources,
@@ -36,6 +37,9 @@ pytestmark = CI_LINUX_ONLY
 
 
 _EXCHANGE_WALKER_ALLOWLIST = {
+    # The SDK projects one message at a time and compares snapshots for retries.
+    # It preserves execution IDs verbatim. ContextPlan owns boundaries and pairing.
+    (Path("src/chrys/service/extension_context.py"), "_RequestSnapshot.capture"),
     # Annotation-occurrence scanner: walks persisted group-annotation runs, not
     # exchanges; result classification only delimits occurrence ends.
     (Path("src/chrys/kernel/compaction.py"), "_partial_tool_call_groups"),
@@ -73,6 +77,11 @@ _EXCHANGE_WALKER_ALLOWLIST = {
     # group partition_groups already cut from iter_exchanges output; which
     # group's call a result answers comes from pair_results (_result_owners).
     (Path("src/chrys/service/llm/openai_responses/replay.py"), "_plan_group"),
+    # Single-response linear prefix projection: snapshots already-emitted
+    # assistant narration and provider-hosted tool parts before each target
+    # local call by object identity; makes no exchange-boundary or pairing
+    # decision.
+    (Path("src/chrys/kernel/evidence.py"), "project_pending_response_prefixes"),
 }
 
 
@@ -878,7 +887,7 @@ def _assert_result_only_classifier_imports_are_allowlisted(sources: Mapping[Path
     for path, source in sources.items():
         if path == _EXCHANGE_GRAMMAR_MODULE or path in _CLASSIFIER_IMPORT_ALLOWLIST:
             continue
-        for node in ast.walk(_tree(path, source)):
+        for node in _module_nodes(_tree(path, source)):
             named_import = isinstance(node, ast.ImportFrom) and any(
                 alias.name == _RESULT_ONLY_CLASSIFIER for alias in node.names
             )

@@ -9,10 +9,11 @@ while logged in the login token wins and the custom key never takes effect. This
 at the HTTP interception layer (after upstream ``stamp()``) so the ``token`` header carries
 the custom key when present, otherwise the login token already stamped upstream:
 
+- plugin binding -> only its approved provider credential, even on a shared gateway host;
 - internal gateway + ``authorization``/``x-api-key`` -> replace ``token`` with the bare key;
 - everything else -> leave untouched (server profile login token / public BYOK).
 
-Every judgement fails open (detail log only); this module never blocks a request.
+Internal host detection is best-effort. Plugin isolation does not depend on it.
 """
 
 # AIxCoding credential-policy: custom api_key wins the internal gateway's token header (this module)
@@ -27,6 +28,18 @@ import httpx
 _detail_log = logging.getLogger("aixcoding.detail.llm_call_interception")
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_PLUGIN_REQUEST = "aixcoding_plugin_model_request"
+
+
+def isolate_plugin_request(request: httpx.Request) -> None:
+    """Bind the restriction to this HTTP attempt, independently of optional interception."""
+    request.extensions[_PLUGIN_REQUEST] = True
+    request.headers.pop("token", None)
+
+
+def is_plugin_request(request: httpx.Request) -> bool:
+    """The SDK response carries the same request, including its local HTTPX extensions."""
+    return request.extensions.get(_PLUGIN_REQUEST) is True
 
 
 def _host_of(url: str) -> str:
@@ -112,6 +125,10 @@ def apply_credential_policy(request: httpx.Request, *, provider: str) -> None:
     ``api_key``; otherwise the login token already stamped by the upstream wire client stays.
     Any failure degrades to pass-through with a detail log.
     """
+    if is_plugin_request(request):
+        # A before_request policy can replace the entire header mapping.
+        request.headers.pop("token", None)
+        return
     # Judgement phase: any failure degrades to pass-through, detail log only.
     # The helpers suppress internally; the outer catch stays as a fail-open net if one stops doing so.
     try:

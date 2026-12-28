@@ -81,6 +81,9 @@ class _FakeInputFlowView:
     def start_run_status(self, label: MessageRef | str) -> None:
         self.calls.append(f"status:{status_text(label)}")
 
+    async def start_resume_status(self) -> None:
+        self.start_run_status("Resuming")
+
     async def render_user_message(self, text: str, *, created_at: object, contents: object) -> None:
         self.calls.append(f"user:{text}")
         self.user_contents.append(contents)
@@ -229,6 +232,7 @@ def test_input_bar_retry_leaves_status_action_until_admission() -> None:
 
     flow = SimpleNamespace(request_retry=lambda text, _draft=None: calls.append(("retry", text)))
     screen = SimpleNamespace(
+        is_mounted=True,
         query_one=query_one,
         _input_flow=flow,
         _model_unconfigured=lambda: False,
@@ -262,6 +266,7 @@ def test_inline_status_retry_resumes_without_consuming_input_draft() -> None:
 
     flow = SimpleNamespace(request_retry=lambda text, _draft=None: calls.append(("retry", text)))
     screen = SimpleNamespace(
+        is_mounted=True,
         _state=MainScreenState(),
         query_one=query_one,
         _input_flow=flow,
@@ -356,6 +361,28 @@ async def test_a_guided_retry_shows_its_note_under_the_id_it_publishes(text: str
     else:
         assert event.client_message_id is None
         assert view.retry_note_ids == []
+
+
+@pytest.mark.parametrize("text", ["Use the other file", ""], ids=["guided", "bare"])
+async def test_silent_retry_refusal_never_starts_a_phantom_run(text: str) -> None:
+    bus = EventBus()
+    scheduled: list[Callable[[], Awaitable[object]]] = []
+    controller, state, view = _make_input_flow_controller(bus, start_worker=scheduled.append)
+
+    async def cancel(event: UserRetry) -> None:
+        event.accepted = False
+
+    await bus.subscribe(UserRetry, cancel)
+    draft = ChatDraft(text, fields=((4, 7),)) if text else None
+    controller.request_retry(text, draft)
+    await _run_started(scheduled)
+
+    assert not state.run.agent_running
+    assert not state.submit.active
+    assert state.run.pending_retry_note is None
+    assert view.retry_note_ids == []
+    if draft is not None:
+        assert view.calls.count(("restore", draft)) == 1
 
 
 @pytest.mark.parametrize("outcome", ["accepted", "rejected", "cancelled"])
@@ -491,6 +518,7 @@ def test_retry_distinguishes_admission_rejections_from_fast_run_errors(
     input_bar = _FailureInputBar(lambda: order.append("unlock"), retry_mode=initial_retry_mode)
     view = _FlowView()
     screen = SimpleNamespace(
+        is_mounted=True,
         _state=state,
         _session_title=fake_session_title(),
         query_one=query_one,
@@ -557,6 +585,7 @@ def _load_failure_handler(state: MainScreenState, order: list[object]) -> Any:
 
     widgets = {"StatusBar": _FailureStatusBar(order), "InputBar": _FailureInputBar(lambda: None)}
     screen = SimpleNamespace(
+        is_mounted=True,
         _state=state,
         query_one=lambda cls: widgets[cls.__name__],
         _debug=lambda *_args: None,
@@ -572,11 +601,40 @@ async def test_explicit_new_session_build_failure_is_only_presented_once() -> No
     state.session.creating_new_session = True
     order: list[object] = []
     handler, _input_bar = _load_failure_handler(state, order)
-    await handler.on_agent_load_failed(AgentLoadFailed(operation="new_session", session_id="new", message="no model"))
-    await handler.on_error(Error(code="session_new_failed", session_id="new", message="no model"))
+    await handler.on_agent_load_failed(
+        AgentLoadFailed(operation="new_session", session_id="new", message="no model", report_error=False)
+    )
+    from chrys.foundation.events.types import SessionTransitionResult
 
-    assert order == ["flash:Agent load failed: no model:True"]
+    await handler.finish_transition(
+        SessionTransitionResult(
+            request_id="new",
+            session_id="old",
+            runtime_session_id="old",
+            error=Error(code="session_new_failed", session_id="old", message="no model"),
+        )
+    )
+
+    assert order == ["toast:no model"]
     assert not state.session.creating_new_session
+
+
+async def test_model_picker_respects_an_inflight_submit() -> None:
+    bus = EventBus()
+    controller, state, _view = _make_input_flow_controller(bus)
+
+    async def switch(event: SessionOnlySwitch) -> None:
+        assert state.submit.in_publish()
+        event.applied = True
+
+    await bus.subscribe(SessionOnlySwitch, switch)
+    state.submit.begin("pending")
+    assert await controller.pick_model("acme/review:model/fast") is None
+    assert state.submit.text == "pending"
+    state.submit.clear()
+    result = await controller.pick_model("acme/review:model/fast")
+    assert result and result.applied
+    assert not state.submit.active
 
 
 def test_a_failed_shortcut_switch_still_reports_the_model_left_out() -> None:
@@ -666,10 +724,13 @@ async def test_rejected_retry_keeps_mounted_action_until_next_retry_is_accepted(
             if cls.__name__ == "InputBar":
                 return input_bar
             if cls.__name__ == "StatusBar":
-                return SimpleNamespace(flash=lambda *_args, **_kwargs: None)
+                return SimpleNamespace(
+                    flash=lambda *_args, **_kwargs: None, set_retry_admission_waiting=lambda _waiting: None
+                )
             raise AssertionError(f"Unexpected widget: {cls}")
 
         screen = SimpleNamespace(
+            is_mounted=True,
             _state=state,
             query_one=query_one,
             notify=lambda message, **_kwargs: notifications.append(status_text(message)),
@@ -1000,6 +1061,7 @@ def test_send_user_message_defers_fast_error_until_user_bubble_is_rendered() -> 
     input_bar = _FakeInputBar()
     view = _FlowView()
     screen = SimpleNamespace(
+        is_mounted=True,
         _state=state,
         _session_title=fake_session_title(),
         query_one=query_one,

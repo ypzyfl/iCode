@@ -22,11 +22,14 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import AsyncGenerator, Awaitable, Iterable, Iterator
+import threading
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Iterator
 from ctypes import wintypes
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any, Never, cast
 
+from chrys.foundation.models.execution_validity import current_execution_validity
 from chrys.foundation.platform.c_api import declare_functions, struct_fields
 from chrys.foundation.platform.child_reap import install_stopped_child_reap_fix
 from chrys.foundation.platform.runtime_paths import is_windows_store_python_stub
@@ -270,11 +273,26 @@ _windows_hidden_subprocess_kwargs = windows_hidden_subprocess_kwargs
 
 
 def finalize_subprocess_transport(proc: asyncio.subprocess.Process) -> None:
-    """Close an asyncio subprocess transport, including Proactor pipe transports."""
+    """End a child and close its pipes without stealing the child watcher's reap."""
     transport = getattr(proc, "_transport", None)
-    if transport is not None:
+    if transport is None:
+        return
+    if sys.platform == "win32" or proc.returncode is not None:
         with contextlib.suppress(OSError):
             transport.close()
+        return
+    # POSIX transport.close() calls Popen.poll(), which can reap a child
+    # before asyncio's queued watcher callback records its actual exit status.
+    # asyncio's signal method does not poll. Close the pipes immediately so
+    # inherited handles cannot delay cleanup; the stream protocol closes the
+    # whole transport after the watcher delivers process_exited().
+    with contextlib.suppress(ProcessLookupError, OSError):
+        proc.kill()
+    for fd in (0, 1, 2):
+        pipe = transport.get_pipe_transport(fd)
+        if pipe is not None:
+            with contextlib.suppress(OSError):
+                pipe.close()
 
 
 def resolve_windows_comspec(parent_env: dict[str, str] | None = None) -> str:
@@ -501,6 +519,70 @@ async def spawn_managed_stdio_process(
     )
 
 
+# Under the file-access sandbox a command runs in a
+# session of its own, started by the broker, behind a stub process that iCode
+# spawned and holds. The stub's session (and group: it leads both) is *linked*
+# to the command's, so everything below — liveness, CPU, stopped members,
+# signals — sees and reaches the real command.
+_linked_sessions: dict[int, Callable[[], int]] = {}
+_linked_lock = threading.Lock()
+
+
+def link_process_session(stub_session_id: int, resolve: Callable[[], int]) -> None:
+    """Treat the session *resolve()* returns as part of *stub_session_id*.
+
+    *resolve* answers 0 while that session isn't known yet, and a negative
+    number once it is gone for good: the link is then dropped.
+    """
+    # Check a bounded number of older links per launch. A resolver may
+    # perform IPC or enumerate processes, so a full sweep stalls the caller.
+    with _linked_lock:
+        # A recycled id is a new command and belongs at the back of the queue.
+        _linked_sessions.pop(stub_session_id, None)
+        _linked_sessions[stub_session_id] = resolve
+        if len(_linked_sessions) < 32:
+            return
+        oldest = tuple(islice(_linked_sessions, 2))
+        for session_id in oldest:
+            _linked_sessions[session_id] = _linked_sessions.pop(session_id)
+    # A resolver can register another link. Never call it under the lock.
+    for session_id in oldest:
+        _linked_session(session_id)
+
+
+def _linked_session(session_id: int) -> int:
+    with _linked_lock:
+        resolve = _linked_sessions.get(session_id)
+    if resolve is None:
+        return 0
+    try:
+        found = resolve()
+    except Exception:
+        return 0
+    if found < 0:
+        with _linked_lock:
+            if _linked_sessions.get(session_id) is resolve:
+                _linked_sessions.pop(session_id, None)
+        return 0
+    return found
+
+
+def process_group_alive(process_group_id: int) -> bool:
+    """True while the POSIX group (or the command behind a sandbox stub leading it) has a member.
+
+    A member that is exiting but not yet reaped answers EPERM on macOS: it counts.
+    """
+    for group in {process_group_id, _linked_session(process_group_id)} - {0}:
+        try:
+            cast(Any, os).killpg(group, 0)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            return True
+        return True
+    return False
+
+
 def terminate_process_group(process_group_id: int) -> bool:
     """Send SIGTERM to a POSIX process group without signaling Chrys's own group."""
     from chrys.foundation.platform import get_platform
@@ -511,9 +593,13 @@ def terminate_process_group(process_group_id: int) -> bool:
     with contextlib.suppress(OSError):
         if process_group_id == posix_os.getpgrp():
             return False
+    if _linked_session(process_group_id) > 0 and signal_process_session(process_group_id, signal.SIGTERM):
+        return True
+    # If enumeration sent nothing, signal the owned group so a live stub can
+    # still forward SIGTERM to its command.
     try:
         posix_os.killpg(process_group_id, signal.SIGTERM)
-    except ProcessLookupError, PermissionError, OSError:
+    except OSError:
         return False
     return True
 
@@ -873,9 +959,12 @@ async def _spawn_windows_managed_stdio_process(
         error: int | None = None
         suspended = False
         denial_retry_waits = (None, *_WINDOWS_SPAWN_DENIAL_BACKOFF_SECONDS)
+        validity = current_execution_validity.get()
         for index, backoff in enumerate(denial_retry_waits):
             if backoff is not None:
                 await asyncio.sleep(backoff)
+                if validity is not None:
+                    validity.require_valid()
             job_attribute: _WindowsAttribute = (
                 _PROC_THREAD_ATTRIBUTE_JOB_LIST,
                 (wintypes.HANDLE * 1)(job_handle),
@@ -1071,8 +1160,8 @@ async def _managed_subprocess_gen(*args: Any, **kwargs: Any) -> AsyncGenerator[a
                 # unavailable or a custom setup kept the child outside the group.
                 with contextlib.suppress(ProcessLookupError, OSError):
                     proc.kill()
-                # Close the subprocess transport BEFORE wait() so pipe
-                # transports are released immediately.  Without this,
+                # Close the subprocess pipes BEFORE wait() so their
+                # transports are released immediately. Without this,
                 # wait() blocks until all inherited pipe handles close —
                 # which hangs when a wrapper process (e.g. `uv run python`)
                 # spawns a child that inherits the pipes and outlives the
@@ -1166,14 +1255,12 @@ def kill_process_group(process_group_id: int) -> bool:
     with contextlib.suppress(OSError):
         if process_group_id == os.getpgrp():
             return False
+    linked = _linked_session(process_group_id)
+    sent = linked > 0 and signal_process_session(linked, signal.SIGKILL)
     try:
         os.killpg(process_group_id, signal.SIGKILL)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return False
     except OSError:
-        return False
+        return sent
     return True
 
 
@@ -1188,13 +1275,29 @@ def signal_process_session(process_session_id: int, signum: int) -> bool:
     with contextlib.suppress(OSError):
         if process_session_id == os.getsid(0):
             return False
-    members = [
-        status
-        for status in _iter_posix_process_statuses()
-        if status.session_id == process_session_id and status.pgid > 0
-    ]
+    statuses = list(_iter_posix_process_statuses())
+    linked = _linked_session(process_session_id)
+    if not statuses:
+        # A timed-out ps gives us no listing at all. Use the shutdown
+        # poll's live PIDs (including the linked command), rechecking
+        # membership after reading each group. Leave relay decisions below.
+        try:
+            live = session_processes(process_session_id)
+        except OSError:
+            return False
+        for pid in live:
+            with contextlib.suppress(OSError):
+                pgid = os.getpgid(pid)
+                sid = os.getsid(pid)
+                if pgid > 0 and sid > 0 and sid in (process_session_id, linked):
+                    statuses.append(_ProcessStatus(pid, "?", pgid, sid))
+    members = [status for status in statuses if status.session_id == process_session_id and status.pgid > 0]
+    stub_group = next(
+        (status.pgid for status in members if status.pid == process_session_id and status.state[:1] not in {"Z", ""}),
+        None,
+    )
     own_group = os.getpgrp()
-    sent = False
+    sent = relayed = False
     for process_group_id in sorted({status.pgid for status in members} - {own_group}):
         try:
             os.killpg(process_group_id, signum)
@@ -1204,9 +1307,38 @@ def signal_process_session(process_session_id: int, signum: int) -> bool:
                     with contextlib.suppress(OSError):
                         os.kill(status.pid, signum)
                         sent = True
+                        relayed |= status.pid == process_session_id and process_group_id == stub_group
         except OSError:
             continue
         else:
+            sent = True
+            relayed |= process_group_id == stub_group
+    if linked <= 0:
+        return sent
+    # Let the notified stub relay to the command's own group. Reach the rest
+    # of the linked session directly, including the command if the stub is gone.
+    skip = {linked} if relayed and signum in STUB_RELAYED_SIGNALS else set()
+    return _signal_session_members(statuses, linked, signum, skip_groups=skip) or sent
+
+
+STUB_RELAYED_SIGNALS = frozenset(
+    getattr(signal, name)
+    for name in ("SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2", "SIGWINCH", "SIGALRM", "SIGCONT")
+    if hasattr(signal, name)
+)
+"""Kept in step with the signals the sandbox's command stub forwards (``runtime/stub.py::_FORWARDED``)."""
+
+
+def _signal_session_members(
+    statuses: list[_ProcessStatus], session_id: int, signum: int, *, skip_groups: set[int]
+) -> bool:
+    sent = False
+    own_group = cast(Any, os).getpgrp()
+    for status in statuses:
+        if status.session_id != session_id or status.pgid in skip_groups or status.pgid == own_group:
+            continue
+        with contextlib.suppress(OSError):
+            os.kill(status.pid, signum)
             sent = True
     return sent
 
@@ -1222,6 +1354,8 @@ def session_processes(session_id: int) -> dict[int, float]:
     import psutil
 
     found: dict[int, float] = {}
+    if (linked := _linked_session(session_id)) > 0:
+        found.update(session_processes(linked))
     for pid in psutil.pids():
         try:
             if os.getsid(pid) != session_id:
@@ -1427,7 +1561,7 @@ def _infer_process_group_id(proc: asyncio.subprocess.Process, kwargs: dict[str, 
 async def _monitor_process_group_stopped(process_group_id: int) -> Never:
     while True:
         await asyncio.sleep(_STOPPED_PROCESS_POLL_INTERVAL)
-        if await asyncio.to_thread(_process_group_has_stopped_member, process_group_id):
+        if await asyncio.to_thread(_processes_have_stopped_member, process_group_id, 0):
             msg = f"Subprocess process group {process_group_id} entered stopped state."
             raise SubprocessStoppedError(msg)
 
@@ -1441,8 +1575,23 @@ async def _monitor_processes_stopped(process_group_id: int | None, process_sessi
 
 
 def _processes_have_stopped_member(process_group_id: int | None, process_session_id: int) -> bool:
-    if _process_session_has_stopped_member(process_session_id):
-        return True
+    if sys.platform == "win32":
+        return False
+    sessions = set()
+    if process_session_id > 0:
+        sessions.update((process_session_id, _linked_session(process_session_id)))
+    if process_group_id is not None and process_group_id != process_session_id:
+        sessions.add(_linked_session(process_group_id))
+    sessions.discard(0)
+    if sessions:
+        # A single listing includes the wait stub, its real command and the
+        # process group. Fall back to a group-only query if it was incomplete.
+        statuses = list(_iter_posix_process_statuses())
+        if any(_process_statuses_have_stopped_session_member(statuses, session) for session in sessions):
+            return True
+        group = [status for status in statuses if status.pgid == process_group_id]
+        if group:
+            return any(status.state[:1] in {"T", "t"} for status in group)
     return process_group_id is not None and _process_group_has_stopped_member(process_group_id)
 
 
@@ -1481,12 +1630,6 @@ def _process_listing_has_stopped_group_member(raw: bytes, process_group_id: int)
         if pgid == process_group_id and state[:1] in {"T", "t"}:
             return True
     return False
-
-
-def _process_session_has_stopped_member(process_session_id: int) -> bool:
-    if sys.platform == "win32" or process_session_id <= 0:
-        return False
-    return _process_statuses_have_stopped_session_member(_iter_posix_process_statuses(), process_session_id)
 
 
 def _process_statuses_have_stopped_session_member(statuses: Iterable[_ProcessStatus], process_session_id: int) -> bool:
@@ -1667,6 +1810,62 @@ def subprocess_output_utf16_codec(raw: bytes | bytearray) -> str | None:
         return None
     codec, bom_length = layout
     return "utf-16" if bom_length else codec
+
+
+def subprocess_output_incomplete_tail(raw: bytes | bytearray) -> int:
+    """Trailing bytes of *raw* that begin a character its codec has not finished.
+
+    A forced line split keeps those bytes for the next chunk: decoded now, the
+    two halves would each turn into a replacement character. The codec is the
+    one :func:`decode_subprocess_output` reads the line with — UTF-8, or a
+    Windows console code page when the line is not valid UTF-8 — so a complete
+    GBK character at the cut stays whole instead of being split along UTF-8
+    boundaries.
+
+    Zero when the tail is a complete character, holds bytes no codec of the
+    stream can read, or cannot start a character on its own.
+    """
+    data = bytes(raw)
+    if not data:
+        return 0
+    for encoding in _subprocess_output_tail_encodings():
+        try:
+            decoder = codecs.getincrementaldecoder(encoding)(errors="strict")
+            decoder.decode(data, False)
+        except UnicodeDecodeError, LookupError:
+            continue
+        buffered, _state = decoder.getstate()
+        if not buffered:
+            return 0
+        if encoding == "utf-8" or _starts_character(buffered, encoding):
+            return len(buffered)
+        return 0
+    return 0
+
+
+def _subprocess_output_tail_encodings() -> tuple[str, ...]:
+    """The codecs a line may be read with, in :func:`decode_subprocess_output`'s order."""
+    if sys.platform != "win32" or _windows_uses_utf8():
+        return ("utf-8",)
+    codec = _windows_console_encoding()
+    return ("utf-8", codec) if codec else ("utf-8",)
+
+
+def _starts_character(kept: bytes, encoding: str) -> bool:
+    """Whether *kept*, an unfinished character of *encoding*, can still become one.
+
+    A code page can defer judgement on a byte that can never lead a character
+    (0xFF on GBK), so completing the tail with a trail byte is what separates a
+    cut character from a byte :func:`decode_subprocess_output` replaces.
+    """
+    for trail in (b"A", b"\x80", b"\xa1"):
+        try:
+            text = (kept + trail).decode(encoding)
+        except UnicodeDecodeError, LookupError:
+            continue
+        if len(text) == 1:
+            return True
+    return False
 
 
 def _decode_utf16_output(raw: bytes | bytearray) -> str | None:

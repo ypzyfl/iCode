@@ -21,11 +21,15 @@ PREVIOUS_NODE = msg("tui.workflow.binding.previous_node", fallback="Previous nod
 OPEN_NODE = msg("tui.workflow.binding.open_node", fallback="Open node")
 NEXT_WORKFLOW = msg("tui.workflow.binding.next_workflow", fallback="Next workflow")
 PREVIOUS_WORKFLOW = msg("tui.workflow.binding.previous_workflow", fallback="Previous workflow")
-WORKSPACE_LOCKED_TITLE = msg("tui.workflow.workspace_locked_title", fallback="Workspace fixed")
+WORKSPACE_LOCKED_TITLE = msg("tui.workflow.workspace_locked_title", fallback="Working directory and workspace fixed")
 WORKSPACE_LOCKED = msg(
     "tui.workflow.workspace_locked",
-    fallback="This workflow session is bound to its workspace. Once a run has started, the workspace cannot be changed. Use /new to create a session in another directory.",
+    fallback=(
+        "This workflow session is bound to its working directory and workspace. Once a run has started, they cannot "
+        "be changed. Use /new to create a session in another directory."
+    ),
 )
+WORKSPACE_SOURCE_LOCKED_TITLE = msg("tui.workflow.workspace_source_locked_title", fallback="Working directory fixed")
 WORKSPACE_SOURCE_LOCKED = msg(
     "tui.workflow.workspace_source_locked",
     fallback="This workflow is located in the current working directory. Create a new session to select a workflow in another directory.",
@@ -146,7 +150,9 @@ FAILED_PHASE = msg("tui.workflow.node.failed_phase", fallback="Failed during: {p
 
 PHASES = {"body": PHASE_BODY, "outgoing": PHASE_OUTGOING, "until": PHASE_UNTIL, "combine": PHASE_COMBINE}
 
-SOURCES = {"builtin": BUILTIN, "global": GLOBAL, "workdir": WORKDIR}
+PLUGIN = msg("tui.workflow.source.plugin", fallback="plugin")
+PLUGIN_BINDINGS = msg("tui.workflow.plugin_bindings", fallback="Plugin bindings")
+SOURCES = {"plugin": PLUGIN, "builtin": BUILTIN, "global": GLOBAL, "workdir": WORKDIR}
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +203,7 @@ DIRECTORY_SOURCE_BOUND = msg(
 )
 MODEL_LABEL = msg("tui.workflow.model", fallback="Default Model")
 SELECT_MODEL = msg("tui.workflow.select_model", fallback="Select Model")
+REFERENCE_FOLDERS = msg("tui.workflow.reference_folders", fallback="Reference folders:")
 WORKING_DIRECTORY = msg("tui.workflow.working_directory", fallback="Working Directory")
 CHANGE_DIRECTORY = msg("tui.workflow.change_directory", fallback="Browse")
 INVALID_DIRECTORY = msg("tui.workflow.invalid_directory", fallback="Not a valid directory: {path}")

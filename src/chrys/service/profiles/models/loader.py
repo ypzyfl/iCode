@@ -6,13 +6,21 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from typing import TYPE_CHECKING, Any, cast
 
 import yaml
 
 from chrys.foundation.text.encoding import decode_bytes
 from chrys.service.profiles.coercion import coerce_bool
-from chrys.service.profiles.file_scan import ProfileDirScan, ProfileLoadError, read_profile_mapping, scan_profiles
+from chrys.service.profiles.file_scan import (
+    ProfileDirScan,
+    ProfileLoadError,
+    is_filename_safe_profile_name,
+    read_profile_mapping,
+    scan_profiles,
+    silent_profile_read,
+)
 from chrys.service.profiles.models.options import OUTPUT_CAP_OPTION_ALIASES, output_cap_option_value
 from chrys.service.profiles.models.schema import (
     API_STYLE_CHAT_COMPLETIONS,
@@ -26,6 +34,7 @@ from chrys.service.profiles.models.schema import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -35,38 +44,59 @@ class ModelProfileLoadError(ProfileLoadError):
     """Raised when a model profile YAML file cannot be loaded or validated."""
 
 
-def _coerce_int(data: dict[str, object], field: str, default: int, path: Path) -> int:
+def _coerce_int(
+    data: dict[str, object],
+    field: str,
+    default: int,
+    path: Path,
+    *,
+    minimum: int | None = None,
+) -> int:
     """Coerce an integer field and report profile-local validation errors.
 
     Bools are rejected explicitly: YAML ``true`` would otherwise coerce to
     ``1`` and silently become a nonsense numeric setting (e.g. a 1-token
-    output cap).
+    output cap).  *minimum* states the field's own floor; it is opted into per
+    field, so a field whose floor is handled elsewhere (``max_context_tokens``
+    warns and falls back) keeps that behaviour.
     """
     value: Any = data.get(field, default)
     if isinstance(value, bool):
         msg = f"Model profile field '{field}' must be an integer in {path}, got {value!r}"
         raise ModelProfileLoadError(msg, field=field)
     try:
-        return int(value)
+        result = int(value)
     except (TypeError, ValueError, OverflowError) as e:
         msg = f"Model profile field '{field}' must be an integer in {path}, got {value!r}"
         raise ModelProfileLoadError(msg, field=field) from e
+    if minimum is not None and result < minimum:
+        msg = f"Model profile field '{field}' must be an integer >= {minimum} in {path}, got {value!r}"
+        raise ModelProfileLoadError(msg, field=field)
+    return result
 
 
 def _coerce_float(data: dict[str, object], field: str, default: float, path: Path) -> float:
     """Coerce a float field and report profile-local validation errors.
 
-    Bools are rejected explicitly, same as :func:`_coerce_int`.
+    Bools are rejected explicitly, same as :func:`_coerce_int`.  Every float
+    profile field is a duration, so the result must be finite and strictly
+    positive: YAML ``.nan`` passes a ``<= 0`` test and the SDK then fails the
+    request with an opaque conversion error, and no caller can honour a zero
+    or infinite timeout.
     """
     value: Any = data.get(field, default)
     if isinstance(value, bool):
         msg = f"Model profile field '{field}' must be a number in {path}, got {value!r}"
         raise ModelProfileLoadError(msg, field=field)
     try:
-        return float(value)
+        result = float(value)
     except (TypeError, ValueError, OverflowError) as e:
         msg = f"Model profile field '{field}' must be a number in {path}, got {value!r}"
         raise ModelProfileLoadError(msg, field=field) from e
+    if not math.isfinite(result) or result <= 0:
+        msg = f"Model profile field '{field}' must be a finite positive number in {path}, got {value!r}"
+        raise ModelProfileLoadError(msg, field=field)
+    return result
 
 
 def _coerce_api_style(data: dict[str, object], path: Path) -> ApiStyle:
@@ -199,12 +229,23 @@ def load_profile_from_yaml(path: Path) -> ModelProfile:
     return _parse_profile(path, text)
 
 
-def _parse_profile(path: Path, text: str) -> ModelProfile:
+# AIxCoding catalog: observe parsed model sources in the active rollback view
+def _parse_profile(
+    path: Path, text: str, observe: Callable[[Path, dict[str, Any]], None] | None = None
+) -> ModelProfile:
     try:
         data = read_profile_mapping(text)
     except (yaml.YAMLError, AttributeError, LookupError, TypeError, ValueError) as e:
         raise ModelProfileLoadError(f"Invalid YAML in {path}: {e}") from e
 
+    profile = parse_model_mapping(data, path)
+    if observe is not None:
+        observe(path, data)
+    return profile
+
+
+def parse_model_mapping(data: dict[str, Any], path: Path) -> ModelProfile:
+    """Validate one decoded profile, including a verified bundle entry."""
     if "name" not in data:
         raise ModelProfileLoadError(f"Model profile YAML missing required 'name' field in {path}", field="name")
 
@@ -214,6 +255,16 @@ def _parse_profile(path: Path, text: str) -> ModelProfile:
     for field, value in (("id", profile_id), ("name", data["name"])):
         if not isinstance(value, str) or not value.strip():
             raise ModelProfileLoadError(f"Model profile {field} must be nonempty text in {path}", field=field)
+    if not is_filename_safe_profile_name(profile_id):
+        hint = "name the file <safe-id>.yaml; if an explicit 'id' is set, make it match the filename without '.yaml'"
+        raise ModelProfileLoadError(
+            f"Model profile id {profile_id!r} is not filename-safe in {path}; {hint}",
+            field="id",
+            # Never echo the rejected id: users sometimes paste an endpoint that
+            # carries credentials into 'id', and scan warnings are written to the
+            # log verbatim.  Keep the fixed reason and migration hint only.
+            log_reason=f"Model profile id is not filename-safe; {hint}",
+        )
     # Empty optional connection fields have always selected the client defaults.
     for field in ("base_url", "api_key", "http_headers"):
         if data.get(field) is None:
@@ -255,7 +306,7 @@ def _parse_profile(path: Path, text: str) -> ModelProfile:
             http_connect_timeout=_coerce_float(data, "http_connect_timeout", 10.0, path),
             # AIxCoding stream-stall-timeout: follow the dataclass default instead of a second literal
             http_read_timeout=_coerce_float(data, "http_read_timeout", ModelProfile.http_read_timeout, path),
-            http_max_retries=_coerce_int(data, "http_max_retries", 2, path),
+            http_max_retries=_coerce_int(data, "http_max_retries", 2, path, minimum=0),
             verify_ssl=coerce_bool(data.get("verify_ssl"), default=True),
             bypass_proxy=coerce_bool(data.get("bypass_proxy"), default=False),
             http_headers=data.get("http_headers", ""),
@@ -272,8 +323,24 @@ def _parse_profile(path: Path, text: str) -> ModelProfile:
         raise ModelProfileLoadError(f"Invalid model profile structure in {path}: {e}") from e
 
 
-def scan_profile_dir(directory: Path) -> ProfileDirScan[ModelProfile]:
-    scan = scan_profiles(directory, _parse_profile, ModelProfileLoadError, skip_hidden=False)
+def _scan(
+    directory: Path, *, observe: Callable[[Path, dict[str, Any]], None] | None = None
+) -> ProfileDirScan[ModelProfile]:
+    return scan_profiles(
+        directory, lambda path, text: _parse_profile(path, text, observe), ModelProfileLoadError, skip_hidden=False
+    )
+
+
+def read_profile_dir(directory: Path) -> ProfileDirScan[ModelProfile]:
+    """Read *directory* without reporting on it: for a "why did this miss" re-read."""
+    with silent_profile_read():
+        return _scan(directory)
+
+
+def scan_profile_dir(
+    directory: Path, *, observe: Callable[[Path, dict[str, Any]], None] | None = None
+) -> ProfileDirScan[ModelProfile]:
+    scan = _scan(directory, observe=observe)
     for path, issue in scan.invalid.items():
         logger.warning("Skipping invalid model profile %s: %s", path, issue.reason)
     return scan

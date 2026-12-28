@@ -31,6 +31,7 @@ from chrys.service.approval.policy import ApprovalMode
 from chrys.service.llm.clients import create_client
 from chrys.service.llm.mock import MockResponse
 from chrys.service.state.store import JsonFileStateStore
+from chrys.service.workspaces import paths as workspace_paths
 from chrys.service.workspaces import registry as registry_module
 from chrys.service.workspaces.registry import WorkspaceRegistry
 from tests.app.acp._workspace_fixtures import connected_acp as connected_acp
@@ -459,11 +460,9 @@ async def test_cold_load_validates_the_workspace_primary(
 
     with monkeypatch.context() as patch:
         patch.setattr(workspace_acp, "_session_loaded_settings", delete_after_cwd_validation)
-        loaded = await workspace_acp.load_session(cwd=str(primary), session_id="target", mcp_servers=None)
-
-    assert loaded.session.cwd == str(primary)
-    assert loaded.session.host.engine.workspace.name == "Team"
-    await workspace_acp.close("target")
+        with pytest.raises(AcpSessionError, match="workspace of this session changed"):
+            await workspace_acp.load_session(cwd=str(primary), session_id="target", mcp_servers=None)
+    assert registry.snapshot().workspace_id_for_session("target") is None
     with pytest.raises(AcpSessionError, match="belongs to a different workspace"):
         await workspace_acp.load_session(cwd=str(primary), session_id="target", mcp_servers=None)
 
@@ -1026,7 +1025,7 @@ async def test_workspace_acp_catalog_load_history_and_delete_on_normal_volume(
 
 
 @pytest.mark.parametrize("registered", [False, True])
-async def test_acp_uses_main_location_rules_after_moving_to_unspecified(
+async def test_acp_lists_opens_and_deletes_active_unspecified_session_at_current_location(
     workspace_acp, save_acp_chat, acp_wire, tmp_path, registered
 ):
     _, request = acp_wire
@@ -1041,21 +1040,20 @@ async def test_acp_uses_main_location_rules_after_moving_to_unspecified(
     await workspace_acp.set_workspace("target", str(second))
 
     old_list, _ = await request("session/list", cwd=str(first))
-    (row,) = old_list["result"]["sessions"]
-    assert row["sessionId"] == "target"
-    assert Path(row["cwd"]).samefile(first)
-    assert row["additionalDirectories"] == [str(extra)]
+    assert old_list["result"]["sessions"] == []
     new_list, _ = await request("session/list", cwd=str(second))
-    assert new_list["result"]["sessions"] == []
+    (row,) = new_list["result"]["sessions"]
+    assert row["sessionId"] == "target" and Path(row["cwd"]).samefile(second)
+    assert not row.get("additionalDirectories")
     for method in ("session/load", "_session/history"):
         options = {"mcpServers": []} if method == "session/load" else {}
         refusal, _ = await request(method, cwd=str(first), sessionId="target", **options)
         assert "belongs to cwd" in refusal["error"]["data"]["details"]
-        reply, _ = await request(method, cwd=str(second), sessionId="target", **options)
+        reply, _ = await request(method, cwd=row["cwd"], sessionId="target", **options)
         assert "result" in reply
-    refusal, _ = await request("_session/delete", cwd=str(second), sessionId="target")
-    assert "belongs to a different workspace" in refusal["error"]["data"]["details"]
-    deleted, _ = await request("_session/delete", cwd=str(first), sessionId="target")
+    refusal, _ = await request("_session/delete", cwd=str(first), sessionId="target")
+    assert "belongs to cwd" in refusal["error"]["data"]["details"]
+    deleted, _ = await request("_session/delete", cwd=row["cwd"], sessionId="target")
     assert deleted["result"] == {}
     assert await store.load_session("target") is None
 
@@ -1073,7 +1071,7 @@ async def test_delete_uses_active_primary_after_workspace_alias_retargets(
     retarget_workdir_alias(alias, second)
 
     with pytest.raises(AcpSessionError, match="belongs to cwd"):
-        await workspace_acp.begin_delete_session(cwd=str(second), session_id="target")
+        await workspace_acp.delete_session(cwd=str(second), session_id="target")
     assert not workspace_acp.get("target").closing
     await workspace_acp.delete_session(cwd=str(first), session_id="target")
     assert await store.load_session("target") is None
@@ -1095,10 +1093,6 @@ async def test_acp_same_directory_keeps_definition_until_explicit_reselect(
     assert "result" in reply
     host = workspace_acp.get("target").host
 
-    async def send_workspace(event):
-        await server._handle_chrys_extension_event("target", event)
-
-    await host.event_bus.subscribe(WorkspaceUpdated, send_workspace)
     registry.update(workspace.id, name="Renamed", primary=str(primary), folders=[str(second)])
     same, notices = await request("_session/set_workspace", sessionId="target", primaryCwd=str(primary))
     expected = {"sessionId": "target", "primaryCwd": str(primary), "workingDirs": [str(first)], "referenceFiles": []}
@@ -1109,6 +1103,10 @@ async def test_acp_same_directory_keeps_definition_until_explicit_reselect(
 
     # The ACP protocol exposes set_workspace by directory. An explicit workspace
     # selection arrives through the shared engine command.
+    async def send_workspace(event):
+        await server._handle_chrys_extension_event("target", event)
+
+    await host.event_bus.subscribe(WorkspaceUpdated, send_workspace)
     await select_workspace(host.event_bus, workspace.id)
     assert host.engine.workspace.name == "Renamed"
     assert [directory.path for directory in host.engine.workspace.working_dirs] == [str(second)]
@@ -1208,9 +1206,14 @@ async def test_workspace_acp_round_trip_when_a_reference_is_the_primary(
     (closed,) = listed["result"]["sessions"]
     assert closed.get("additionalDirectories") in (None, [])
     options = {key: closed[key] for key in ("sessionId", "cwd", "additionalDirectories") if key in closed}
-    for _ in range(2):
-        loaded, _ = await request("session/load", **options, mcpServers=[])
-        assert "result" in loaded, loaded
+    loaded, _ = await request("session/load", **options, mcpServers=[])
+    assert "result" in loaded, loaded
+    listed, _ = await request("session/list", cwd=str(primary))
+    (active,) = listed["result"]["sessions"]
+    assert active.get("additionalDirectories") in (None, [])
+    options = {key: active[key] for key in ("sessionId", "cwd", "additionalDirectories") if key in active}
+    loaded, _ = await request("session/load", **options, mcpServers=[])
+    assert "result" in loaded, loaded
 
 
 async def test_acp_shows_a_missing_workspace_reference_at_load(registry, save_acp_chat, connected_acp, tmp_path):
@@ -1581,7 +1584,7 @@ async def test_stop_and_close_do_not_wait_for_a_switch_planning_a_folder_that_ne
     session = await workspace_acp.new_session(cwd=str(primary), mcp_servers=None)
     before = registry.snapshot()
     entered, release = Event(), Event()
-    resolve = engine_workspaces.resolve_workspace_directory
+    resolve = workspace_paths.resolve_workspace_directory
 
     def hung_resolve(path):
         if path == str(reference):
@@ -1589,7 +1592,7 @@ async def test_stop_and_close_do_not_wait_for_a_switch_planning_a_folder_that_ne
             release.wait(ENGINE_TURN_TIMEOUT)
         return resolve(path)
 
-    monkeypatch.setattr(engine_workspaces, "resolve_workspace_directory", hung_resolve)
+    monkeypatch.setattr(workspace_paths, "resolve_workspace_directory", hung_resolve)
     prompt = [acp_schema.TextContentBlock(type="text", text="/workspace switch Target")]
     try:
         async with running_task(server.prompt(prompt, session.session_id)) as pending:
@@ -1837,6 +1840,48 @@ async def test_a_created_workspace_that_cannot_be_entered_says_it_was_saved(
 
     monkeypatch.setattr(workspace_acp, "_set_workspace_locked", fail_to_enter)
     message, _ = await _workspace_slash_reply(request, sid, "/workspace new Team")
-    assert message == "Created workspace “Team”.\n\nWorkspace update failed."
+    assert message == "Created workspace “Team”.\n\nRebuild failed."
     assert [workspace.name for workspace in registry.snapshot().workspaces] == ["Team"]
+    await request("session/close", sessionId=sid)
+
+
+@pytest.mark.parametrize("display", [False, True])
+async def test_workspace_slash_preserves_config_hint_and_original_diagnostic(
+    display, acp_wire, workspace_acp, registry, tmp_path, monkeypatch
+):
+    from chrys.foundation.config.errors import INVALID_SETTING, ConfigError
+    from chrys.foundation.events.types import Error, WorkspaceChange
+    from chrys.foundation.i18n.formatting import format_message
+
+    _, request = acp_wire
+    (primary,) = make_workdirs(tmp_path, "primary")
+    registry.create("Target", str(primary))
+    opened, _ = await request("session/new", cwd=str(primary), mcpServers=[])
+    sid = opened["result"]["sessionId"]
+    engine = workspace_acp.get(sid).host.engine
+    hint = INVALID_SETTING.bind(key="model.profile.active")
+    failure = ConfigError(INVALID_SETTING.bind(key="test"), hint=hint)
+    monkeypatch.setattr(engine.loader, "stage", create_autospec(engine.loader.stage, side_effect=failure))
+    commands, errors = [], []
+
+    async def capture_command(event):
+        commands.append(event)
+        if not display and event.result is not None and event.result.error is not None:
+            event.result.error.display_message = None
+
+    async def capture_error(event):
+        errors.append(event)
+
+    await engine.event_bus.subscribe(WorkspaceChange, capture_command)
+    await engine.event_bus.subscribe(Error, capture_error)
+    text, _ = await _workspace_slash_reply(request, sid, "/workspace switch Target")
+    assert len(commands) == 1
+    result = commands[0].result
+    assert result is not None and result.error is not None
+    assert result.error.display_hint is hint
+    diagnostic = format_message(result.error.display_message) if display else result.error.message
+    assert text == f"{diagnostic} {format_message(hint)}"
+    assert str(failure) in text and text.count(format_message(hint)) == 1
+    assert errors == []
+    assert engine.workspace.primary_cwd == str(primary)
     await request("session/close", sessionId=sid)

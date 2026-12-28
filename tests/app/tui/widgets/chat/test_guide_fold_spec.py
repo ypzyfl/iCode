@@ -382,7 +382,8 @@ async def test_a_visible_preview_shares_the_open_process_guide() -> None:
         assert preview.styles.border_left != base
         await _click_cell(pilot, *cell)
         await wait_for(lambda: process.collapsed, pilot=pilot, description="the preview's outer rail folds the process")
-        assert preview.display and preview.is_provisional
+        assert not preview.display and preview.is_provisional
+        assert process.render().plain.startswith("▸ Replying...")
 
 
 @pytest.mark.parametrize("container", ["live", "block"])
@@ -844,3 +845,43 @@ async def test_hovered_live_title_lights_a_new_member_without_mouse_movement() -
         await panel.add_thinking_delta("r3", "reasoning", "New thought.")
         await _settled(pilot)
         assert panel.query(ThinkingMessage).last().styles.border_left == first.styles.border_left
+
+
+async def test_moving_hover_between_short_guides_marks_and_repaints_the_left_guide_column() -> None:
+    async with ChatPanelApp(thinking_expanded=_on).run_test(size=(100, 30)) as pilot:
+        panel = pilot.app.query_one(ChatPanel)
+        await panel.add_user_message("prompt")
+        await panel.add_thinking_delta("r1", "reasoning", "First thought.")
+        panel.finish_thinking_segment("r1")
+        await panel.add_tool_start("c1", "read_file", KIND_FILESYSTEM_READ)
+        await panel.add_tool_result("c1", "read_file", "ok")
+        await panel.add_thinking_delta("r2", "reasoning", "Second thought.")
+        panel.finish_thinking_segment("r2")
+        row = panel.query_one(LiveProcessRow)
+        await click_when_settled(pilot, row)
+        await _settled(pilot)
+
+        first, second = list(panel.query(ThinkingMessage))
+        group = panel.query_one(ToolGroup)
+        first_gap = _short_line(panel, first)
+        second_gap = _short_line(panel, group)
+        assert first_gap is group and second_gap is second
+
+        first_cell = _short_cell(first_gap)
+        second_cell = _short_cell(second_gap)
+
+        # Marking the short guide dirty must include the guide's own column in widget coordinates.
+        first_gap._dirty_regions.clear()
+        first_gap.set_gap_hover(None)
+        guide_x = first_gap.content_offset.x + first_gap.gap_guide_offset()
+        assert any(region.contains(guide_x, first_gap.content_offset.y) for region in first_gap._dirty_regions)
+
+        await pilot.hover(offset=first_cell)
+        await _settled(pilot)
+        assert first_gap._gap_above_hover_color is not None
+        assert second_gap._gap_above_hover_color is None
+
+        await pilot.hover(offset=second_cell)
+        await _settled(pilot)
+        assert first_gap._gap_above_hover_color is None
+        assert second_gap._gap_above_hover_color is not None

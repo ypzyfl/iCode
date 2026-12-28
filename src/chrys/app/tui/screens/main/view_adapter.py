@@ -21,7 +21,6 @@ from chrys.app.tui.notifications import NotificationEvent
 from chrys.app.tui.screens.main.dialog_controllers import (
     AgentLoadDialogHandle,
     AnswerQuestionDialogResult,
-    ApprovalBypassDecision,
     ApprovalDialogHandle,
     ApprovalTimer,
     ImageCompressionDialogHandle,
@@ -45,6 +44,7 @@ from chrys.app.tui.terminal.widget import Terminal
 from chrys.app.tui.util.diff_comments import DiffComment, DiffDraft
 from chrys.app.tui.util.liveness import composed_live
 from chrys.app.tui.widgets import PromptDraft
+from chrys.app.tui.widgets.btw import BtwPanel
 from chrys.app.tui.widgets.chat.file_snapshot import FileSnapshotKey, FileSnapshotPayload
 from chrys.app.tui.widgets.chat.messages import ERROR_RETRY_ACTION
 from chrys.app.tui.widgets.chat.panel import ChatPanel
@@ -60,6 +60,7 @@ from chrys.app.tui.widgets.chrome.status_bar import (
     STATUS_AGENT_LOAD_FAILED,
     STATUS_INTERACTIVE_MODE,
     STATUS_INTERRUPTED,
+    STATUS_RESUMING,
     STATUS_RETRYING,
     STATUS_RUNNING_TOOL,
     STATUS_SHELL_MODE,
@@ -98,6 +99,7 @@ if TYPE_CHECKING:
     from chrys.app.tui.screens.main.state import MainScreenState
     from chrys.app.tui.util.diff_entries import DiffFileEntry, DiffFocus, DiffLoadResult
     from chrys.app.tui.widgets.chrome.commands import ManPageSpec
+    from chrys.foundation.events.types import CompactionSample
     from chrys.foundation.i18n import MessageRef
     from chrys.foundation.models.background_tasks import BackgroundTaskView
     from chrys.foundation.models.hook_executions import HookExecutionView
@@ -314,7 +316,8 @@ class MainScreenViewAdapter:
         input_bar.retry_mode = enabled
 
     def set_input_retry_mode(self, value: bool) -> None:
-        self._screen.query_one(InputBar).retry_mode = value
+        with contextlib.suppress(NoMatches):
+            self._screen.query_one(InputBar).retry_mode = value
 
     def set_input_retry(self, label: InputLabel, value: bool = True) -> None:
         self.set_retry_mode(value, label=label)
@@ -348,6 +351,11 @@ class MainScreenViewAdapter:
     def capture_settled_status(self) -> None:
         self._screen.query_one(ChatPanel).capture_settled_status()
 
+    async def start_resume_status(self) -> None:
+        # Paint the status while an earlier transcript update can still hold the lock.
+        self.start_run_status(STATUS_RESUMING.bind())
+        await self._screen.query_one(ChatPanel).resume_stopped_activity()
+
     async def clear_settled_status(self) -> None:
         await self._screen.query_one(ChatPanel).clear_settled_status()
 
@@ -359,7 +367,10 @@ class MainScreenViewAdapter:
 
     def set_retry_pending(self, pending: bool) -> None:
         self._screen.query_one(InputBar).retry_pending = pending
-        self._screen.query_one(ChatPanel).set_trailing_status_action_disabled(pending)
+        panel = self._screen.query_one(ChatPanel)
+        panel.set_trailing_status_action_disabled(pending or self._state.transition_busy)
+        panel.set_retry_admission_status(STATUS_RESUMING.bind() if pending else None)
+        self._screen.query_one(StatusBar).set_retry_admission_waiting(pending)
 
     def clear_ask_user_inline_prompts(self) -> None:
         self._screen.query_one(ChatPanel).clear_ask_user_inline_prompts()
@@ -374,10 +385,17 @@ class MainScreenViewAdapter:
         if input_bar.locked and input_bar.injection_phase:
             input_bar.injection_phase = "steering" if steering else "queued"
 
+    @property
+    def is_mounted(self) -> bool:
+        return self._screen.is_mounted
+
     def unlock_input_keep_if_locked(self) -> None:
-        input_bar = self._screen.query_one(InputBar)
-        if input_bar.locked:
-            input_bar.unlock_and_keep()
+        if not self._screen.is_mounted:
+            return
+        with contextlib.suppress(NoMatches):
+            input_bar = self._screen.query_one(InputBar)
+            if input_bar.locked:
+                input_bar.unlock_and_keep()
 
     def flash_interrupted(self) -> None:
         self._screen.query_one(StatusBar).flash(STATUS_INTERRUPTED.bind(), caution=True)
@@ -403,10 +421,13 @@ class MainScreenViewAdapter:
 
     def set_tool_info(self, trail: StatusTrail) -> None:
         self._runtime_trail = trail
-        self._screen.query_one(StatusBar).set_tool_info(with_background_count(trail, self._background_running))
+        with contextlib.suppress(NoMatches):
+            self._screen.query_one(StatusBar).set_tool_info(with_background_count(trail, self._background_running))
 
-    def show_status(self, text: StatusMessage) -> None:
-        self._screen.query_one(StatusBar).show(text)
+    def show_status(self, text: StatusMessage, *, unless_resuming: bool = False) -> None:
+        status_bar = self._screen.query_one(StatusBar)
+        if not unless_resuming or not status_bar.resuming:
+            status_bar.show(text)
 
     # AIxCoding queue-progress: TUI render
     def show_queue_status(self, position: int, queue_size: int = 0) -> None:
@@ -486,7 +507,8 @@ class MainScreenViewAdapter:
         self._screen.query_one(ChatPanel).set_tool_kinds(tool_kinds)
 
     async def clear_chat(self) -> None:
-        await self._screen.query_one(ChatPanel).clear()
+        with contextlib.suppress(NoMatches):
+            await self._screen.query_one(ChatPanel).clear()
 
     def set_chat_workspace_cwd(self, cwd: str) -> None:
         self._screen.chat_workspace_cwd = cwd
@@ -496,11 +518,13 @@ class MainScreenViewAdapter:
         self._screen.query_one(ChatPanel).update_welcome(profile=profile, cwd=cwd)
 
     def set_chat_session_id(self, session_id: str) -> None:
-        dashboard = self._screen.query_one(TrajectoryDashboard)
-        if dashboard.foreground and session_id != self._screen.chat_session_id:
-            self.hide_trajectory_dashboard()
+        with contextlib.suppress(NoMatches):
+            dashboard = self._screen.query_one(TrajectoryDashboard)
+            if dashboard.foreground and session_id != self._screen.chat_session_id:
+                self.hide_trajectory_dashboard()
         self._screen.chat_session_id = session_id
-        self._screen.query_one(ChatPanel).set_session_id(session_id)
+        with contextlib.suppress(NoMatches):
+            self._screen.query_one(ChatPanel).set_session_id(session_id)
 
     def set_session_title_state(
         self,
@@ -531,10 +555,12 @@ class MainScreenViewAdapter:
         self._screen.todo_state = TodoListState()
 
     def set_hook_executions(self, executions: tuple[HookExecutionView, ...]) -> None:
-        self._screen.query_one(HookIndicator).set_executions(executions)
+        with contextlib.suppress(NoMatches):
+            self._screen.query_one(HookIndicator).set_executions(executions)
 
     def hook_runs_changed(self) -> None:
-        self._screen.query_one(SidebarPanel).hooks_panel.runs_changed()
+        with contextlib.suppress(NoMatches):
+            self._screen.query_one(SidebarPanel).hooks_panel.runs_changed()
 
     def set_background_tasks(self, tasks: tuple[BackgroundTaskView, ...]) -> None:
         self._screen.background_tasks_state = tasks
@@ -550,9 +576,10 @@ class MainScreenViewAdapter:
         self._screen.query_one(StatusBar).set_profile(profile, description=description)
 
     def set_input_clipboard_dir(self, session_id: str | None) -> None:
-        self._screen.query_one(InputBar).set_clipboard_image_dir(
-            clipboard_image_dir_for_session(self._state_store, session_id)
-        )
+        with contextlib.suppress(NoMatches):
+            self._screen.query_one(InputBar).set_clipboard_image_dir(
+                clipboard_image_dir_for_session(self._state_store, session_id)
+            )
 
     def set_input_paste_cwd(self, cwd: str) -> None:
         self._screen.query_one(InputBar).set_paste_cwd(cwd)
@@ -938,10 +965,16 @@ class MainScreenViewAdapter:
         await self._screen.query_one(ChatPanel).add_error(message, action_label=action_label)
 
     async def add_error_notice(self, message: str, *, action_label: MessageRef | str | None = None) -> None:
-        await self._screen.query_one(ChatPanel).add_error_notice(message, action_label=action_label)
+        if not self._screen.is_mounted:
+            return
+        with contextlib.suppress(NoMatches):
+            await self._screen.query_one(ChatPanel).add_error_notice(message, action_label=action_label)
 
     async def add_system(self, text: str, *, key: str | None = None) -> None:
-        await self._screen.query_one(ChatPanel).add_system(text, key=key)
+        if not self._screen.is_mounted:
+            return
+        with contextlib.suppress(NoMatches):
+            await self._screen.query_one(ChatPanel).add_system(text, key=key)
 
     async def update_system(self, key: str, text: str) -> None:
         await self._screen.query_one(ChatPanel).update_system(key, text)
@@ -1129,6 +1162,9 @@ class MainScreenViewAdapter:
 
     async def add_compaction_start(self, compaction_id: str) -> None:
         await self._screen.query_one(ChatPanel).add_compaction_start(compaction_id)
+
+    def update_compaction(self, compaction_id: str, sample: CompactionSample, invocation_id: str | None) -> None:
+        self._screen.query_one(ChatPanel).update_compaction(compaction_id, sample, invocation_id)
 
     def complete_compaction(
         self,
@@ -1395,23 +1431,13 @@ class MainScreenViewAdapter:
             event.tool_kind,
             event.args,
             workspace_cwd=event.workspace_cwd,
+            file_referent=event.file_referent,
         )
 
-    def approval_body_bypass(self, body: object | None) -> ApprovalBypassDecision | None:
+    def approval_body_no_preview(self, body: object | None) -> str:
         from chrys.app.tui.screens.dialogs.approval import ApprovalBody
 
-        if body is None:
-            return None
-        if not isinstance(body, ApprovalBody):
-            return None
-        bypass = body.bypass
-        if bypass is None:
-            return None
-        return ApprovalBypassDecision(
-            approved=bypass.approved,
-            reason=bypass.reason,
-            debug_reason=bypass.debug_reason,
-        )
+        return body.no_preview if isinstance(body, ApprovalBody) else ""
 
     def show_approval_dialog(
         self,
@@ -1424,11 +1450,14 @@ class MainScreenViewAdapter:
         from chrys.app.tui.screens.dialogs.approval import ApprovalBody, ApprovalDialog
 
         body = approval_body if isinstance(approval_body, ApprovalBody) else None
+        args = event.args
+        if event.file_referent is not None:
+            args = {**args, "symlink_referent": event.file_referent}
         dialog = ApprovalDialog(
             caller_name=event.caller_name,
             tool_name=event.tool_name,
             tool_kind=event.tool_kind,
-            args=event.args,
+            args=args,
             judging=event.judging,
             approval_body=body,
             presentation_kind=event.presentation_kind,
@@ -1563,6 +1592,12 @@ class MainScreenViewAdapter:
                 input_bar.focus_input(cursor_at_end=True)
             else:
                 input_bar.focus_input()
+
+    def focus_side_question_composer(self) -> bool:
+        """Hand the keyboard to the open side question's composer; False when it cannot take it."""
+        with contextlib.suppress(Exception):
+            return self._screen.query_one(BtwPanel).focus_composer()
+        return False
 
     # -------------------------------------------------------------- #
     # Suggestions
@@ -1706,8 +1741,8 @@ class MainScreenViewAdapter:
     def expand_prompt_in_input(self, draft: ChatDraft) -> None:
         self._screen.query_one(InputBar).expand_prompt(draft)
 
-    def submit_input(self) -> None:
-        self._screen.query_one(InputBar).submit_input()
+    def submit_from_input(self) -> None:
+        self._screen.query_one(InputBar).submit_from_input()
 
     # -------------------------------------------------------------- #
     # Shell mode, focus, and paste
@@ -1819,7 +1854,7 @@ class MainScreenViewAdapter:
             if self._state.shell.active or self._state.shell.fullscreen_terminal:
                 return
             with contextlib.suppress(Exception):
-                self._screen.query_one(InputBar).focus_input()
+                self._screen.query_one(InputBar).focus_input_if_unfocused()
 
         pushed = _push_screen_untyped(self._screen.app, dialog, _restore_input_focus)
         if inspect.isawaitable(pushed):

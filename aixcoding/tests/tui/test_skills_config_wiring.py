@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from aixcoding.tests.tui.conftest import wait_until
@@ -65,6 +66,7 @@ def _callbacks() -> RuntimeConfigCallbacks:
         notification_service=_make_object,
         settings_coordinator=_make_object,
         user_picked=lambda: None,
+        pick_model=AsyncMock(),
     )
 
 

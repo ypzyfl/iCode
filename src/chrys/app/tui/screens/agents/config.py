@@ -27,11 +27,12 @@ from chrys.app.tui.binding_display import CANCEL_BINDING, localized_binding
 from chrys.app.tui.i18n import render_str, widget_locale_controller, widget_localizer
 from chrys.app.tui.screens.agents.agent_draft_store import AgentDraftStore, mcp_draft_errors_by_server
 from chrys.app.tui.screens.agents.prompt_editor import CLONE_AND_EDIT, LOCKED_MESSAGE, LOCKED_TITLE, PromptTextArea
-from chrys.app.tui.screens.agents.validation_messages import FIX_VALIDATION_ERRORS
+from chrys.app.tui.screens.agents.validation_messages import AGENT_SETTINGS_TITLE, FIX_VALIDATION_ERRORS
 from chrys.app.tui.screens.dialogs.base import BaseDialog
 from chrys.app.tui.widgets import Checkbox
 from chrys.app.tui.widgets import EnhancedInput as Input
 from chrys.app.tui.widgets.config_card import CardListChanged
+from chrys.app.tui.widgets.tab_overflow import OverflowTabbedContent
 from chrys.foundation.branding import APP_DISPLAY_NAME
 from chrys.foundation.i18n import DisplayBlock, MessageDef, MessageRef, msg
 
@@ -88,7 +89,6 @@ _PANELS_READ_ERROR = msg(
 )
 
 _AGENT_TITLE = msg("tui.agent_config.title.agent", fallback="Agent")
-_AGENT_SETTINGS_TITLE = msg("tui.agent_config.title.settings", fallback="Agent Settings")
 _VALIDATION_ERROR_TITLE = msg("tui.agent_config.title.validation_error", fallback="Validation Error")
 _SAVE_ERROR_TITLE = msg("tui.agent_config.title.save_error", fallback="Save Error")
 _LAST_AGENT = msg(
@@ -178,6 +178,8 @@ class AgentsConfigScreen(BaseDialog[str]):
     """
 
     CSS_PATH = "config.tcss"
+    # Below this width the full-size footer buttons no longer fit the dialog.
+    HORIZONTAL_BREAKPOINTS: list[tuple[int, str]] | None = [(0, "-narrow"), (69, "-regular")]  # noqa: RUF012 - Textual declares the base as an instance attribute.
     _HYDRATION_RETRY_SECONDS: ClassVar[float] = 0.02
     _HYDRATION_MAX_ATTEMPTS: ClassVar[int] = 25
     _TAB_IDS: ClassVar[tuple[str, ...]] = (
@@ -286,7 +288,7 @@ class AgentsConfigScreen(BaseDialog[str]):
                     yield OptionList(id="ac-list")
 
                 # Right panel
-                with Vertical(id="ac-right"), TabbedContent(initial=self._initial_tab, id="ac-tabs"):
+                with Vertical(id="ac-right"), OverflowTabbedContent(initial=self._initial_tab, id="ac-tabs"):
                     with TabPane(render_str(localizer, _TAB_BASIC.bind()), id="basic"):
                         pass
                     with TabPane(render_str(localizer, _TAB_INSTRUCTIONS.bind()), id="instructions"):
@@ -367,7 +369,7 @@ class AgentsConfigScreen(BaseDialog[str]):
         """Seed modal-local drafts from the current registry state."""
         self._drafts.clear()
         self._mcp_card_folds.clear()
-        profiles = self._registry.list_profiles(include_sub_agent_only=True)
+        profiles = self._registry.list_profiles(include_sub_agent_only=True, include_managed=False)
         for profile in profiles:
             key = self._existing_draft_key(profile.name)
             original = copy.deepcopy(profile)
@@ -726,7 +728,7 @@ class AgentsConfigScreen(BaseDialog[str]):
                 add(draft.original_profile)
         for draft in visible_drafts:
             add(draft.profile)
-        for profile in self._registry.list_profiles(include_sub_agent_only=True):
+        for profile in self._registry.list_profiles(include_sub_agent_only=True, include_managed=False):
             if profile.name in represented_originals:
                 continue
             add(profile)
@@ -899,6 +901,7 @@ class AgentsConfigScreen(BaseDialog[str]):
             "mem-add-folder",
             "sk-add-btn",
             "mcp-add-btn",
+            "mcp-import-btn",
             "acp-add-arg",
             "acp-add-env",
             "acp-add-option",
@@ -1129,7 +1132,7 @@ class AgentsConfigScreen(BaseDialog[str]):
 
     @staticmethod
     def _is_config_mutation_button(button_id: str) -> bool:
-        # MCP add/delete presses may only open a dialog; CardListChanged marks
+        # MCP add/delete/import presses may only open a dialog; CardListChanged marks
         # the draft dirty once an actual insertion or confirmed deletion lands.
         if button_id in {
             "sa-add-btn",
@@ -1223,7 +1226,9 @@ class AgentsConfigScreen(BaseDialog[str]):
     def _next_profile_id(self) -> str:
         """Generate a fresh agent profile id."""
         existing_ids = {
-            profile.id for profile in self._registry.list_profiles(include_sub_agent_only=True) if profile.id
+            profile.id
+            for profile in self._registry.list_profiles(include_sub_agent_only=True, include_managed=False)
+            if profile.id
         }
         existing_ids.update(draft.profile.id for draft in self._drafts.values() if draft.profile.id)
         while True:
@@ -1417,7 +1422,7 @@ class AgentsConfigScreen(BaseDialog[str]):
         represented_originals = {
             other.original_name for other in self._visible_drafts() if other.original_name is not None
         }
-        for profile in self._registry.list_profiles(include_sub_agent_only=True):
+        for profile in self._registry.list_profiles(include_sub_agent_only=True, include_managed=False):
             if profile.name in represented_originals:
                 continue
             add_if_referencing(profile.name, profile.display_name, profile.sub_agents.agents)
@@ -1429,7 +1434,7 @@ class AgentsConfigScreen(BaseDialog[str]):
             return [d.profile for d in self._visible_drafts() if d.key != draft.key]
         return [
             profile
-            for profile in self._registry.list_profiles(include_sub_agent_only=True)
+            for profile in self._registry.list_profiles(include_sub_agent_only=True, include_managed=False)
             if profile.name != draft.original_name
         ]
 
@@ -1447,7 +1452,9 @@ class AgentsConfigScreen(BaseDialog[str]):
 
         if draft.original_name is not None:
             if draft.original_name == old_active_name:
-                remaining_main = [p for p in self._registry.list_profiles() if p.name != draft.original_name]
+                remaining_main = [
+                    p for p in self._registry.list_profiles(include_managed=False) if p.name != draft.original_name
+                ]
                 if not remaining_main:
                     self.notify(
                         self._render_toast(_LAST_MAIN_AGENT.bind()),
@@ -1480,7 +1487,7 @@ class AgentsConfigScreen(BaseDialog[str]):
             self._load_profile(next_key)
         self.notify(
             self._render_toast((_AGENT_DELETED if draft.original_name is not None else _AGENT_REMOVED).bind()),
-            title=self._render_toast(_AGENT_SETTINGS_TITLE.bind()),
+            title=self._render_toast(AGENT_SETTINGS_TITLE.bind()),
             severity="information",
             timeout=3,
             markup=False,
@@ -1562,7 +1569,7 @@ class AgentsConfigScreen(BaseDialog[str]):
             return
         self.notify(
             self._render_toast(_AGENT_PROFILE_SAVED.bind()),
-            title=self._render_toast(_AGENT_SETTINGS_TITLE.bind()),
+            title=self._render_toast(AGENT_SETTINGS_TITLE.bind()),
             severity="information",
             timeout=3,
             markup=False,
@@ -1774,7 +1781,7 @@ class AgentsConfigScreen(BaseDialog[str]):
             draft.original_name for draft in self._visible_drafts() if draft.original_name is not None
         }
         retargeted_profiles: list[AgentProfile] = []
-        for profile in self._registry.list_profiles(include_sub_agent_only=True):
+        for profile in self._registry.list_profiles(include_sub_agent_only=True, include_managed=False):
             if profile.name in represented_originals:
                 continue
             updated = copy.deepcopy(profile)
@@ -2073,7 +2080,7 @@ class AgentsConfigScreen(BaseDialog[str]):
         # overrides a rename that would otherwise re-target the retired name.
         active = self._registry.get(self._active_profile_name)
         if active is not None and active.sub_agent_only:
-            remaining_main = [p for p in self._registry.list_profiles() if p.name != active.name]
+            remaining_main = [p for p in self._registry.list_profiles(include_managed=False) if p.name != active.name]
             if remaining_main:
                 promoted = remaining_main[0]
                 self._active_profile_name = promoted.name

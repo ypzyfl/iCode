@@ -26,7 +26,7 @@ from textual import on
 from textual.await_complete import AwaitComplete
 from textual.containers import Horizontal, Vertical, VerticalGroup
 from textual.message import Message
-from textual.widgets import Button, DirectoryTree, OptionList, Static, TabbedContent, TabPane
+from textual.widgets import Button, DirectoryTree, OptionList, Static, TabPane
 from textual.widgets._directory_tree import DirEntry
 from textual.widgets.option_list import Option
 from textual.widgets.tree import UnknownNodeID
@@ -37,6 +37,7 @@ from chrys.app.tui.i18n import render_str, widget_localizer
 from chrys.app.tui.screens.dialogs.base import BaseDialog
 from chrys.app.tui.screens.dialogs.new_folder import NewFolderDialog
 from chrys.app.tui.support.path_shortcuts import get_default_favorites
+from chrys.app.tui.widgets.tab_overflow import OverflowTabbedContent
 from chrys.foundation.i18n import MessageRef, msg
 from chrys.foundation.platform import safe_getcwd
 from chrys.foundation.util.abandonable import run_abandonable
@@ -430,8 +431,9 @@ class FilePicker(BaseDialog[str | None]):
         localized_binding("escape", "dismiss_dialog", CLOSE_BINDING, show=False, priority=True),
     ]
 
-    # Below this width, full-size buttons leave the path bar almost no room.
-    HORIZONTAL_BREAKPOINTS: list[tuple[int, str]] | None = [(0, "-narrow"), (100, "-regular")]  # noqa: RUF012 - Textual declares the base as an instance attribute.
+    # Below 100, full-size buttons leave the path bar almost no room; below its
+    # minimum width, the dialog takes the whole screen.
+    HORIZONTAL_BREAKPOINTS: list[tuple[int, str]] | None = [(0, "-tiny"), (55, "-narrow"), (100, "-regular")]  # noqa: RUF012 - Textual declares the base as an instance attribute.
 
     CSS_PATH = "file_picker.tcss"
 
@@ -469,30 +471,22 @@ class FilePicker(BaseDialog[str | None]):
 
     def compose(self) -> ComposeResult:
         favorites, drives = ([], []) if self._workspace_folder else (get_default_favorites(), _get_drives())
-        tree_type = _WorkspaceFolderTree if self._workspace_folder else _FilteredDirectoryTree
         localizer = widget_localizer(self)
 
         with VerticalGroup(id="fsd-container") as container:
             title = self._title if isinstance(self._title, str) else render_str(localizer, self._title)
             container.border_title = Text(title)
-            with Horizontal(id="fsd-body"):
-                with Vertical(id="fsd-sidebar"), TabbedContent(id="fsd-tabs"):
-                    with TabPane(render_str(localizer, _FAVORITES.bind()), id="fsd-tab-fav"):
-                        yield OptionList(
-                            *[Option(Text(label), id=path) for label, path in favorites],
-                            id="fsd-favorites",
-                        )
-                    with TabPane(render_str(localizer, _DRIVES.bind()), id="fsd-tab-drv"):
-                        yield OptionList(
-                            *[Option(Text(label), id=path) for label, path in drives],
-                            id="fsd-drives",
-                        )
-                yield tree_type(
-                    self._initial_path,
-                    folder_only=self._mode == FilePickerMode.FOLDER,
-                    extensions=self._extensions if self._mode == FilePickerMode.FILE else None,
-                    id="fsd-tree",
-                )
+            with Horizontal(id="fsd-body"), Vertical(id="fsd-sidebar"), OverflowTabbedContent(id="fsd-tabs"):
+                with TabPane(render_str(localizer, _FAVORITES.bind()), id="fsd-tab-fav"):
+                    yield OptionList(
+                        *[Option(Text(label), id=path) for label, path in favorites],
+                        id="fsd-favorites",
+                    )
+                with TabPane(render_str(localizer, _DRIVES.bind()), id="fsd-tab-drv"):
+                    yield OptionList(
+                        *[Option(Text(label), id=path) for label, path in drives],
+                        id="fsd-drives",
+                    )
             with Horizontal(id="fsd-buttons"):
                 yield Static("", id="fsd-path-bar")
                 if self._mode == FilePickerMode.FOLDER:
@@ -514,7 +508,19 @@ class FilePicker(BaseDialog[str | None]):
     async def on_mount(self) -> None:
         if not self._composed_live:
             return
-        self.query_one("#fsd-tree", _FilteredDirectoryTree).focus()
+        # DirectoryTree creates its async path watcher in __init__. Only
+        # construct it when the picker is live and can dispatch that watcher.
+        tree_type = _WorkspaceFolderTree if self._workspace_folder else _FilteredDirectoryTree
+        tree = tree_type(
+            self._initial_path,
+            folder_only=self._mode == FilePickerMode.FOLDER,
+            extensions=self._extensions if self._mode == FilePickerMode.FILE else None,
+            id="fsd-tree",
+        )
+        await self.query_one("#fsd-body", Horizontal).mount(tree)
+        if not self._composed_live:
+            return
+        tree.focus()
         if self._workspace_folder:
             self.run_worker(self._load_quick_access("#fsd-favorites", get_default_favorites), exit_on_error=False)
             self.run_worker(self._load_quick_access("#fsd-drives", _get_drives), exit_on_error=False)
