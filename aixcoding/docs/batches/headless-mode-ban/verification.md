@@ -19,7 +19,7 @@ uv run ruff format --check src/chrys/app/aixcoding/startup/command_guard.py scri
 uv run pytest tests/app/cli/test_app.py aixcoding/tests/headless_mode -q -p no:cacheprovider
 ```
 
-结果：`97 passed in 15.08s`。
+结果：`105 passed in 13.58s`（含 `test_wheel_probe_contract.py` 用假 runner 直接调用 `probe_disabled_headless` 的通过路径与异常路径）。评审描述的「Windows + 父进程 `PYTHONUTF8=1`」解码失败场景在本机（macOS）无法复现，未实测，仅由 `stderr is None` 的单元用例覆盖。
 
 命令：
 

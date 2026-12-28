@@ -26,7 +26,7 @@ ADR 判定 checklist（出 ADR 的门槛，任一"是"；粒度是决策不是�
 -->
 
 - 责任人：施利利
-- 状态：已确认
+- 状态：被取代（被 ADR-headless-mode-ban--startup-command-gate-r2 取代）
 - 确认日期：2026-12-28
 - 确认意见：
 
@@ -45,10 +45,10 @@ ADR 判定 checklist（出 ADR 的门槛，任一"是"；粒度是决策不是�
 在定制启动入口 `aixcoding_startup()` 最前面（`_TASKS` 循环之前）调用命令守卫 `enforce_command_guard(sys.argv[1:])`，按以下白名单/黑名单禁用：
 
 - 拒绝：`argv[0] == "run"`；`argv[0] in {"workflow", "workflows"}` 且 `argv[1] == "run"`；`argv[0] == "rsi"` 且 `argv[1] in {"eval", "optimize"}`；
-- 命中时向 stderr 输出中文提示 `无头模式已禁用。` 并以 `SystemExit(2)` 退出；
+- 命中时向 stderr 输出中文提示（含“无头模式已禁用”与可用入口引导）并以 `SystemExit(2)` 退出；
 - 其它参数（含空、`--help`/`--version`、未知子命令、`__tui_subprocess__`、`acp`、`serve`、所有保留命令）原样通过；
 - 守卫逻辑全部落在新定制文件 `src/chrys/app/aixcoding/startup/command_guard.py`，不修改上游产品代码；`src/chrys/app/aixcoding/startup/__init__.py` 仅新增一处调用；
-- 上游适配（`tests/app/cli/test_app.py` 的 `run` 分发用例改为断言拒绝；`scripts/check_wheel.py` 改用禁用拒绝契约探测替代 `run --help` 帮助检查）作为 R2 条目随本批次 design 签认批准，并加 R3 marker；
+- 唯一上游测试适配（`tests/app/cli/test_app.py` 的 `run` 分发用例改为断言拒绝）作为 R2 条目随本批次 design 签认批准，并加 R3 marker；
 - 不修改上游 parser/帮助文案；不新增运行时可配置开关。
 
 ## 理由

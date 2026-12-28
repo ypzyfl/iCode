@@ -23,7 +23,7 @@
 | `serve` 不被拦截 | `test_command_guard.py`；`tests/app/cli/test_app.py` 现有 serve 分发用例；手工/子进程验收（verification.md：`serve --help` 退出码 0；`serve` 浏览器端到端需人工、未自动化） | 单元 + 回归 + 手工 |
 | `acp` 无 TTY 正常 initialize、不受守卫影响 | `aixcoding/tests/acp/` 现有测试；`tests/app/acp/test_stdio.py`；手工/子进程 ACP initialize 管道握手（verification.md：PASS） | 行为锚定/回归 + 手工 |
 | 无终端 TUI 维持现状 | 无新增拦截测试；守卫 allow 矩阵覆盖默认 TUI 与 `__tui_subprocess__`；无终端 TUI 不改造，仅现状观察 | 单元 + 手工观察 |
-| wheel 安装后被禁命令拒绝契约 | 定制契约测试 `aixcoding/tests/headless_mode/test_wheel_probe_contract.py`；打包验证 `scripts/check_wheel.py`（退出码 2 / stdout 空 / stderr 提示） | 契约 + 打包 |
+| wheel 安装后被禁命令拒绝契约 | 定制契约测试 `aixcoding/tests/headless_mode/test_wheel_probe_contract.py`（用假 runner 直接调用 `probe_disabled_headless`：正常拒绝、检查型 runner 抛出的非 0 退出、反斜杠转义的提示均通过；错误退出码、stdout 非空、缺提示、输出无法解码均 `SystemExit`）；打包验证 `scripts/check_wheel.py`（退出码 2 / stdout 空 / stderr 提示） | 契约 + 打包 |
 | 上游产品代码零改动 / 仅批准适配改动（测试 + `scripts/check_wheel.py`） | `git diff` 核对 R2 表；`uv run python aixcoding/tools/gen_customizations.py --strict`；`check_docs.py` | 检查 |
 | 新增测试全绿、既有回归通过 | `uv run pytest aixcoding/tests/headless_mode -n0`；`uv run pytest tests/app/cli -n0`；`uv run pytest aixcoding/tests -m "not integration and not gc_calibration"` | 全量回归 |
 

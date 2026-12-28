@@ -127,7 +127,7 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 - ③ 约束未来工作模式，后来者会问“为什么 fork 禁用了无头命令、如何恢复、为何改上游测试”——**是**；
 - ④ 依赖上游非公开接口或行为（依赖 C004 启动挂接的调用顺序与 `sys.argv` 分发字面匹配）——**是**。
 
-触发 ADR → 全局池 ADR：`aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate.md`（责任人已签认，2026-12-28）。
+触发 ADR → 全局池 ADR：`aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate.md`（责任人已签认，2026-12-28）。落地后决策有两处实质变更（拒绝提示改为固定短句；上游适配范围新增 `scripts/check_wheel.py`），按 DEVELOPMENT.md「决策更新的处理」由 `aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate-r2.md` 取代，旧 ADR 正文不动、状态改为被取代。
 
 ## 验证方式
 

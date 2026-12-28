@@ -41,6 +41,13 @@ def probe_disabled_headless(
         except subprocess.CalledProcessError as exc:
             # The runner checks exit codes; a refusal is the expected non-zero exit.
             refused = exc
+        if refused.stdout is None or refused.stderr is None:
+            # The runner decoded the output with another encoding than the command wrote
+            # (a UTF-8-mode parent, a system-codepage child); the real refusal is unknown.
+            sys.exit(
+                f"{shown} output could not be decoded (the checker and the command used different encodings); "
+                "rerun without PYTHONUTF8/PYTHONIOENCODING, or with both sides on one encoding"
+            )
         if refused.returncode != 2:
             sys.exit(f"{shown} exited {refused.returncode}, expected 2")
         if refused.stdout:
