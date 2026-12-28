@@ -388,3 +388,93 @@ worksteal 和默认临时目录对照 MERGE_HEAD 的临时归档和当前工作�
 经 normcase 比较一致的来源，即使没有同 ID 竞争者也会被识别。单来源时没有其他候选可被替换。
 catalog.py 的 _is_server_synced 和 _server_owned_names 仍直接调用 _probe_server_marker
 检查磁盘归属，后者还需区分探测失败。保留该函数，回滚预览继续使用加载器解析的视图。
+
+## 2026-12-28 · PR #201 第二轮同行评审后复测
+
+本节更新前文按当时状态记录的待办。复测开始时工作区干净，HEAD 为
+`2d650bfbe40bad733cbbad85c5e7d16524dffd7b`。合入方向为
+`main_aixcoding_cli_upgrade_0.41.0` → `main_aixcoding_cli`，第二父提交
+`f93ddc2d` 与目标分支头一致。以下本地复测使用 Windows 系统临时目录。
+各组独立统计，未重跑全量或把定向测试计作 Smart Test。
+
+### B12 合并后复测
+
+| 检查范围 | 实测结果 |
+| --- | --- |
+| F2 目录、引用目录信任、配置回调，F4 模型编辑，超时和重试，B9 至 B11 目录归属、快照发布和回滚视图，翻译 ID | 440 通过，23.04 秒。含补齐 pick_model 后的 F2 接线测试。下列命令为整组统计 |
+| tests/architecture | 1,400 通过，3 跳过，92.39 秒，退出码 0 |
+| i18n | pytest 结束后单独执行 scripts/i18n.py check，退出码 0。另核对 POT 与中文 PO 各 3,209 个有效消息，模糊项 0 |
+| gen_customizations.py --strict | 32 份设计，183 条登记，270 个标记，31 个退役 ID，0 警告 |
+| R2、R3 相对正式版 03f6e411 | 127 个上游路径均获登记。R2 提示历史表格含非路径单元格，已忽略，退出码 0。R3 检查 124 个路径，另 3 个登记豁免，通过 |
+| 导入边界 | 扫描 1,514 个文件，通过 |
+
+复测命令在仓库根目录执行。前两条 pytest 使用独立进程，翻译检查与 pytest 分开执行。
+
+```powershell
+uv run --no-sync --no-cache python -B -m pytest -n4 -q --tb=short -m 'not integration and not gc_calibration' `
+  aixcoding/tests/skills/test_skill_root_entries.py `
+  aixcoding/tests/tui/test_skills_config_wiring.py `
+  aixcoding/tests/tui/test_skills_config_panel.py `
+  aixcoding/tests/stream_stall/test_default_timeout.py `
+  aixcoding/tests/catalog/test_delete_ownership.py `
+  aixcoding/tests/catalog/test_catalog_sync.py `
+  tests/service/profiles/models/test_loader.py `
+  tests/app/tui/screens/test_model_config.py `
+  tests/app/tui/screens/test_skills_config.py `
+  tests/app/tui/screens/test_skills_panel_relative.py `
+  tests/foundation/i18n/test_catalog_oracle.py `
+  tests/app/tui/screens/main/test_config_actions.py
+uv run --no-sync --no-cache python -B -m pytest -n4 -q --tb=short -m 'not integration and not gc_calibration' tests/architecture
+uv run --no-sync --no-cache python -B scripts/i18n.py check
+uv run --no-sync --no-cache python -B aixcoding/tools/gen_customizations.py --strict
+uv run --no-sync --no-cache python -B aixcoding/tools/check_r2_diff.py --base 03f6e411
+uv run --no-sync --no-cache python -B aixcoding/tools/check_r3_markers.py --base 03f6e411
+uv run --no-sync --no-cache python -B aixcoding/tools/check_import_boundaries.py
+```
+
+### 交互验证边界
+
+以下均为隔离配置下的自动化操作。使用临时模型、虚拟凭据和本机回环 HTTP 端点，
+未使用真实账号，未代替 test-plan.md 的人工验收。
+
+| 项目 | 已观察到的行为 | 仍需人工核对 |
+| --- | --- | --- |
+| 登录及入口 | Textual Pilot 看到 AIxCoding v0.41.0 标题、未登录徽标。/login 打开登录框，/plugins 打开提示，未登录时 /logout 返回主屏 | 测试账号实际授权、退出及重新启动后的登录状态 |
+| 模型 | 插件、带服务端标记的模型及用户模型在加载和刷新后共同显示。F4 仅列出其中的用户模型。新建、编辑、删除后在同进程重新启动应用，核实保存和删除结果 | 实际账号下的模型切换、刷新和独立进程重启 |
+| 日志、手册和沙箱 | F6 有 aixcoding 页签，F8 显示定制指南。Windows 的 sandbox status 报告进程沙箱不受支持。使用 --sandbox --sandbox-on-unavailable=refuse 启动时退出码 1，提示 no sandbox backend for win32 | 人工核对界面及支持进程沙箱的平台上成功启用的状态 |
+| 排队和取消 | Pilot 提交消息后显示排队约 2 人，点击“取消排队”，屏幕显示“用户已取消排队”。端点只收到一次与原 ID 匹配的取消请求。等待行隐藏，再次提问收到 OK。另一次请求用于生成会话标题 | 人工操作测试网关，观察名次变化、取消及恢复 |
+
+### 远端 CI 和失败复核
+
+核对的是上述 HEAD 对应的 GitHub Actions 运行，未触发重跑。
+
+- [定制检查](https://github.com/ypzyfl/iCode/actions/runs/52247785898)中治理检查、Ubuntu 和 Windows 定制测试及 Guard hooks 通过。
+  macOS Guard hooks 未获得执行器，任务取消，[质量门禁](https://github.com/ypzyfl/iCode/actions/runs/52247785898/job/161578970799)失败。
+- [上游检查](https://github.com/ypzyfl/iCode/actions/runs/52247785841)中架构与静态检查、构建、Windows 三个分片及汇总、Linux 主界面分片通过。
+  macOS 三个分片未获得执行器，本轮暂不复跑。[Linux 核心分片](https://github.com/ypzyfl/iCode/actions/runs/52247785841/job/161572113556)
+  43,998 通过、234 跳过、2 失败。[上游门禁](https://github.com/ypzyfl/iCode/actions/runs/52247785841/job/161583839255)失败。
+
+| Linux 失败节点 | 日志证据 |
+| --- | --- |
+| `tests/app/tui/screens/test_manual_reload.py::test_panel_finalize_failure_stops_only_this_reload[flushing-writes]` | 第 837 行，注入面板失败后再次重载，5.018 秒内未观察到 SettingsReloaded，限时 5 秒 |
+| `tests/service/analytics/test_workflows.py::test_workflow_node_with_manual_approval_and_blocking_before_tool_hook[1-False]` | 第 666 行，preparation 缺少生命周期终止事件，MISSING_TERMINAL，实际 UNRESOLVED，预期 EXACT |
+
+在 Windows 串行复测两个函数的全部 8 个参数组合和历史回滚超时节点，9 项通过，5.42 秒。
+
+```powershell
+uv run --no-sync --no-cache pytest -n0 -q --tb=short `
+  'tests/app/tui/screens/test_manual_reload.py::test_panel_finalize_failure_stops_only_this_reload' `
+  'tests/service/analytics/test_workflows.py::test_workflow_node_with_manual_approval_and_blocking_before_tool_hook' `
+  'tests/orchestration/engine/test_rollback_spec_alignment.py::test_rollback_recreated_directory_survives_checkpoint_reload[sub]'
+```
+
+这两份测试和 src/chrys/service/analytics 相对正式版无差异。Windows 通过不能证明 Linux 失败已解决。
+历史回滚超时本次仍未复现，原触发条件未知。未放宽断言、调整超时或新增跳过条件。
+
+### 文档检查范围
+
+追加复测与自审记录后，默认 check_docs.py 通过。工作区直接执行 --closure 报 12 项缺失，
+分别来自本地空目录 aixcoding/docs/batches/macos-executor 和 aixcoding/docs/batches/macos-real-build。
+两处均无 Git 跟踪文件，未删除目录。按 git ls-files 返回的 495 个 aixcoding/docs 文件路径，
+将当前工作区内容（含本轮两份追加记录）复制到临时目录，运行同一检查器的
+run_check(docs_root, closure=True)，结果通过，覆盖 43 份 ADR、69 份设计、68 份自审记录。
