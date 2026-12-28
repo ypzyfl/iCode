@@ -5,10 +5,11 @@
 - 责任人：张治洲
 - 状态：已确认
 - 确认日期：2026-12-27
-- 确认意见：同意 B8 修订版
+- 确认意见：同意 B9 至 B11
 
 > 首版签认覆盖 15 个冲突文件，第一次补签覆盖 B1、B2，第二次补签覆盖 B3 至 B6。
 > 第三次增补覆盖 B7 三个测试文件及两处登记。第四次增补以 B8 修订版为准，须由升级责任人确认修订版。
+> 第五次增补为 B9 至 B11，对应 PR #201 首轮自审的三项发现。原 B8 签认不覆盖本次增补。
 
 ## 方案概述
 
@@ -65,6 +66,47 @@ R1 评估：已有定制依赖宿主的启动顺序、注册表锁、请求发�
 | `tests/app/tui/screens/test_fork_session_dialog.py` | 增补 B7 | 新增的三个分支断言使用已安装的 aixcoding-cli，逐字校验会话 ID 和沙箱开关 | 本轮不超过 +5/−3 | fork-sandbox-command，复制命令 |
 | `tests/app/acp/test_chrys_in_chrys.py` | 增补 B7 | 仅将嵌套 ACP 集成测试在当前 Python 环境内查找的入口更正为 aixcoding-cli，保留查找范围和失败断言 | 本轮不超过 +3/−1 | nested-acp-command，shutil.which |
 | `tests/app/cli/test_serve.py` | B8 修订版 | 保留两个测试入口及标记，提取 GBK 与字符集检查，新增定制测试辅助模块导入 | 本轮不超过 +4/−11 | 沿用 C151-C152，登记不变 |
+| `src/chrys/service/profiles/models/loader.py` | 增补 B11 | 在模型 YAML 解析处提供可选观察回调，复用同一次解析的路径和映射。只传递信息，不判断服务端归属 | 本轮不超过 +24/−8 | scan-origin，模型目录解析 |
+| `src/chrys/service/profiles/models/registry.py` | 增补 B11 | read_profiles 将扫描函数和目录交给定制选择模块，在同一视图中完成来源识别 | 本轮不超过 +6/−5 | 沿用 source-priority |
+
+## 2026-12-28 首轮独立自审增补 B9 至 B11
+
+基线为已推送的 2cebc0b7，三项均已在隔离目录复现。责任人决定三项修复后复审。
+本节不包括主线同步、Git 写操作或发布。签认后先增加失败回归，再实施修复。
+
+### B9 删除前拒绝未登记的同 ID 来源
+
+仅改 `src/chrys/service/aixcoding/models/deletion.py` 和 `aixcoding/tests/catalog/test_delete_ownership.py`。
+在现有目录锁内，首次删除前用原生目录读取规则核对实际同 ID 来源与注册表记录，兼容既有无来源时的规范路径回退。
+发现新别名、未登记的规范文件、目录读取错误或已知来源归属变化时整批拒绝，沿用现有刷新提示。
+保留已缺失来源清理及逐文件字节复核。无关的合法模型不影响删除。不在注册表锁内读取磁盘。
+验证两个独立注册表先加载 old.yml，另一端保存 mine.yaml 后分别经 ACP 和 F4 删除，拒绝时字节、
+注册项与默认项不变。覆盖新增异名文件、重载后成功删除及外部编辑竞争。目录锁不保证外部写入的事务性。
+
+### B10 过期目录结果不得覆盖新发布
+
+仅改 `src/chrys/service/aixcoding/models/catalog.py` 和 `aixcoding/tests/catalog/test_catalog_sync.py`。
+在写盘锁内记录本次服务端状态和服务端文件内容指纹，随同步结果仅在内存传递。
+发布时在同一目录锁内复核当前状态、文件集合和指纹。若不一致或不可读，记录原因，放弃旧发布及 UI 回调，
+不回写磁盘，不覆盖新注册表。继续重读用户来源，用户编辑不应误判为服务端变化。保留旧结果兼容路径。
+验证先写 A 再写 B、先发布 B 再发布 A，覆盖同版本同 ID 内容变化、服务端文件缺失和正常用户编辑。
+成本是每轮在锁内额外读取服务端文件，禁止记录配置原文或凭据。
+
+### B11 回滚预览与实际加载使用同一份解析结果
+
+定制实现位于 `src/chrys/service/aixcoding/models/selection.py`，测试位于
+`aixcoding/tests/catalog/test_catalog_sync.py`，上游改动限本表两处。R1 评估表明当前扫描结果只有模型和指纹，
+无法从指纹还原归属标记，再读现场文件会绕过 profile_file_view。选用模型解析处的可选回调，
+在本次扫描局部收集有效标记路径，不保留映射、凭据或全局状态，不复制解析器，不修改通用扫描和插件代码。
+保留别名排序、校验、告警、指纹和无效来源回退。验证投影内 server.yml 带标记且 server.yaml 为同 ID 用户配置，
+现场缺失或与投影相反时预览、落盘重载结果一致。覆盖正常扫描、损坏文件及插件绑定回滚路径。
+
+### 验收与回退
+
+用原复现步骤验证三个问题，跑目录删除、同步、重载、插件绑定及相关 Smart，复核 Ruff、类型、R2、R3、
+导入边界、登记 strict 和文档检查。增量交回独立评审，责任人确认处置后再签自审。
+不增加依赖、测试豁免或持久化格式。回退时成组撤回 B11 的两处接线、登记和定制使用方，
+B9、B10 各自独立回退。未获签认前登记为拟实施状态，新增标记尚未进入源码。
 
 ## 2026-12-28 架构验证增补 B8 修订版
 
@@ -178,6 +220,7 @@ B1 增补拟新增以下两处标记，B2 沿用现有标记。目标为 166 行
 
 | id | 落点 | marker 锚 | 预期计数 | anchor | risk | removal_condition |
 |---|---|---|---|---|---|---|
+| upstream-merge-v0-41-0:scan-origin | src/chrys/service/profiles/models/loader.py | AIxCoding catalog: observe parsed model sources | 1 | 在当前模型解析视图内传递归属信息 | 高 | 〔上游等价〕原生扫描结果携带同一视图中的来源归属时复核 |
 | upstream-merge-v0-41-0:plugin-request | src/chrys/service/llm/clients.py | AIxCoding llm_call_interception: isolate plugin requests | 1 | 受管模型 check_target，逐次调用 | 高 | 〔上游等价〕上游提供可强制隔离额外凭据和网关旁路请求的受管模型策略时复核 |
 | upstream-merge-v0-41-0:gateway-access | src/chrys/service/llm/wire_client.py | AIxCoding auth: bind gateway access | 1 | RequestHeaders 的受管模型开关 | 高 | 〔随组〕随 C021 登录凭据注入逻辑一并复核 |
 | upstream-merge-v0-41-0:source-priority | src/chrys/service/profiles/models/registry.py | AIxCoding catalog: select model sources | 1 | 模型目录加载时应用来源优先级 | 高 | 〔上游等价〕上游支持指定同 ID 文件优先级并保留多来源时复核 |

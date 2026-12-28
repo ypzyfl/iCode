@@ -237,6 +237,9 @@ class CatalogSyncResult:
     preserved_sources: tuple[tuple[Path, ModelProfile], ...] = ()
     #: Even a server-only snapshot belongs to the account directory that was written.
     source_directory: Path | None = None
+    # Only the files owned by this publication participate in its freshness check.
+    server_state: CatalogState | None = None
+    server_fingerprints: tuple[tuple[str, str], ...] = ()
 
     @property
     def removed_profile_ids(self) -> tuple[str, ...]:
@@ -876,7 +879,14 @@ def _write_profile(path: Path, profile: ModelProfile) -> None:
         path.chmod(0o600)
 
 
-def _probe_server_marker(path: Path, *, expected: str | None = None) -> bool | None:
+def _server_fingerprint(path: Path) -> str:
+    fingerprint = digest_bytes(read_profile_bytes(path))
+    if fingerprint is None:
+        raise OSError("Missing server profile fingerprint")
+    return fingerprint
+
+
+def _probe_server_marker(path: Path) -> bool | None:
     """True/False = definitive marker state; None = unreadable or malformed.
 
     Keeping "cannot tell" distinct from "no marker" lets callers refuse the
@@ -888,8 +898,6 @@ def _probe_server_marker(path: Path, *, expected: str | None = None) -> bool | N
     """
     try:
         raw = read_profile_bytes(path)
-        if expected is not None and digest_bytes(raw) != expected:
-            return None
         text = decode_bytes(raw, errors="strict")
         return read_profile_mapping(text).get(_SYNCED_FROM_SERVER_KEY) is True
     except Exception:
@@ -922,7 +930,7 @@ def _server_owned_names(directory: Path) -> tuple[set[str], bool]:
 
 
 def _load_custom_profiles(
-    directory: Path, *, published: frozenset[Path] = frozenset()
+    directory: Path, *, published: frozenset[Path] | None = None
 ) -> tuple[tuple[str, ModelProfile], ...]:
     """Load unmarked files as ``(filename, profile)`` pairs.
 
@@ -937,12 +945,17 @@ def _load_custom_profiles(
     found: list[tuple[str, ModelProfile]] = []
     for pattern in ("*.yaml", "*.yml"):
         for path in sorted(directory.glob(pattern)):
-            if path in published:
+            if published is not None and path in published:
                 continue
             try:
                 data = read_profile_mapping(decode_bytes(read_profile_bytes(path), errors="strict"))
                 if data.get(_SYNCED_FROM_SERVER_KEY) is not True:
                     found.append((path.name, parse_model_mapping(data, path)))
+                elif published is not None:
+                    # An additional server file appeared after this poll wrote its state.
+                    raise ModelCatalogError("服务端模型文件集合已变化，丢弃过期发布。")
+            except ModelCatalogError:
+                raise
             except Exception as exc:
                 _detail_log.log(
                     _DETAIL_LEVEL,
@@ -1060,6 +1073,7 @@ def _apply_catalog_locked(catalog: ModelCatalog, directory: Path, source: str) -
             _write_profile(tmp_path, profile)
             staged.append((tmp_path, directory / f"{profile.id}.yaml"))
 
+        fingerprints = tuple((final.name, _server_fingerprint(tmp)) for tmp, final in staged)
         for tmp_path, final_path in staged:
             os.replace(tmp_path, final_path)
 
@@ -1070,15 +1084,13 @@ def _apply_catalog_locked(catalog: ModelCatalog, directory: Path, source: str) -
         for name in stale:
             (directory / name).unlink()
 
-        write_catalog_state(
-            CatalogState(
-                version=catalog.version,
-                source=source,
-                profile_ids=catalog.profile_ids(),
-                default_profile_id=catalog.default_profile_id,
-            ),
-            directory=directory,
+        state = CatalogState(
+            version=catalog.version,
+            source=source,
+            profile_ids=catalog.profile_ids(),
+            default_profile_id=catalog.default_profile_id,
         )
+        write_catalog_state(state, directory=directory)
         # First-upgrade clear runs only after the whole publish succeeded (R5/B):
         # an OSError in staging/replace/state leaves old files intact for retry,
         # restoring the two-phase "failure never touches old data" guarantee.
@@ -1124,6 +1136,8 @@ def _apply_catalog_locked(catalog: ModelCatalog, directory: Path, source: str) -
         overwritten_custom_ids=overwritten,
         preserved_sources=preserved_sources,
         source_directory=directory,
+        server_state=state,
+        server_fingerprints=fingerprints,
     )
     _detail_log.log(
         _DETAIL_LEVEL,
@@ -1398,6 +1412,17 @@ class _SyncRuntime:
                 # Recheck only user files on the poll thread, outside the registry lock.
                 published = frozenset(directory / f"{key}.yaml" for key in server_ids)
                 with model_directory_lock(directory):
+                    if result.server_state is not None:
+                        if _read_catalog_state_at(directory / STATE_FILENAME) != result.server_state:
+                            _detail_log.log(_DETAIL_LEVEL, "模型目录状态已变化，丢弃过期发布。")
+                            return
+                        # A version can be reused even after a server edits the content.
+                        if any(
+                            _server_fingerprint(directory / name) != expected
+                            for name, expected in result.server_fingerprints
+                        ):
+                            _detail_log.log(_DETAIL_LEVEL, "服务端模型文件已变化，丢弃过期发布。")
+                            return
                     sources = tuple(
                         (directory / name, profile)
                         for name, profile in _load_custom_profiles(directory, published=published)

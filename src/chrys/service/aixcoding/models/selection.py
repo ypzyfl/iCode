@@ -5,11 +5,11 @@
 from __future__ import annotations
 
 import os
-from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from chrys.service.profiles.file_scan import ProfileDirScan
+from chrys.service.profiles.models.loader import scan_profile_dir
 from chrys.service.profiles.models.schema import ModelProfile, is_model_profile_selectable
 
 if TYPE_CHECKING:
@@ -22,24 +22,21 @@ class _CatalogScan(ProfileDirScan[ModelProfile]):
     server_sources: frozenset[Path] = frozenset()
 
 
-def identify_server_sources(scan: ProfileDirScan[ModelProfile]) -> ProfileDirScan[ModelProfile]:
-    """Recognize catalog files with either supported suffix, only for contested ids."""
-    counts = Counter(profile.id for _, profile in scan.loaded)
-    candidates = [
-        path
-        for path, profile in scan.loaded
-        if counts[profile.id] > 1 and os.path.normcase(path.stem) == os.path.normcase(profile.id)
-    ]
-    if not candidates:
-        return scan
-    from chrys.service.aixcoding.models.catalog import _probe_server_marker
+def identify_server_sources(directory: Path) -> ProfileDirScan[ModelProfile]:
+    """Use the exact mapping parsed by the loader, including projected files."""
+    from chrys.service.aixcoding.models.catalog import _SYNCED_FROM_SERVER_KEY
 
-    # The probe runs in the read phase, and must agree with the scanned bytes
-    # even if another process edited the file or a rollback view was projected.
+    marked_paths: set[Path] = set()
+
+    def observe(path: Path, data: dict[str, object]) -> None:
+        if data.get(_SYNCED_FROM_SERVER_KEY) is True:
+            marked_paths.add(path)
+
+    scan = scan_profile_dir(directory, observe=observe)
     marked = frozenset(
         path
-        for path in candidates
-        if (fingerprint := scan.fingerprints.get(path)) and _probe_server_marker(path, expected=fingerprint)
+        for path, profile in scan.loaded
+        if path in marked_paths and os.path.normcase(path.stem) == os.path.normcase(profile.id)
     )
     if not marked:
         return scan

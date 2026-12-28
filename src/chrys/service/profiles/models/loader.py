@@ -34,6 +34,7 @@ from chrys.service.profiles.models.schema import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -228,13 +229,19 @@ def load_profile_from_yaml(path: Path) -> ModelProfile:
     return _parse_profile(path, text)
 
 
-def _parse_profile(path: Path, text: str) -> ModelProfile:
+# AIxCoding catalog: observe parsed model sources in the active rollback view
+def _parse_profile(
+    path: Path, text: str, observe: Callable[[Path, dict[str, Any]], None] | None = None
+) -> ModelProfile:
     try:
         data = read_profile_mapping(text)
     except (yaml.YAMLError, AttributeError, LookupError, TypeError, ValueError) as e:
         raise ModelProfileLoadError(f"Invalid YAML in {path}: {e}") from e
 
-    return parse_model_mapping(data, path)
+    profile = parse_model_mapping(data, path)
+    if observe is not None:
+        observe(path, data)
+    return profile
 
 
 def parse_model_mapping(data: dict[str, Any], path: Path) -> ModelProfile:
@@ -315,8 +322,12 @@ def parse_model_mapping(data: dict[str, Any], path: Path) -> ModelProfile:
         raise ModelProfileLoadError(f"Invalid model profile structure in {path}: {e}") from e
 
 
-def _scan(directory: Path) -> ProfileDirScan[ModelProfile]:
-    return scan_profiles(directory, _parse_profile, ModelProfileLoadError, skip_hidden=False)
+def _scan(
+    directory: Path, *, observe: Callable[[Path, dict[str, Any]], None] | None = None
+) -> ProfileDirScan[ModelProfile]:
+    return scan_profiles(
+        directory, lambda path, text: _parse_profile(path, text, observe), ModelProfileLoadError, skip_hidden=False
+    )
 
 
 def read_profile_dir(directory: Path) -> ProfileDirScan[ModelProfile]:
@@ -325,8 +336,10 @@ def read_profile_dir(directory: Path) -> ProfileDirScan[ModelProfile]:
         return _scan(directory)
 
 
-def scan_profile_dir(directory: Path) -> ProfileDirScan[ModelProfile]:
-    scan = _scan(directory)
+def scan_profile_dir(
+    directory: Path, *, observe: Callable[[Path, dict[str, Any]], None] | None = None
+) -> ProfileDirScan[ModelProfile]:
+    scan = _scan(directory, observe=observe)
     for path, issue in scan.invalid.items():
         logger.warning("Skipping invalid model profile %s: %s", path, issue.reason)
     return scan

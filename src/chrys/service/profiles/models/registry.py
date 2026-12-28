@@ -10,8 +10,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from chrys.service.profiles.models.loader import scan_profile_dir
-
 if TYPE_CHECKING:
     from chrys.service.profiles.file_scan import ProfileDirScan
     from chrys.service.profiles.models.schema import ModelProfile
@@ -115,7 +113,7 @@ class ModelProfileRegistry:
         from chrys.service.aixcoding.models.selection import identify_server_sources
 
         target = directory or _default_user_dir()
-        return target, identify_server_sources(scan_profile_dir(target))
+        return target, identify_server_sources(target)
 
     def register_sources(
         self, sources: Sequence[tuple[Path, ModelProfile]], scan: ProfileDirScan[ModelProfile]

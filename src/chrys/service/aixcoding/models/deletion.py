@@ -15,7 +15,7 @@ from chrys.service.profiles.file_scan import (
     read_profile_mapping,
     silent_profile_read,
 )
-from chrys.service.profiles.models.loader import parse_model_mapping
+from chrys.service.profiles.models.loader import parse_model_mapping, read_profile_dir
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -77,6 +77,14 @@ def delete_user_model(profile_id: str, registry: ModelProfileRegistry, delete_fi
             ):
                 raise catalog.ModelCatalogReadOnly(_REFUSED)
             paths = registry.source_paths(profile_id) or [directory / f"{profile_id}.yaml"]
+            # Another client may have saved a canonical file or added an alias
+            # since this registry was loaded. Never silently delete that new file.
+            current = read_profile_dir(directory)
+            known = set(paths)
+            if current.directory_error is not None or any(
+                model.id == profile_id and path not in known for path, model in current.loaded
+            ):
+                raise catalog.ModelCatalogReadOnly(_REFUSED)
             checked = [(path, _checked_source(directory, path, profile_id)) for path in paths]
             deleted = False
             for path, original in checked:

@@ -1957,6 +1957,60 @@ def test_snapshot_includes_preserved_custom_profiles(monkeypatch: pytest.MonkeyP
     assert registry.source_paths("a") == []
 
 
+@pytest.mark.parametrize("change", ["ids", "content", "missing", "extra"])
+def test_delayed_server_publish_cannot_replace_new_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    from dataclasses import replace
+
+    directory = _wire_disk(monkeypatch, tmp_path)
+    models = ModelProfileRegistry()
+    callbacks = []
+    runtime = catalog_module._SyncRuntime(models, callbacks.append, timeout=1)
+    old = _catalog("server")
+    pending = catalog_module.apply_catalog(old)
+    if change == "missing":
+        (directory / "server.yaml").unlink()
+    elif change == "extra":
+        catalog_module._write_profile(directory / "extra.yaml", _profile("extra"))
+    else:
+        new = _catalog("newer") if change == "ids" else replace(old, items=(replace(old.items[0], model_id="new"),))
+        runtime._publish(new, catalog_module.apply_catalog(new))
+        assert models.list_profiles() == list(new.items)
+        assert len(callbacks) == 1
+    before = models.list_profiles(), models.revision, len(callbacks)
+    runtime._publish(old, pending)
+    assert (models.list_profiles(), models.revision, len(callbacks)) == before
+
+
+@pytest.mark.parametrize("live", ["missing", "unmarked"])
+def test_projected_marker_uses_same_view_as_plugin_model_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, live: str
+) -> None:
+    from chrys.kernel.aixcoding import model_paths
+    from chrys.service.mutations.restore_view import RollbackFiles
+    from chrys.service.mutations.types import FileSnapshot
+    from chrys.service.plugins.bindings import native_models
+    from chrys.service.profiles.file_scan import profile_file_view
+
+    directory = _wire_disk(monkeypatch, tmp_path)
+    monkeypatch.setattr(model_paths, "read_model_profiles_dir", lambda: directory)
+    catalog_module.apply_catalog(_catalog("server"))
+    canonical = directory / "server.yaml"
+    alternate = directory / "server.yml"
+    marked = canonical.read_bytes()
+    canonical.write_text("id: server\nname: Local\nmodel_id: local\n", encoding="utf-8")
+    if live == "unmarked":
+        alternate.write_bytes(canonical.read_bytes())
+    snapshot = FileSnapshot(str(alternate), 2, existed=True, content_hash="backup")
+    files = RollbackFiles([(str(alternate), snapshot)], {"backup": marked}, lambda _: None)
+    with profile_file_view(files):
+        projected = native_models()["server"]
+    alternate.write_bytes(marked)
+    assert projected == native_models()["server"]
+    assert projected.model_id == "server-m"
+
+
 def _reload_models(registry: ModelProfileRegistry) -> None:
     candidate = ProfileReload(None, registry)
     candidate.scan()

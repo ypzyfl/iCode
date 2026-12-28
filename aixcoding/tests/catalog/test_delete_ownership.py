@@ -182,6 +182,36 @@ async def test_refuse_the_whole_batch_when_one_source_changes(
         assert registry.get("mine") is not None
 
 
+@pytest.mark.parametrize("surface", ["acp", "f4"])
+@pytest.mark.parametrize("added", ["canonical", "alias"])
+async def test_unregistered_source_refuses_entire_delete(directory: Path, surface: str, added: str) -> None:
+    (directory / "old.yml").write_text("id: mine\nname: Original\nmodel_id: orig\n", encoding="utf-8")
+    first, second = ModelProfileRegistry(), ModelProfileRegistry()
+    for models in (first, second):
+        models.load_profiles(directory)
+    if added == "canonical":
+        _manager(second, directory.parent).write_model_profile({"id": "mine", "name": "Edit", "model_id": "new"})
+    else:
+        (directory / "late.yml").write_text("id: mine\nname: Late\nmodel_id: new\n", encoding="utf-8")
+    before = _files(directory)
+    revision = first.revision
+    if surface == "acp":
+        with pytest.raises(AcpSessionError, match=r"(?i)reload"):
+            _manager(first, directory.parent).delete_model_profile("mine")
+    else:
+        screen = ModelConfigScreen(first, global_default_profile_id="mine")
+        with pytest.raises(catalog.ModelCatalogError, match="/reload"):
+            await screen._do_delete("mine")
+        assert screen._global_default_profile_id == "mine"
+    assert _files(directory) == before
+    assert first.revision == revision
+    assert first.get("mine") is not None
+    fresh = ModelProfileRegistry()
+    fresh.load_profiles(directory)
+    assert _manager(fresh, directory.parent).delete_model_profile("mine")["deleted"]
+    assert _files(directory) == {"server.yaml": before["server.yaml"]}
+
+
 def test_canonical_fallback_cannot_delete_another_id(directory: Path) -> None:
     models = ModelProfileRegistry()
     models.register(ModelProfile(id="mine", name="Mine"))
