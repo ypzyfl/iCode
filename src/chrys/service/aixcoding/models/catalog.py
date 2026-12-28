@@ -68,11 +68,14 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
+from chrys.foundation.platform.files import digest_bytes
 from chrys.foundation.text.encoding import decode_bytes
 from chrys.foundation.text.yaml_io import dump_yaml
+from chrys.foundation.util.lock import FileLock
 from chrys.service.aixcoding.config import load_config
-from chrys.service.profiles.file_scan import read_profile_mapping
-from chrys.service.profiles.models.loader import load_profile_from_yaml
+from chrys.service.aixcoding.models.selection import preferred_profiles
+from chrys.service.profiles.file_scan import read_profile_bytes, read_profile_mapping
+from chrys.service.profiles.models.loader import parse_model_mapping
 from chrys.service.profiles.models.registry import ModelProfileRegistry
 from chrys.service.profiles.models.schema import (
     API_STYLE_CHAT_COMPLETIONS,
@@ -232,6 +235,8 @@ class CatalogSyncResult:
     overwritten_custom_ids: tuple[str, ...] = ()
     #: Actual user files from this publication, including alternate names and .yml files.
     preserved_sources: tuple[tuple[Path, ModelProfile], ...] = ()
+    #: Even a server-only snapshot belongs to the account directory that was written.
+    source_directory: Path | None = None
 
     @property
     def removed_profile_ids(self) -> tuple[str, ...]:
@@ -286,6 +291,16 @@ def catalog_directory() -> Path:
 def catalog_write_directory() -> Path:
     """Return the write-side directory a catalog replaces (scope-aware)."""
     return _catalog_dir(write=True)
+
+
+def model_directory_lock(directory: Path) -> FileLock:
+    """Exclude catalog publication and profile deletion across threads and processes.
+
+    Keep the sidecar outside the replaceable model set. A busy directory must
+    reject a synchronous ACP delete immediately. A poll can retry next round.
+    """
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    return FileLock(directory.with_name(f".{directory.name}.catalog.lock"), timeout=0)
 
 
 def catalog_state_path() -> Path:
@@ -861,7 +876,7 @@ def _write_profile(path: Path, profile: ModelProfile) -> None:
         path.chmod(0o600)
 
 
-def _probe_server_marker(path: Path) -> bool | None:
+def _probe_server_marker(path: Path, *, expected: str | None = None) -> bool | None:
     """True/False = definitive marker state; None = unreadable or malformed.
 
     Keeping "cannot tell" distinct from "no marker" lets callers refuse the
@@ -872,7 +887,10 @@ def _probe_server_marker(path: Path) -> bool | None:
     foreign-encoded file and veto the upgrade clear forever (B1).
     """
     try:
-        text = decode_bytes(path.read_bytes(), errors="strict")
+        raw = read_profile_bytes(path)
+        if expected is not None and digest_bytes(raw) != expected:
+            return None
+        text = decode_bytes(raw, errors="strict")
         return read_profile_mapping(text).get(_SYNCED_FROM_SERVER_KEY) is True
     except Exception:
         # yaml.ScannerError/ParserError/ConstructorError are not ValueError;
@@ -903,7 +921,9 @@ def _server_owned_names(directory: Path) -> tuple[set[str], bool]:
     return names, probe_failed
 
 
-def _load_custom_profiles(directory: Path) -> tuple[tuple[str, ModelProfile], ...]:
+def _load_custom_profiles(
+    directory: Path, *, published: frozenset[Path] = frozenset()
+) -> tuple[tuple[str, ModelProfile], ...]:
     """Load unmarked files as ``(filename, profile)`` pairs.
 
     The complete filename is the file's on-disk identity: a sync writes
@@ -917,16 +937,18 @@ def _load_custom_profiles(directory: Path) -> tuple[tuple[str, ModelProfile], ..
     found: list[tuple[str, ModelProfile]] = []
     for pattern in ("*.yaml", "*.yml"):
         for path in sorted(directory.glob(pattern)):
-            if _is_server_synced(path):
+            if path in published:
                 continue
             try:
-                found.append((path.name, load_profile_from_yaml(path)))
-            except Exception:
+                data = read_profile_mapping(decode_bytes(read_profile_bytes(path), errors="strict"))
+                if data.get(_SYNCED_FROM_SERVER_KEY) is not True:
+                    found.append((path.name, parse_model_mapping(data, path)))
+            except Exception as exc:
                 _detail_log.log(
                     _DETAIL_LEVEL,
-                    "自定义模型配置 %s 无法加载；保留文件但本次同步不纳入内存列表。",
+                    "自定义模型配置 %s 无法加载（%s）；保留文件但本次同步不纳入内存列表。",
                     path,
-                    exc_info=True,
+                    type(exc).__name__,
                 )
     return tuple(found)
 
@@ -969,6 +991,15 @@ def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> Cata
         raise ModelCatalogError("不能应用空模型目录。")
 
     directory = catalog_write_directory()
+    try:
+        with model_directory_lock(directory):
+            return _apply_catalog_locked(catalog, directory, source)
+    except OSError as exc:
+        _detail_log.log(_DETAIL_LEVEL, "模型目录暂不可写，下次同步将重试。", exc_info=True)
+        raise ModelCatalogError("模型目录暂不可写，请稍后重试。") from exc
+
+
+def _apply_catalog_locked(catalog: ModelCatalog, directory: Path, source: str) -> CatalogSyncResult:
     previous_state = _read_catalog_state_at(directory / STATE_FILENAME)
     previous_ids = previous_state.profile_ids if previous_state else ()
     # Classify before writing: a file is server-owned only when it carries the
@@ -1092,6 +1123,7 @@ def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> Cata
         preserved_profiles=tuple(profile for _, profile in preserved_sources),
         overwritten_custom_ids=overwritten,
         preserved_sources=preserved_sources,
+        source_directory=directory,
     )
     _detail_log.log(
         _DETAIL_LEVEL,
@@ -1355,18 +1387,29 @@ class _SyncRuntime:
         if registry is None or refresh_ui is None:
             return
         try:
-            # Server items plus user profiles preserved on disk: without the
-            # latter a poll would erase them from memory though the files remain.
-            # A kept file whose YAML id collides with a server id must NOT win
-            # here — install_snapshot is a dict keyed by id (last one wins), so
-            # filtering those out keeps the "backend wins an id collision"
-            # ruling true in memory too (peer review R1).
             server_ids = {profile.id for profile in catalog.items}
-            kept = tuple(profile for profile in result.preserved_profiles if profile.id not in server_ids)
-            sources = tuple(
-                (path, profile) for path, profile in result.preserved_sources if profile.id not in server_ids
-            )
-            registry.install_snapshot((*catalog.items, *kept), sources=sources)
+            directory = result.source_directory
+            if directory is None and result.preserved_sources:
+                directory = result.preserved_sources[0][0].parent
+            if directory is not None:
+                if directory != catalog_write_directory():
+                    return
+                # A save or delete may have completed since apply_catalog.
+                # Recheck only user files on the poll thread, outside the registry lock.
+                published = frozenset(directory / f"{key}.yaml" for key in server_ids)
+                with model_directory_lock(directory):
+                    sources = tuple(
+                        (directory / name, profile)
+                        for name, profile in _load_custom_profiles(directory, published=published)
+                        if profile.id not in server_ids
+                    )
+                    if directory != catalog_write_directory():
+                        return
+                    registry.install_snapshot((*catalog.items, *preferred_profiles(sources).values()), sources=sources)
+            else:
+                # Legacy snapshots can carry user profiles without source records.
+                kept = tuple(profile for profile in result.preserved_profiles if profile.id not in server_ids)
+                registry.install_snapshot((*catalog.items, *kept))
         except Exception:
             _detail_log.log(_DETAIL_LEVEL, "模型目录注册表安装失败；下次同步将重试。", exc_info=True)
             return

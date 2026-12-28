@@ -890,26 +890,17 @@ class AcpSessionManager:
         # AIxCoding catalog: ACP write/delete refuse server-owned profiles —
         # the catalog owns the file, only the server may retire it
         # (model-config-restore/design.md).
-        from chrys.service.aixcoding.models.catalog import is_server_owned_profile_id
+        from chrys.service.aixcoding.models.catalog import ModelCatalogError, is_server_owned_profile_id
+        from chrys.service.aixcoding.models.deletion import delete_user_model
 
         if is_server_owned_profile_id(profile_id):
             msg = "Model profile is managed by the server catalog and cannot be deleted."
             raise AcpSessionError(msg)
-        source_paths = self._model_registry.source_paths(profile_id)
-        deleted = False
-        # The same id may be registered from several files (an edit-save writes the
-        # canonical ``<id>.yaml`` next to the ``.yml`` it was loaded from). Remove
-        # every one of them, or a reload will resurrect the profile from the file
-        # that was left behind.  ``delete_model_profile`` validates ownership.
-        for path in source_paths:
-            if delete_model_profile(profile_id, path=path):
-                deleted = True
-        if not source_paths:
-            deleted = delete_model_profile(profile_id)
-        # Always drop the in-memory entry.  The file may already be gone (deleted
-        # externally), and leaving a stale entry keeps the profile selectable
-        # until the next process restart.
-        self._model_registry.remove(profile_id)
+        try:
+            deleted = delete_user_model(profile_id, self._model_registry, delete_model_profile)
+        except ModelCatalogError as exc:
+            msg = "Model profile deletion stopped. Reload the model profiles and try again."
+            raise AcpSessionError(msg) from exc
         return {"id": profile_id, "deleted": deleted}
 
     def set_config_option(self, key: str, value: object) -> dict[str, object]:

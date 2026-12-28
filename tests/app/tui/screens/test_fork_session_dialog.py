@@ -13,13 +13,14 @@ def test_copy_command_carries_the_process_switch_and_only_public_options(monkeyp
     from chrys.foundation.sandbox.selection import SandboxSelection
 
     monkeypatch.setattr(guard, "startup_file_flag", lambda: None)
+    # AIxCoding branding: fork sandbox command uses the installed CLI
     enabled = ForkSessionDialog("fork-id", sandbox_selection=SandboxSelection("process", True))
-    assert enabled._resume_command == "icode -s fork-id --sandbox"
+    assert enabled._resume_command == "aixcoding-cli -s fork-id --sandbox"
     shell = ForkSessionDialog("fork-id", sandbox_selection=SandboxSelection("jiuwenbox", True))
-    assert shell._resume_command == "icode -s fork-id"
+    assert shell._resume_command == "aixcoding-cli -s fork-id"
     monkeypatch.setattr(guard, "startup_file_flag", lambda: False)
     disabled = ForkSessionDialog("fork-id", sandbox_selection=SandboxSelection("process", False))
-    assert disabled._resume_command == "icode -s fork-id --no-sandbox"
+    assert disabled._resume_command == "aixcoding-cli -s fork-id --no-sandbox"
 
 
 def test_copy_command_explains_how_to_resume_with_jiuwenbox(tmp_path):

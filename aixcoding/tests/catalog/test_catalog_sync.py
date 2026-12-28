@@ -39,6 +39,7 @@ from chrys.service.aixcoding.models.catalog import (
 )
 from chrys.service.profiles.models.registry import ModelProfileRegistry
 from chrys.service.profiles.models.schema import ModelProfile
+from chrys.service.profiles.reload import ProfileReload
 
 _POLL_INTERVAL = 0.01
 
@@ -1956,6 +1957,173 @@ def test_snapshot_includes_preserved_custom_profiles(monkeypatch: pytest.MonkeyP
     assert registry.source_paths("a") == []
 
 
+def _reload_models(registry: ModelProfileRegistry) -> None:
+    candidate = ProfileReload(None, registry)
+    candidate.scan()
+    candidate.normalize()
+    candidate.check_versions()
+    candidate.install()
+
+
+@pytest.mark.parametrize("phase", ["publish", "restart", "reload"])
+@pytest.mark.parametrize("filename", ["alternate.yml", "server.yml", "z-clone.yaml"])
+def test_server_model_wins_over_a_preserved_user_alias(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, phase: str, filename: str
+) -> None:
+    directory = _wire_disk(monkeypatch, tmp_path)
+    current = _catalog("server")
+    catalog_module.apply_catalog(current)
+    alias = directory / filename
+    alias.write_text(
+        "id: server\nname: User clone\nmodel_id: local\nbase_url: https://local.invalid/v1\n", encoding="utf-8"
+    )
+    before = alias.read_bytes()
+    registry = ModelProfileRegistry()
+    registry.load_profiles(directory)
+    runtime = catalog_module._SyncRuntime(registry, lambda _: None, timeout=1)
+    runtime._publish(current, catalog_module.apply_catalog(current))
+    if phase == "restart":
+        registry = ModelProfileRegistry()
+        assert registry.load_profiles(directory) == 2
+    elif phase == "reload":
+        _reload_models(registry)
+    assert registry.get("server") == current.items[0]
+    assert registry.list_ids() == ["server"]
+    assert catalog_module.is_server_owned_profile_id("server")
+    assert alias.read_bytes() == before
+
+
+@pytest.mark.parametrize("phase", ["publish", "restart", "reload"])
+def test_canonical_user_edit_survives_other_sources(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, phase: str
+) -> None:
+    from chrys.service.profiles.models import serializer
+
+    directory = _wire_disk(monkeypatch, tmp_path)
+    current = _catalog("server")
+    catalog_module.apply_catalog(current)
+    monkeypatch.setattr(serializer, "_user_profiles_dir", lambda: directory)
+    aliases = [directory / name for name in ("a.yaml", "z.yaml", "alternate.yml", "mine.yml")]
+    for path in aliases:
+        path.write_text(f"id: mine\nname: {path.name}\nmodel_id: old\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in aliases}
+    registry = ModelProfileRegistry()
+    registry.load_profiles(directory)
+    assert registry.get("mine").name == "mine.yml"
+    edited = ModelProfile(id="mine", name="Edited", model_id="new", base_url="https://new.invalid/v1")
+    canonical = serializer.save_profile(edited)
+    registry.register(edited)
+    if phase == "publish":
+        runtime = catalog_module._SyncRuntime(registry, lambda _: None, timeout=1)
+        runtime._publish(current, catalog_module.apply_catalog(current))
+    elif phase == "restart":
+        registry = ModelProfileRegistry()
+        registry.load_profiles(directory)
+    else:
+        _reload_models(registry)
+    assert registry.get("mine") == edited
+    assert set(registry.source_paths("mine")) == {*aliases, canonical}
+    assert {p: p.read_bytes() for p in aliases} == before
+
+
+def test_reload_keeps_the_last_valid_canonical_user_edit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    directory = _wire_disk(monkeypatch, tmp_path)
+    directory.mkdir()
+    alias = directory / "alternate.yml"
+    alias.write_text("id: mine\nname: Older\nmodel_id: old\n", encoding="utf-8")
+    canonical = directory / "mine.yaml"
+    canonical.write_text("name: Edited\nmodel_id: new\n", encoding="utf-8")
+    registry = ModelProfileRegistry()
+    registry.load_profiles(directory)
+    canonical.write_text("name: [broken", encoding="utf-8")
+    _reload_models(registry)
+    assert registry.get("mine").model_id == "new"
+    assert set(registry.source_paths("mine")) == {alias, canonical}
+    canonical.unlink()
+    _reload_models(registry)
+    assert registry.get("mine").model_id == "old"
+    assert registry.source_paths("mine") == [alias]
+
+
+@pytest.mark.parametrize("phase", ["restart", "reload"])
+def test_legacy_server_yml_beats_unmarked_yaml_and_later_alias(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, phase: str
+) -> None:
+    directory = _wire_disk(monkeypatch, tmp_path)
+    directory.mkdir()
+    server = directory / "server.yml"
+    server.write_text("name: Catalog\nmodel_id: server-m\nsynced_from_server: true\n", encoding="utf-8")
+    for alias in ("server.yaml", "z.yml"):
+        (directory / alias).write_text("id: server\nname: Clone\nmodel_id: user-m\n", encoding="utf-8")
+    registry = ModelProfileRegistry()
+    registry.load_profiles(directory)
+    if phase == "reload":
+        _reload_models(registry)
+    assert catalog_module.is_server_owned_profile_id("server")
+    assert registry.get("server").model_id == "server-m"
+    assert len(list(directory.iterdir())) == 3
+
+
+def test_current_catalog_file_beats_a_legacy_marked_copy_in_the_captured_scan(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    directory = _wire_disk(monkeypatch, tmp_path)
+    current = _catalog("server")
+    catalog_module.apply_catalog(current)
+    legacy = directory / "server.yml"
+    legacy.write_text("name: Legacy\nmodel_id: old\nsynced_from_server: true\n", encoding="utf-8")
+    registry = ModelProfileRegistry()
+    target, scan = registry.read_profiles(directory)
+    (directory / "server.yaml").unlink()
+    legacy.unlink()
+    assert registry.install_profiles(target, scan) == 2
+    assert registry.get("server") == current.items[0]
+    assert registry.source_paths("server") == [directory / "server.yaml", legacy]
+
+
+def test_edit_uses_the_actual_canonical_path_on_a_caseless_volume(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from chrys.service.profiles.models import serializer
+
+    directory = _wire_disk(monkeypatch, tmp_path)
+    directory.mkdir()
+    monkeypatch.setattr(serializer, "_user_profiles_dir", lambda: directory)
+    (directory / "Mine.YAML").write_text("id: mine\nname: Old\nmodel_id: old\n", encoding="utf-8")
+    (directory / "z.yml").write_text("id: mine\nname: Alias\nmodel_id: alias\n", encoding="utf-8")
+    edited = ModelProfile(id="mine", name="Edited", model_id="new")
+    serializer.save_profile(edited)
+    registry = ModelProfileRegistry()
+    registry.load_profiles(directory)
+    assert registry.get("mine") == edited
+
+
+@pytest.mark.parametrize("filename", ["alternate.yml", "mine.yaml", None])
+def test_late_publication_preserves_an_edit_saved_after_the_catalog_scan(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, filename: str | None
+) -> None:
+    from chrys.service.profiles.models import serializer
+
+    directory = _wire_disk(monkeypatch, tmp_path)
+    monkeypatch.setattr(serializer, "_user_profiles_dir", lambda: directory)
+    current = _catalog("server")
+    catalog_module.apply_catalog(current)
+    source = directory / (filename or "mine.yaml")
+    if filename is not None:
+        source.write_text("id: mine\nname: Old\nmodel_id: old\n", encoding="utf-8")
+    registry = ModelProfileRegistry()
+    registry.load_profiles(directory)
+    pending = catalog_module.apply_catalog(current)
+    edited = ModelProfile(id="mine", name="Edited", model_id="new")
+    canonical = serializer.save_profile(edited)
+    registry.register(edited)
+    runtime = catalog_module._SyncRuntime(registry, lambda _: None, timeout=1)
+    runtime._publish(current, pending)
+    assert registry.get("mine") == edited
+    assert set(registry.source_paths("mine")) == {source, canonical}
+    assert registry.get("server") == current.items[0]
+
+
 def test_catalog_refresh_keeps_all_user_sources_for_acp_deletion(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1996,10 +2164,18 @@ def test_catalog_refresh_keeps_all_user_sources_for_acp_deletion(
         agent_registry=agents,
         model_registry=registry,
     )
-    manager.write_model_profile({"id": "mine", "name": "Edited"})
+    manager.write_model_profile(
+        {"id": "mine", "name": "Edited", "model_id": "new", "base_url": "https://new.invalid/v1"}
+    )
     canonical = directory / "mine.yaml"
     assert "Edited" in canonical.read_text(encoding="utf-8")
+    saved = registry.get("mine")
+    assert (saved.name, saved.model_id, saved.base_url) == ("Edited", "new", "https://new.invalid/v1")
     runtime._publish(catalog, catalog_module.apply_catalog(catalog))
+    assert registry.get("mine") == saved
+    _reload_models(registry)
+    assert registry.get("mine") == saved
+    assert registry.get("plugin") is plugin
     assert set(registry.source_paths("mine")) == {canonical, original}
     server_file = directory / "server.yaml"
     before = server_file.read_bytes()

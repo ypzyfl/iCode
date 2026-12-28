@@ -35,6 +35,7 @@ import httpx
 
 from chrys.foundation.util.chrys_headers import REQUEST_ATTEMPT_ID_HEADER
 from chrys.service.aixcoding.gateway_status import unified_code_of_body
+from chrys.service.aixcoding.llm_call_interception.credential_policy import is_plugin_request
 from chrys.service.aixcoding.llm_queue.queue_frames import (
     RELEASED_POSITION,
     QueueStatus,
@@ -310,6 +311,9 @@ def track_queue_request(
     call is lost. ``transport`` exists so tests can observe the cancel call;
     production passes none.
     """
+    # A plugin binding does not authorize the gateway's separate cancellation endpoint.
+    if is_plugin_request(request):
+        return None
     if not model:
         _detail_logger.debug("网关排队取消未启用：请求没有 model")
         return None

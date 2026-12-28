@@ -263,7 +263,7 @@ class ChatCompletionsClient(WireClient):
                     try:
                         queue_request = track_queue_request(
                             raw.http_response.request,
-                            model=self.model,
+                            model=request["model"],
                             sdk=self.sdk_client,
                             http_kwargs=self._observer.queue_cancel_http if self._observer is not None else None,
                         )

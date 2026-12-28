@@ -2079,8 +2079,8 @@ class ModelConfigScreen(BaseDialog[str]):
     async def _do_delete(self, profile_id: str) -> None:
         """Actually delete the profile after confirmation.
 
-        Deleting the global default promotes, in the user settings document,
-        the first remaining profile as the sidebar lists them. Deleting the process pointer's profile also
+        Deleting the global default promotes a selectable native profile,
+        preferring the sidebar order. Deleting the process pointer's profile also
         resynchronizes the pointer to a selectable profile — the file
         default when it resolves, else the first selectable one. Any
         deletion requests a backend reload, which drops whatever the session
@@ -2093,6 +2093,7 @@ class ModelConfigScreen(BaseDialog[str]):
         # stale sidebar must not delete a catalog-owned file
         # (model-config-restore/design.md).
         from chrys.service.aixcoding.models.catalog import is_server_owned_profile_id
+        from chrys.service.aixcoding.models.deletion import delete_user_model
 
         if is_server_owned_profile_id(profile_id):
             # The sidebar may be stale: a sync can land while the screen is
@@ -2100,7 +2101,6 @@ class ModelConfigScreen(BaseDialog[str]):
             raise ConfigError(_SERVER_MANAGED_NOTICE.bind())
         from chrys.service.profiles.models.env_bridge import get_active_profile_id, get_global_default_profile_id
         from chrys.service.profiles.models.resolver import resolve_profile_selector, resolve_selectable_profile
-        from chrys.service.profiles.models.schema import is_model_profile_selectable
         from chrys.service.profiles.models.serializer import delete_profile
 
         was_global_default = profile_id == self._global_default_profile_id
@@ -2111,23 +2111,8 @@ class ModelConfigScreen(BaseDialog[str]):
         active_profile = resolve_profile_selector(self._registry, get_active_profile_id())
         was_runtime_effective = active_profile is not None and active_profile.id == profile_id
 
-        # Resolve ALL source paths for this profile id before calling
-        # delete_profile. The same id may be registered from multiple files
-        # (e.g. work.yaml and work.yml, or different spellings). Only warn
-        # when NONE of the registered paths actually exist on disk.
-        matched_paths = self._registry.source_paths(profile_id)
-        disk_present = any(path.is_file() for path in matched_paths)
-        deleted = False
-        # Remove every recorded file, not just the first — an edit-save writes the
-        # canonical ``<id>.yaml`` alongside the ``.yml`` it was loaded from, and a
-        # reload would resurrect the profile from whichever file is left behind.
-        for path in matched_paths:
-            if await asyncio.to_thread(delete_profile, profile_id, path=path):
-                deleted = True
-        if not matched_paths:
-            deleted = await asyncio.to_thread(delete_profile, profile_id)
-        self._registry.remove(profile_id)
-        if not deleted and not disk_present:
+        deleted = await asyncio.to_thread(delete_user_model, profile_id, self._registry, delete_profile)
+        if not deleted:
             # The file was truly absent on disk — the registry row was stale.
             self.notify(
                 self._render_toast(_MODEL_PROFILE_FILE_MISSING.bind()),
@@ -2143,14 +2128,11 @@ class ModelConfigScreen(BaseDialog[str]):
             await self._create_new_profile()
             profiles = self._listed_profiles()
 
+        # AIxCoding catalog: choose a selectable native default (service/aixcoding/models/selection)
+        from chrys.service.aixcoding.models.selection import replacement_default
+
         if was_global_default:
-            # Prefer a selectable replacement — the listed order can put a
-            # hollow auto-seeded profile first, and promoting it would point
-            # both pointers at an unusable model while real ones exist.
-            new_global_default = next(
-                (candidate for candidate in profiles if is_model_profile_selectable(candidate)),
-                profiles[0],
-            )
+            new_global_default = replacement_default(profiles, self._registry.list_profiles(include_managed=False))
             try:
                 await self._persist_active_profile(new_global_default)
             except (OSError, ValueError) as exc:
@@ -2161,7 +2143,7 @@ class ModelConfigScreen(BaseDialog[str]):
                     markup=False,
                 )
             else:
-                self._global_default_profile_id = new_global_default.id
+                self._global_default_profile_id = new_global_default.id if new_global_default is not None else ""
 
         if was_runtime_effective:
             # The file default may itself be dangling or hollow (deleting a
@@ -2172,10 +2154,7 @@ class ModelConfigScreen(BaseDialog[str]):
             global_default_profile_id = await asyncio.to_thread(get_global_default_profile_id)
             replacement = resolve_selectable_profile(self._registry, global_default_profile_id)
             if replacement is None:
-                replacement = next(
-                    (candidate for candidate in profiles if is_model_profile_selectable(candidate)),
-                    None,
-                )
+                replacement = replacement_default(profiles, self._registry.list_profiles(include_managed=False))
             if replacement is not None:
                 set_model_pointer(replacement.id, origin=SettingOrigin(layer=Source.PROCESS_RUNTIME))
             else:

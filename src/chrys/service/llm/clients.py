@@ -334,6 +334,9 @@ def _build_profile_http_client(
         if isinstance(profile, BoundModelProfile):
             import httpx
 
+            # AIxCoding llm_call_interception: isolate plugin requests on every SDK attempt.
+            from chrys.service.aixcoding.llm_call_interception.credential_policy import isolate_plugin_request
+
             target = httpx.URL(profile.base_url)
 
             async def check_target(request: httpx.Request) -> None:
@@ -342,6 +345,7 @@ def _build_profile_http_client(
                     url.path == target.path or url.path.startswith(target.path.rstrip("/") + "/")
                 ):
                     raise ValueError("Managed model request left its approved endpoint.")
+                isolate_plugin_request(request)
                 for key in (
                     "openai-organization",
                     "openai-project",
@@ -588,6 +592,7 @@ async def create_client(
         # AIxCoding queue-progress: client factory passthrough
         on_queue_status=on_queue_status,
         queue_cancel_http=queue_cancel_http,
+        allow_gateway_login=not managed,
     )
     try:
         return await _build_client_stack(
@@ -703,6 +708,7 @@ def _assemble_stack(
     # AIxCoding queue-progress: client factory passthrough
     on_queue_status: Callable[[Any], Awaitable[None]] | None = None,
     queue_cancel_http: Mapping[str, Any] | None = None,
+    allow_gateway_login: bool = True,
     connection: Mapping[str, str],
     max_iterations: int,
     max_consecutive_errors: int,
@@ -733,6 +739,7 @@ def _assemble_stack(
             connection=connection,
         ),
         request_headers=RequestHeaders(
+            allow_gateway_login=allow_gateway_login,
             session_id=session_id,
             parent_session_id=parent_session_id,
             use_route_session_context=use_route_session_context,

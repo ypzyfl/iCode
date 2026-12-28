@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 from aiohttp import ClientPayloadError, web
 from aiohttp.test_utils import TestClient, TestServer
+from aixcoding.tests.branding import serve_banner
 from rich.console import Console
 
 from chrys import __version__
@@ -1925,21 +1926,12 @@ def test_textual_serve_banner_is_aixcoding_branded() -> None:
 
 # AIxCoding branding: banner GBK assertions
 def test_textual_serve_banner_gbk_stdout_does_not_crash() -> None:
-    code = (
-        "import sys; sys.stdout.reconfigure(encoding='gbk'); "
-        "from rich.console import Console; "
-        "from chrys.app.cli.serve import _icode_serve_logo; "
-        "Console().print(_icode_serve_logo(), highlight=False)"
-    )
-    result = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True)
-    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    serve_banner.assert_gbk_output()
 
 
 # AIxCoding branding: banner GBK assertions
 def test_icode_serve_logo_avoids_upper_half_block() -> None:
-    banner = serve_cli._icode_serve_logo()
-    assert "▀" not in banner
-    assert {char for char in banner if char in "▀▄█"} <= {"▄", "█"}
+    serve_banner.assert_block_characters(serve_cli._icode_serve_logo())
 
 
 def test_chrys_server_normalizes_ipv6_default_public_url() -> None:

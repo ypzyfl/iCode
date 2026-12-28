@@ -1726,17 +1726,18 @@ def test_classified_headless_error_says_what_went_wrong_with_the_raw_detail(
     human = _run_in_locales(monkeypatch, capsys, ["hello", "--agent", "Headless"])
     machine = _run_in_locales(monkeypatch, capsys, ["hello", "--agent", "Headless", "--json"])
 
+    # AIxCoding branding: offline error text
+    offline_hint = "The device running AIxCoding doesn't seem to have a network connection. Check it first."
     english = (
         "Can't resolve api.example.com. Check your network connection and DNS; "
         "if the address is wrong, fix the base URL in the model profile. "
-        # AIxCoding branding: offline error text
-        "The device running AIxCoding doesn't seem to have a network connection. Check it first."
+        f"{offline_hint}"
     )
     assert human["en"] == human["zh-Hans"] == (1, "", f"Error: {english}\n{detail_line}")
     # Machine output keeps the raw diagnostic and the English repair hint.
     assert machine["en"][2] == machine["zh-Hans"][2]
     assert json.loads(machine["en"][2]) == {
-        "error": "Connection error. The device running iCode doesn't seem to have a network connection. Check it first.",
+        "error": f"Connection error. {offline_hint}",
         "code": code,
         "session_id": "session-1",
     }

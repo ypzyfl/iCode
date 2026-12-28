@@ -105,6 +105,8 @@ class RequestHeaders:
     use_route_session_context: bool = False
     request_role: RequestRole | None = None
     request_scope: RequestScope | None = None
+    # AIxCoding auth: bind gateway access to the client, never to a model name or hostname.
+    allow_gateway_login: bool = True
 
     def route_session_id(self) -> str | None:
         """The session the request being built belongs to, as the session headers name it."""
@@ -136,7 +138,7 @@ class RequestHeaders:
         try:
             from chrys.kernel.aixcoding.auth import login_token_header_value
 
-            login_token = login_token_header_value()
+            login_token = login_token_header_value() if self.allow_gateway_login else ""
         except Exception:
             login_token = ""
         session_id = self.route_session_id()

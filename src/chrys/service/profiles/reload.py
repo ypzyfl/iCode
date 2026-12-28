@@ -81,11 +81,13 @@ class ProfileReload:
         kept: list[str] = []
         skipped: list[str] = []
         if self.models is not None:
-            files = scan_models(self.models.directory)
+            # AIxCoding catalog: reload model sources with the registry's priority rules
+            _, files = self.models.read_profiles(self.models.directory)
             self._model_files = files
             if files.directory_error is not None:
                 raise ConfigError(_DIRECTORY_FAILED.bind(path=DisplayPath(self.models.directory)))
             loaded = dict(files.loaded)
+            sources: list[tuple[Path, ModelProfile]] = []
             for path in files.fingerprints:
                 model = loaded.get(path)
                 if model is None:
@@ -95,7 +97,8 @@ class ProfileReload:
                         skipped.append(location)
                         continue
                     kept.append(location)
-                self.models.register(model, source=path)
+                sources.append((path, model))
+            self.models.register_sources(sources, files)
         if self.agents is not None:
             scan = scan_agents(self.agents.directory)
             self._agent_files = scan

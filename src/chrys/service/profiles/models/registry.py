@@ -111,8 +111,22 @@ class ModelProfileRegistry:
         Keeping acquisition separate lets async frontends move disk I/O to a
         worker thread and install the result back on their owning event loop.
         """
+        # AIxCoding catalog: select model sources (service/aixcoding/models/selection)
+        from chrys.service.aixcoding.models.selection import identify_server_sources
+
         target = directory or _default_user_dir()
-        return target, scan_profile_dir(target)
+        return target, identify_server_sources(scan_profile_dir(target))
+
+    def register_sources(
+        self, sources: Sequence[tuple[Path, ModelProfile]], scan: ProfileDirScan[ModelProfile]
+    ) -> None:
+        """Keep every scanned path for reload and deletion, with one effective model per id."""
+        from chrys.service.aixcoding.models.selection import preferred_profiles
+
+        with self._lock:
+            self._profiles.update(preferred_profiles(sources, scan))
+            self.sources.update(sources)
+            self.revision += len(sources)
 
     def install_profiles(self, directory: Path, profiles: ProfileDirScan[ModelProfile]) -> int:
         """Install profiles already read from *directory* into this registry."""
@@ -123,15 +137,13 @@ class ModelProfileRegistry:
             # (avoids the user creating two profiles that only differ in
             # case and then being unable to tell them apart in listings).
             seen_names: dict[str, str] = {}
-            # Duplicate ids collapse into a single registry entry (the later file
-            # wins), silently hiding the earlier profile.  Warn so the user knows a
-            # file is shadowed instead of losing it on the next delete.
+            # A delete removes every source, including shadowed files.
             seen_ids: dict[str, Path] = {}
             for path, profile in profiles.loaded:
                 if profile.id in seen_ids:
                     logger.warning(
                         "Duplicate model profile id %r found (files: %s, %s) — "
-                        "the later file overrides the earlier one; rename or delete one to avoid losing it.",
+                        "only one takes effect; deleting the profile may remove both files.",
                         profile.id,
                         seen_ids[profile.id],
                         path,
@@ -149,7 +161,7 @@ class ModelProfileRegistry:
                     )
                 else:
                     seen_names[key] = profile.id
-                self.register(profile, source=path)
+            self.register_sources(profiles.loaded, profiles)
             return len(profiles.loaded)
 
     def load_profiles(self, directory: Path | None = None) -> int:
