@@ -20,17 +20,17 @@ from chrys.app.cli import app as cli_app
 
 
 @pytest.mark.parametrize(
-    ("argv", "module_name", "attr", "expected_display"),
+    ("argv", "module_name", "attr"),
     [
-        (["chrys", "run", "hello", "--agent", "Code"], "chrys.app.cli.run", "main", "run"),
-        (["chrys", "workflow", "run", "demo-workflow"], "chrys.app.cli.workflow", "main", "workflow run"),
-        (["chrys", "workflows", "run", "demo-workflow"], "chrys.app.cli.workflow", "main", "workflow run"),
-        (["chrys", "rsi", "eval", "--agent", "Code"], "chrys.app.cli.rsi", "main", "rsi eval"),
-        (["chrys", "rsi", "optimize", "task-1"], "chrys.app.cli.rsi", "main", "rsi optimize"),
+        (["chrys", "run", "hello", "--agent", "Code"], "chrys.app.cli.run", "main"),
+        (["chrys", "workflow", "run", "demo-workflow"], "chrys.app.cli.workflow", "main"),
+        (["chrys", "workflows", "run", "demo-workflow"], "chrys.app.cli.workflow", "main"),
+        (["chrys", "rsi", "eval", "--agent", "Code"], "chrys.app.cli.rsi", "main"),
+        (["chrys", "rsi", "optimize", "task-1"], "chrys.app.cli.rsi", "main"),
     ],
 )
 def test_real_main_blocks_headless_command_before_tasks_and_dispatch(
-    monkeypatch, capsys, argv: list[str], module_name: str, attr: str, expected_display: str
+    monkeypatch, capsys, argv: list[str], module_name: str, attr: str
 ) -> None:
     calls: list[object] = []
     monkeypatch.setattr(startup, "_TASKS", (lambda: calls.append("startup-task"),))
@@ -44,8 +44,7 @@ def test_real_main_blocks_headless_command_before_tasks_and_dispatch(
     assert exc_info.value.code == 2
     assert calls == []
     err = capsys.readouterr().err
-    assert "无头模式已禁用" in err
-    assert expected_display in err
+    assert err == "无头模式已禁用。\n"
 
 
 @pytest.mark.parametrize(

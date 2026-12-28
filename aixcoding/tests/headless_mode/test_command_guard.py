@@ -70,10 +70,7 @@ def test_enforce_command_guard_exits_two_with_stderr_prompt(capsys) -> None:
 
     assert exc_info.value.code == 2
     err = capsys.readouterr().err
-    assert "无头模式已禁用" in err
-    assert "rsi optimize" in err
-    assert "aixcoding-cli" in err
-    assert "acp" not in err
+    assert err == "无头模式已禁用。\n"
 
 
 def test_enforce_command_guard_passes_through_preserved_argv(capsys) -> None:

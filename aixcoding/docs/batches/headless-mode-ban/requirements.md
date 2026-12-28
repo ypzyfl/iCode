@@ -33,7 +33,7 @@
 
 ## 用户场景
 
-1. 用户在终端敲 `icode run "…" -a Code` → 直接被拒绝，stderr 提示无头模式已禁用并引导使用 TUI 或 ACP，不调用模型。
+1. 用户在终端敲 `icode run "…" -a Code` → 直接被拒绝，stderr 输出无头模式禁用提示，不调用模型。
 2. 桌面端以 `icode acp --agent Code --approval manual` 启动 ACP stdio 服务 → 行为不变，`initialize` 正常响应。
 3. 用户在终端敲 `icode workflow list` / `icode rsi start` / `icode agent list` → 与改造前一致可用。
 4. 用户在真实终端敲 `icode` → 正常进入 TUI。

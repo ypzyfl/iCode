@@ -15,7 +15,7 @@ from collections.abc import Sequence
 _WORKFLOW_COMMANDS = frozenset({"workflow", "workflows"})
 _DISABLED_RSI_SUBCOMMANDS = frozenset({"eval", "optimize"})
 
-_BLOCKED_MESSAGE = "无头模式已禁用:不支持通过命令行无头执行({command})。请运行 aixcoding-cli 使用交互界面。"
+_BLOCKED_MESSAGE = "无头模式已禁用。"
 
 
 def blocked_command(argv: Sequence[str]) -> str | None:
@@ -34,8 +34,7 @@ def blocked_command(argv: Sequence[str]) -> str | None:
 
 def enforce_command_guard(argv: Sequence[str]) -> None:
     """Exit with code 2 and a stderr prompt when *argv* targets a disabled command."""
-    command = blocked_command(argv)
-    if command is None:
+    if blocked_command(argv) is None:
         return
-    sys.stderr.write(_BLOCKED_MESSAGE.format(command=command) + "\n")
+    sys.stderr.write(_BLOCKED_MESSAGE + "\n")
     raise SystemExit(2)

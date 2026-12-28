@@ -7,11 +7,11 @@
 命令：
 
 ```
-uv run ruff check src/chrys/app/aixcoding/startup/command_guard.py aixcoding/tests/headless_mode/test_command_guard.py
-uv run ruff format --check src/chrys/app/aixcoding/startup/command_guard.py aixcoding/tests/headless_mode/test_command_guard.py
+uv run ruff check src/chrys/app/aixcoding/startup/command_guard.py scripts/check_wheel.py aixcoding/tools/check_wheel_guard.py aixcoding/tests/headless_mode/
+uv run ruff format --check src/chrys/app/aixcoding/startup/command_guard.py scripts/check_wheel.py aixcoding/tools/check_wheel_guard.py aixcoding/tests/headless_mode/
 ```
 
-结果：`All checks passed!` / `2 files already formatted`（exit 0）。
+结果：`All checks passed!` / `6 files already formatted`（exit 0）。
 
 命令：
 
@@ -19,7 +19,7 @@ uv run ruff format --check src/chrys/app/aixcoding/startup/command_guard.py aixc
 uv run pytest tests/app/cli/test_app.py aixcoding/tests/headless_mode -q -p no:cacheprovider
 ```
 
-结果：`95 passed in 10.04s`。
+结果：`97 passed in 15.08s`。
 
 命令：
 
@@ -27,9 +27,22 @@ uv run pytest tests/app/cli/test_app.py aixcoding/tests/headless_mode -q -p no:c
 uv run python aixcoding/tools/check_docs.py
 uv run python aixcoding/tools/check_docs.py --closure
 uv run python aixcoding/tools/gen_customizations.py --strict
+uv run python aixcoding/tools/check_r2_diff.py --base f93ddc2d
+uv run python aixcoding/tools/check_r3_markers.py --base f93ddc2d
 ```
 
-结果：`check_docs: scanned 44 ADR(s), 69 design(s), 68 self-review(s) under aixcoding/docs` / `check_docs: OK`；closure `check_docs: OK`；`gen_customizations: check OK — 176 registration row(s) / 263 marker(s) across 32 design(s), 31 retired id(s), 0 warning(s)`。
+结果：`check_docs: scanned 44 ADR(s), 69 design(s), 68 self-review(s) under aixcoding/docs` / `check_docs: OK`；closure `check_docs: OK`；`gen_customizations: check OK — 177 registration row(s) / 265 marker(s) across 32 design(s), 31 retired id(s), 0 warning(s)`；`check_r2_diff: base=f93ddc2d changed=15 upstream_changed=2 approved_pool=157 ... check_r2_diff: OK`；`check_r3_markers: base=f93ddc2d upstream_changed=2 marker_checked=2 exempt=3 ... check_r3_markers: OK`。
+
+## 2026-12-28 打包与 wheel 验证
+
+命令：
+
+```
+uv build
+uv run python scripts/check_wheel.py dist/icode_tui-0.38.0-py3-none-any.whl
+```
+
+结果：`Successfully built dist/icode_tui-0.38.0-py3-none-any.whl`；wheel 在干净 uv tool 环境安装后输出 `Installed 1 executable: aixcoding-cli` / `==> aixcoding-cli reports 0.38.0; 12 help screens render` / `==> aixcoding-cli refuses 5 disabled headless command(s)` / `==> installed package probes pass`（exit 0）。
 
 命令：
 
@@ -55,7 +68,7 @@ rsi eval
 rsi optimize
 ```
 
-结果：5 条全部 `exit=2`，stderr 首行 `无头模式已禁用:不支持通过命令行无头执行(<命令名>)。请运行 aixcoding-cli 使用交互界面。`
+结果：5 条全部 `exit=2`，stderr 首行 `无头模式已禁用。`
 
 B 组（保留命令）：
 

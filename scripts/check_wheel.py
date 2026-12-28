@@ -42,9 +42,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # AIxCoding branding: wheel command probe
 COMMAND = "aixcoding-cli"
 # Every command app/cli/app.py dispatches, plus the bare entry point and one plural alias.
+# AIxCoding headless-mode-ban: run is refused by the startup guard, so it is probed for refusal below
 HELP_COMMANDS = (
     (),
-    ("run",),
     ("agent",),
     ("agents",),
     ("model",),
@@ -227,6 +227,13 @@ def check_install(wheel: Path, version: str, *, all_ripgrep: bool) -> None:
             if not usage.startswith(f"{expected} "):
                 sys.exit(f"{' '.join([COMMAND, *subcommand])} --help printed {usage!r}, not {expected!r}")
         print(f"==> {COMMAND} reports {version}; {len(HELP_COMMANDS)} help screens render", flush=True)
+
+        # AIxCoding headless-mode-ban: disabled headless commands are probed for their refusal contract
+        sys.path.insert(0, str(REPO_ROOT))
+        from aixcoding.tools.check_wheel_guard import probe_disabled_headless
+
+        refused_count = probe_disabled_headless(run, icode, COMMAND)
+        print(f"==> {COMMAND} refuses {refused_count} disabled headless command(s)", flush=True)
 
         tool_env = root / "tools" / DISTRIBUTION_NAME.lower()
         interpreter = tool_env / ("Scripts/python.exe" if windows else "bin/python")

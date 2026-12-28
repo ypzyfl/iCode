@@ -8,7 +8,7 @@
 - 责任人：施利利
 - 状态：已确认
 - 确认日期：2026-12-28
-- 确认意见：
+- 确认意见：同意新增的 R2 项
 
 ## 方案概述
 
@@ -44,7 +44,7 @@ icode …（任意调用）
 
 - 由于守卫在参数解析前执行，被禁命令的 `--help` 也会被拒绝（`workflow run --help`、`rsi eval --help` 同理）；`workflow --help`、`rsi --help` 等保留。
 - 复数别名 `workflows` 与上游 `_PLURAL_ALIASES` 对齐（当前影响被禁命令的别名只有 `workflows -> workflow`）。
-- 提示文案（中文定制文案，ADR-0010）：包含“无头模式已禁用”、被拦命令名，以及可用入口提示（`aixcoding-cli` 使用交互界面）；标点用半角（`:` `(` `)`）以避免新增 RUF001 豁免（R13）。退出码固定 `2`（与参数/用法拒绝同档）。
+- 提示文案（中文定制文案，ADR-0010）：固定输出 `无头模式已禁用。`（不拼接命令名与入口引导）；退出码固定 `2`（与参数/用法拒绝同档）。
 
 ### 代码落点
 
@@ -52,6 +52,7 @@ icode …（任意调用）
   - 纯函数 `blocked_command(argv: Sequence[str]) -> str | None`（返回被禁的展示命令名或 None）；
   - `enforce_command_guard(argv: Sequence[str]) -> None`：命中时打印 stderr 并 `raise SystemExit(2)`；
   - 不依赖任何上游模块、不读环境变量/配置、无 I/O 副作用（除 stderr），异常路径仅 `SystemExit`。
+- 新增定制开发工具：`aixcoding/tools/check_wheel_guard.py`（wheel 检查对禁用命令的拒绝契约探测，stdlib-only，不进 wheel；供 `scripts/check_wheel.py` 导入）。
 - 修改定制文件：`src/chrys/app/aixcoding/startup/__init__.py`
   - 在 `aixcoding_startup()` 开头、`_TASKS` 循环之前调用 `enforce_command_guard(sys.argv[1:])`；
   - 不加入 `_TASKS`，不进入 per-task `except Exception` 吞错路径（`SystemExit` 继承自 `BaseException`，且显式在循环外调用）；既有任务顺序与幂等语义不变。
@@ -68,21 +69,22 @@ icode …（任意调用）
 
 | 方案 | 优点 | 缺点 | 升级冲突面（文件数×行数×耦合度，R1） | 结论 |
 |---|---|---|---|---|
-| **启动守卫（本方案）** | 上游产品代码零改动；在分发前最早拒绝且无副作用；ACP/serve/TUI 天然隔离；回滚只需撤销定制改动 | `--help` 仍展示被禁命令；依赖 C004 启动挂接（已有登记与测试锚点）；上游 1 条分发测试需适配 | **0 上游产品文件**（仅 R2 测试适配 1 文件） | **采用** |
+| **启动守卫（本方案）** | 上游产品代码零改动；在分发前最早拒绝且无副作用；ACP/serve/TUI 天然隔离；回滚只需撤销定制改动 | `--help` 仍展示被禁命令；依赖 C004 启动挂接（已有登记与测试锚点）；上游 1 条分发测试与 wheel 检查脚本需适配 | **0 上游产品文件**（R2：测试适配 1 文件 + wheel 检查脚本 1 文件） | **采用** |
 | 改 `app/cli/app.py::main()` 分发前拦截/删分支 | 逻辑最直观，与分发同处 | 上游产品代码改动与 marker；入口重构时冲突；仍需改测试 | 1 文件 ~10 行 | 否（违反“尽量不改上游代码”） |
 | 从上游 parser/各子命令模块移除 | 帮助文案干净、无法绕过 | 3+ 上游文件、删除上游能力与大量测试，违反 R1/R2 | 3-4 文件，数十~上百行 | 否 |
 | 在 `run.py`/`workflow.py`/`rsi.py` 内部各自拦截 | 直接调用模块也会被禁 | 3 个上游文件，拦截发生在参数解析/入口之后；上方面积大 | 3 文件 | 否 |
 | 扩大禁用范围（连同 workflow list/validate、rsi start 等） | 口径更“彻底” | 误伤管理与调试能力，与责任人确认的范围冲突 | 同启动守卫 | 否（已确认保留） |
 
-R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcoding/startup/command_guard.py`；上游无新增接线、无新增 marker；复用既有 C004 启动挂接点，接线点数量为零新增。
+R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcoding/startup/command_guard.py`；上游产品代码无新增接线、无新增 marker；复用既有 C004 启动挂接点，接线点数量为零新增；另有 2 处上游工具/测试适配（`tests/app/cli/test_app.py`、`scripts/check_wheel.py`），均列入 R2 表并带 marker。
 
 ## 上游改动清单（R2）
 
-上游产品代码 0 文件。唯一上游改动为测试适配（`tests/` 视同上游，需责任人签认本文档批准）：
+上游产品代码 0 文件。上游改动为测试适配与打包检查脚本适配（`tests/`、`scripts/` 视同上游，需责任人签认本文档批准）：
 
 | 文件 | 改什么 | 预估行数 | 标记注释位置 |
 |---|---|---|---|
 | `tests/app/cli/test_app.py` | `test_chrys_run_dispatches_to_run_subcommand`：`cli_app.main()` 在 `["chrys","run",...]` 下被守卫拒绝，旧断言（返回 fake run_main 的 7）不再成立；改为断言被拒（`SystemExit` 退出码 2、未调用 `run_module.main`、stderr 含禁用提示）。其余 `rsi list`、ACP、serve、TUI、help 用例保留不动（均已实测/确认与改造兼容）。 | ~10 行（净改 1 个测试函数） | 改动处上一行加单行英文 marker `# AIxCoding headless-mode-ban: run is disabled by startup command guard (src/chrys/app/aixcoding/startup)` |
+| `scripts/check_wheel.py` | `HELP_COMMANDS` 移除 `("run",)`；在 `check_install` 内接入仓库根 `sys.path` 并调用 fork 侧 `aixcoding/tools/check_wheel_guard.py::probe_disabled_headless`（复用现有 `run()`，由 helper 把非 0 退出当作待校验结果）探测禁用契约：退出码 2、stdout 为空、stderr 含禁用提示；该定制模块在 `aixcoding/tools/`，stdlib-only。其余命令的 help 检查不变。原因：守卫拒绝 `run --help`，原 wheel 检查执行到该命令必然失败（PR #200 评审 blocker-2）。 | ~8 行 | `HELP_COMMANDS` 上一行与 `check_install` 调用块上一行各加 `# AIxCoding headless-mode-ban: ...` marker（共 2 处） |
 
 若责任人不同意改动上游测试，替代路径是把该断言改为测试允许命令/删除该用例（同样属于上游测试改动的其他形态）；不存在保持旧断言同时实现禁用的不改测试方案。
 
@@ -100,18 +102,19 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 
 上游产品代码零接触：复用既有 C004（`src/chrys/app/cli/app.py:188`，`AIxCoding customizations: startup hooks on every icode invocation`，登记于 `batches/auth-logging/design.md`）；本批次对 `src/chrys/app/aixcoding/startup/__init__.py` 的修改与新增 `command_guard.py` 均在定制包内，不产生新的上游产品定制点。
 
-唯一上游 marker 是 R2 表批准的测试适配（`tests/app/cli/test_app.py`）：
+上游 marker 两处，均为 R2 表批准的适配（测试 `tests/app/cli/test_app.py` 与打包检查脚本 `scripts/check_wheel.py`）：
 
 | id | 落点 | marker 锚 | 预期计数 | anchor | risk | removal_condition |
 |---|---|---|---|---|---|---|
 | headless-mode-ban:test-app-run-guard | tests/app/cli/test_app.py | AIxCoding headless-mode-ban: run is disabled by startup command guard | 1 | `tests/app/cli/test_app.py::test_chrys_run_dispatches_to_run_subcommand`（`run` 分发断言） | 低（单条测试断言适配，冲突面单函数级） | 〔政策变更〕无头模式禁用政策被推翻（命令守卫整体退役）时移除 |
+| headless-mode-ban:check-wheel-guard | scripts/check_wheel.py | AIxCoding headless-mode-ban: | 2 | `scripts/check_wheel.py`（`HELP_COMMANDS` 移除 `run`；`check_install` 内接入 `sys.path` 并调用；探测逻辑在 `aixcoding/tools/check_wheel_guard.py`） | 中（三平台 wheel 检查） | 〔政策变更〕无头模式禁用政策被推翻（命令守卫整体退役）时移除 |
 
 ## 风险与最坏情况
 
 - **误伤保留命令**：守卫只匹配 4 个精确模式；测试计划覆盖全部边界（`workflow list/validate/default/--help`、`rsi start/list/dataset/--help`、`acp`、`serve`、TUI、`--help`/`--version`、未知子命令回退）。命中误伤的修复是改匹配表后覆盖测试；回滚 `git revert` 定制提交即可恢复。
 - **绕过**：`python -c "from chrys.app.cli.run import main; main(...)"` 等直接导入调用可绕过。行为属于产品策略而非安全边界，已在非目标中确认。
 - **帮助文案不一致**：`--help` 仍列出被禁命令；因不改上游 parser，这是已知取舍（用户已知悉“尽量不改上游代码”）；若后续要求隐藏，需另批 R2 修改上游 parser。
-- **上游测试改动**：仅 1 条分发测试断言更新，经签认本文档的 R2 表批准；若上游重构该测试，合并冲突面为单函数级。
+- **上游测试与打包检查脚本改动**：仅 1 条分发测试断言更新与 `scripts/check_wheel.py` 的 1 处探测适配，经签认本文档的 R2 表批准；若上游重构，合并冲突面为单函数/单探测块级。
 - **无日志副作用**：守卫在 `_configure_environment`/`_ensure_file_sink` 之前退出，被拒调用不写文件日志（仅 stderr）；这是“快速无副作用拒绝”的有意设计；如未来要求落日志可调整顺序，但当前不需要。
 - **最坏情况**：守卫逻辑写错导致某保留命令被误拦或某禁用命令漏拦——上述映射表与 A/B/C 手工场景 + 自动化测试可检出；最坏只需删除 `enforce_command_guard` 调用并回滚测试改动，无数据/状态迁移。
 
@@ -135,4 +138,5 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 3. 定制测试全量 `uv run pytest aixcoding/tests -m "not integration and not gc_calibration"`；
 4. 手工/子进程验收（A/B/C 组：禁用 / 保留 / ACP 与 serve 不受影响），结果记入 `verification.md`；
 5. 文档及定制点对账：`uv run python aixcoding/tools/check_docs.py`（签认后 `--closure`）与 `uv run python aixcoding/tools/gen_customizations.py --strict`；
-6. 门禁：改动文件 `ruff check` / `ruff format --check` / `ty check --python-platform linux|darwin|win32 src/chrys`。
+6. 门禁：改动文件 `ruff check` / `ruff format --check` / `ty check --python-platform linux|darwin|win32 src/chrys`；
+7. 打包验证：`uv build` 后 `uv run python scripts/check_wheel.py dist/icode_tui-*.whl`（含被禁命令退出码 2 / stdout 空 / stderr 提示探测）。

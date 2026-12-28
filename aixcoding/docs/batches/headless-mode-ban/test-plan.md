@@ -10,6 +10,7 @@
   - 设定 `sys.argv` 为保留命令（`acp`、`serve`、`workflow list`、`rsi list`、`rsi start`、默认 TUI、`--help`、`--version`），断言不被守卫拦截并进入原分发（可用已有测试桩/仅 monkeypatch 下游分派函数作为协作者，不 mock `aixcoding_startup`/`main`）。
 - **回归层**：上游 CLI 相邻测试：`tests/app/cli/test_app.py`（含 R2 批准的单用例适配）、`test_run.py`、`test_workflow.py`、`test_workflow_validate.py`、`test_rsi*.py`、`tests/app/acp/test_stdio.py`（ACP 不受影响）。
 - **端到端手工层**：A（禁用）/ B（保留）/ C（ACP 与 serve 不受影响）三组子进程/管道验收，命令与结果记入 `verification.md`（2026-12-28）；D 组无终端场景已确认不改造，仅作现状参考、不参与验收。
+- **打包检查层**：`scripts/check_wheel.py` 在 wheel 干净安装后对禁用命令断言退出码 2、stdout 为空、stderr 含禁用提示；`aixcoding/tests/headless_mode/test_wheel_probe_contract.py` 锁定该探测契约。
 
 ## 覆盖矩阵
 
@@ -22,7 +23,8 @@
 | `serve` 不被拦截 | `test_command_guard.py`；`tests/app/cli/test_app.py` 现有 serve 分发用例；手工/子进程验收（verification.md：`serve --help` 退出码 0；`serve` 浏览器端到端需人工、未自动化） | 单元 + 回归 + 手工 |
 | `acp` 无 TTY 正常 initialize、不受守卫影响 | `aixcoding/tests/acp/` 现有测试；`tests/app/acp/test_stdio.py`；手工/子进程 ACP initialize 管道握手（verification.md：PASS） | 行为锚定/回归 + 手工 |
 | 无终端 TUI 维持现状 | 无新增拦截测试；守卫 allow 矩阵覆盖默认 TUI 与 `__tui_subprocess__`；无终端 TUI 不改造，仅现状观察 | 单元 + 手工观察 |
-| 上游产品代码零改动 / 仅批准测试改动 | `git diff` 核对 R2 表；`uv run python aixcoding/tools/gen_customizations.py --strict`；`check_docs.py` | 检查 |
+| wheel 安装后被禁命令拒绝契约 | 定制契约测试 `aixcoding/tests/headless_mode/test_wheel_probe_contract.py`；打包验证 `scripts/check_wheel.py`（退出码 2 / stdout 空 / stderr 提示） | 契约 + 打包 |
+| 上游产品代码零改动 / 仅批准适配改动（测试 + `scripts/check_wheel.py`） | `git diff` 核对 R2 表；`uv run python aixcoding/tools/gen_customizations.py --strict`；`check_docs.py` | 检查 |
 | 新增测试全绿、既有回归通过 | `uv run pytest aixcoding/tests/headless_mode -n0`；`uv run pytest tests/app/cli -n0`；`uv run pytest aixcoding/tests -m "not integration and not gc_calibration"` | 全量回归 |
 
 ## 异常与降级路径

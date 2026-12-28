@@ -21,7 +21,7 @@
   - 改动范围：新增 `src/chrys/app/aixcoding/startup/command_guard.py`（纯字符串匹配，命中后写 stderr 并 `SystemExit(2)`）；`src/chrys/app/aixcoding/startup/__init__.py:42` 在 `_TASKS` 循环之前调用守卫（不在吞错的 `except Exception` 路径内）；`tests/app/cli/test_app.py` 的 `run` 分发用例改为断言被拒并带 marker；新增 `aixcoding/tests/headless_mode/` 两个测试文件与批次文档/ADR。
   - 入口与绕过核对：`pyproject.toml` 仅注册 `aixcoding-cli` 指向 `chrys.app.cli.app:main`，`pyapp_main` 也经过 `main()`；除设计已声明的直接 import 外无其它绕过入口；`src/` 与 `aixcoding/` 内无程序调用被禁命令（仅注释与文档示例）。
   - 评审已验证：分发口径与守卫匹配规则一致（`src/chrys/app/cli/app.py:184-244`，`_PLURAL_ALIASES` 中与被禁命令相关的只有 `workflows`）；真实入口输出中文提示并以 2 退出；`tests/app/cli/test_app.py` 与 `aixcoding/tests/headless_mode` 共 95 通过；`ruff check` / `ruff format --check`、`ty check` 三平台、`check_docs.py` / `--closure`、`gen_customizations.py --strict` 通过；`verify.py --smart`：upstream tests 419 + architecture 393 通过，custom 1956 passed / 6 failed（`test_binary_cd` 本机无 `sha256sum` 的既有环境问题）/ 49 skipped。
-  - 评审意见落实：模块 docstring 已说明命令守卫在逐任务容器之外、命中时以退出码 2 终止进程；设计图函数名已为 `enforce_command_guard`；提示文案使用实际命令 `aixcoding-cli`，仅指引“运行 aixcoding-cli 使用交互界面”；`test-plan.md` 覆盖矩阵引用真实用例名；`plan.md` 状态与 `requirements.md` 验收复选框已同步；ADR 已由责任人签认（2026-12-28）。
+  - 评审意见落实：模块 docstring 已说明命令守卫在逐任务容器之外、命中时以退出码 2 终止进程；设计图函数名已为 `enforce_command_guard`；提示文案仅输出 `无头模式已禁用。`；`test-plan.md` 覆盖矩阵引用真实用例名；`plan.md` 状态与 `requirements.md` 验收复选框已同步；ADR 已由责任人签认（2026-12-28）。
 - 未修项（次要问题，责任人拍板不修）：
   - `tests/app/cli/test_app.py` 的 `test_chrys_run_dispatches_to_run_subcommand` 现断言“被拒绝”，测试名与断言相反｜不修理由：设计为控制冲突面保留原名，评审认为可以接受。
 - 已知取舍（与确认范围一致，不要求修改）：
