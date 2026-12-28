@@ -1,6 +1,3 @@
-# ruff: noqa: RUF001
-# (Chinese messages use full-width punctuation -- file-level so a ruff format
-#  reflow cannot strand a line-level noqa; batches/headless-mode-ban design)
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
 """Reject disabled headless execution commands at CLI startup.
@@ -18,7 +15,7 @@ from collections.abc import Sequence
 _WORKFLOW_COMMANDS = frozenset({"workflow", "workflows"})
 _DISABLED_RSI_SUBCOMMANDS = frozenset({"eval", "optimize"})
 
-_BLOCKED_MESSAGE = "无头模式已禁用：不支持通过命令行无头执行（{command}）。请运行 aixcoding-cli 使用交互界面。"
+_BLOCKED_MESSAGE = "无头模式已禁用:不支持通过命令行无头执行({command})。请运行 aixcoding-cli 使用交互界面。"
 
 
 def blocked_command(argv: Sequence[str]) -> str | None:

@@ -19,7 +19,7 @@ uv run ruff format --check src/chrys/app/aixcoding/startup/command_guard.py aixc
 uv run pytest tests/app/cli/test_app.py aixcoding/tests/headless_mode -q -p no:cacheprovider
 ```
 
-结果：`95 passed in 11.61s`。
+结果：`95 passed in 10.04s`。
 
 命令：
 
@@ -55,7 +55,7 @@ rsi eval
 rsi optimize
 ```
 
-结果：5 条全部 `exit=2`，stderr 首行 `无头模式已禁用：不支持通过命令行无头执行（<命令名>）。请运行 aixcoding-cli 使用交互界面。`
+结果：5 条全部 `exit=2`，stderr 首行 `无头模式已禁用:不支持通过命令行无头执行(<命令名>)。请运行 aixcoding-cli 使用交互界面。`
 
 B 组（保留命令）：
 
