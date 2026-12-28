@@ -80,6 +80,7 @@ def _make_controller(
     class _State:
         run = _Run()
         submit = _Submit()
+        transition_busy = False
 
     class _Services:
         model_registry = registry
@@ -176,12 +177,14 @@ def test_model_config_screen_hides_server_owned_profiles(monkeypatch: pytest.Mon
     registry = ModelProfileRegistry()
     registry.register(_profile("srv-model"))
     registry.register(_profile("user-model"))
+    registry.managed["plugin-model"] = _profile("plugin-model")
     monkeypatch.setattr(
         "chrys.service.aixcoding.models.catalog.server_owned_profile_ids",
         lambda: frozenset({"srv-model"}),
     )
     screen = ModelConfigScreen(registry)
 
+    assert {profile.id for profile in registry.list_profiles()} == {"srv-model", "user-model", "plugin-model"}
     assert [profile.id for profile in screen._listed_profiles()] == ["user-model"]
 
 

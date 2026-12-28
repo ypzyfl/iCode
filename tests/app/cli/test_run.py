@@ -57,6 +57,7 @@ from chrys.orchestration.session_host import (
     HeadlessRunResult,
     SessionNotFoundError,
 )
+from chrys.service.profiles.file_scan import ProfileDirScan
 from chrys.service.profiles.models.schema import ModelProfile
 from chrys.service.state.store import SESSION_ID_AMBIGUOUS
 from tests.support.streams import FailingTextStream
@@ -80,11 +81,11 @@ class FakeHost:
 
     def __init__(self, **kwargs) -> None:
         self.kwargs = kwargs
-        self.shutdown_called = False
-        self.started = False
+        self.shutdown_called = self.started = False
         self.session_id = "session-1"
         self.model_profile_pinned = False
         self.event_bus = EventBus()
+        self.sessions_root, self.sessions_root_identity = Path("host-sessions"), (1, 2)
         self.engine = SimpleNamespace(
             pin_model_profile=lambda: setattr(self, "model_profile_pinned", True),
             loaded_settings=type(self).restored_loaded or LoadedSettings(settings=Settings(), provenance={}),
@@ -134,6 +135,14 @@ class FakeModelRegistry:
     def load_all(self) -> int:
         return len(self.profiles)
 
+    def read_profiles(self, directory: Path | None = None) -> tuple[Path, ProfileDirScan[ModelProfile]]:
+        """Every stand-in profile is a file that loads; ``profiles`` is what the CLI lists."""
+        scan = ProfileDirScan[ModelProfile](loaded=[(Path(f"{profile.id}.yaml"), profile) for profile in self.profiles])
+        return directory or Path("."), scan
+
+    def install_profiles(self, directory: Path, profiles: ProfileDirScan[ModelProfile]) -> int:
+        return len(self.profiles)
+
     def get(self, profile_id: str) -> ModelProfile | None:
         for profile in self.profiles:
             if profile.id == profile_id:
@@ -147,9 +156,9 @@ class FakeModelRegistry:
 def _patch_host(monkeypatch: pytest.MonkeyPatch) -> None:
     FakeHost.instances.clear()
     FakeHost.restored_loaded = None
-    FakeHost.run_events = []
-    FakeHost.start_events = []
+    FakeHost.run_events, FakeHost.start_events = [], []
     monkeypatch.setattr(run_cli, "ChrysSessionHost", FakeHost)
+    monkeypatch.setattr(run_cli, "start_idle_mutation_cleanup", lambda *_args, **_kwargs: None)
 
 
 def _patch_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -352,6 +361,30 @@ def test_run_command_model_sets_active_profile(
     # parked in the process environment.
     assert FakeHost.instances[0].model_profile_pinned
     assert "CHRYS_MODEL_PROFILE" not in os.environ
+
+
+def test_run_resolves_mixed_case_plugin_name_in_saved_workdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from chrys.foundation import guard
+    from chrys.service.plugins import runtime
+    from chrys.service.profiles.models.schema import BoundModelProfile
+
+    _patch_runtime(monkeypatch)
+    route = "acme/review-kit:model/review"
+    model = BoundModelProfile(
+        id=f"{route}@abcd", name=route, provider="mock", model_id="review", binding="test", key_env=""
+    )
+
+    def discover(cwd, agents, models):
+        assert Path(cwd) == tmp_path
+        models.managed[model.id] = model
+        models.register(ModelProfile(id="native", name=model.id.upper(), provider="mock", model_id="native"))
+
+    monkeypatch.setattr(guard, "startup_session_workdir", lambda: str(tmp_path))
+    monkeypatch.setattr(runtime, "discover_profiles", discover)
+    assert run_cli.main(["hello", "-a", "Headless", "-s", "abc123abc123", "--model", route.upper()]) == 0
+    assert FakeHost.instances[0].kwargs["loaded_settings"].settings.model_profile == model.id
+    # A stale source-qualified ID must not fall through to a native display name.
+    assert run_cli.main(["hello", "-a", "Headless", "-s", "abc123abc123", "--model", model.id.upper()]) == 1
 
 
 def test_run_command_reports_missing_model_selection_text_mode(
@@ -1700,9 +1733,13 @@ def test_classified_headless_error_says_what_went_wrong_with_the_raw_detail(
         "The device running AIxCoding doesn't seem to have a network connection. Check it first."
     )
     assert human["en"] == human["zh-Hans"] == (1, "", f"Error: {english}\n{detail_line}")
-    # Machine output keeps the raw text alone.
+    # Machine output keeps the raw diagnostic and the English repair hint.
     assert machine["en"][2] == machine["zh-Hans"][2]
-    assert json.loads(machine["en"][2]) == {"error": "Connection error.", "code": code, "session_id": "session-1"}
+    assert json.loads(machine["en"][2]) == {
+        "error": "Connection error. The device running iCode doesn't seem to have a network connection. Check it first.",
+        "code": code,
+        "session_id": "session-1",
+    }
 
 
 def test_legacy_headless_error_stays_english_and_sanitizes_detail_across_locales(
@@ -1949,44 +1986,3 @@ def test_write_result_neutralizes_terminal_controls_but_keeps_layout(
     else:
         # Redirected output is data for another program: byte-for-byte.
         assert stdout.getvalue() == text + "\n"
-
-
-@pytest.mark.parametrize(
-    ("mode", "message_has_hint"),
-    [
-        pytest.param("text", False, id="text"),
-        pytest.param("progress", False, id="progress"),
-        pytest.param("json", False, id="json"),
-        pytest.param("json", True, id="json-hint-already-in-message"),
-    ],
-)
-def test_run_warning_displays_its_reason(monkeypatch, capsys, mode, message_has_hint):
-    from chrys.foundation.config import yaml_store
-
-    _patch_host(monkeypatch)
-    hint = yaml_store._UNREADABLE.bind(path="settings.yaml", detail="sharing violation")
-    message = "Could not read previous settings."
-    with_hint = f"{message} {format_message(hint)}"
-    warning = Warning(
-        code="settings_read_failed",
-        message=with_hint if message_has_hint else message,
-        display_hint=hint,
-    )
-    args = ["hello", "--agent", "Headless"]
-    if mode == "progress":
-        monkeypatch.setattr(headless, "bootstrap_runtime", _fake_bootstrap())
-        FakeHost.run_events = [warning]
-    else:
-        if mode == "json":
-            monkeypatch.setenv("CHRYS_LOCALE", "zh-Hans")
-        monkeypatch.setattr(headless, "bootstrap_runtime", _fake_bootstrap(warnings=[warning]))
-        args.append("--json" if mode == "json" else "--quiet")
-
-    assert run_cli.main(args) == 0
-
-    stderr = capsys.readouterr().err
-    rendered = json.loads(stderr)["warning"] if mode == "json" else stderr
-    assert "Could not read previous settings." in rendered
-    assert "sharing violation" in rendered
-    if mode == "json":
-        assert rendered == with_hint

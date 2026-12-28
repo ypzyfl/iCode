@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from acp import RequestError
@@ -33,7 +34,10 @@ from chrys.foundation.events.types import (
 )
 from chrys.foundation.models.ask_user import AskUserQuestion
 from chrys.foundation.models.invocations import InvocationOrigin
+from chrys.orchestration.invoker.acp_protocol import AcpPermissionBroker
 from chrys.orchestration.session_host import Cancelled, EndTurn
+from chrys.service.approval.policy import ApprovalMode
+from chrys.service.approval.turn_context import TurnContextHolder
 from tests.app.acp._server_fakes import _FakeClient, _FakeHost, _FakeManager, _FakeSession
 from tests.support.async_tasks import running_task, wait_for_completion, wait_for_started
 from tests.support.waiting import DEFAULT_WAIT_TIMEOUT
@@ -136,6 +140,93 @@ async def test_manual_approval_request_bridges_to_acp_permission() -> None:
     assert responses[0].session_id == "s1"
 
 
+@pytest.mark.parametrize(
+    ("parent_mode", "interactive", "client_name", "advertises_support", "expected"),
+    [
+        (ApprovalMode.AUTO, True, "chrys", True, True),
+        (ApprovalMode.BYPASS, True, "chrys", True, True),
+        (ApprovalMode.BYPASS, False, "chrys", True, False),
+        (ApprovalMode.AUTO, True, "chrys", False, False),
+        (ApprovalMode.AUTO, True, "other-editor", False, True),
+    ],
+)
+async def test_human_only_permission_survives_the_acp_bridge(
+    parent_mode, interactive, client_name, advertises_support, expected
+):
+    child = _FakeHost(event_bus=EventBus())
+    parent_bus = EventBus()
+    judge = AsyncMock()
+    parent = AcpPermissionBroker(
+        event_bus=parent_bus,
+        session_id="parent",
+        caller_name="child",
+        mode_getter=lambda: parent_mode,
+        turn_context=TurnContextHolder(),
+        workspace_roots=[],
+        workspace_cwd="",
+        approval_judge=judge,
+        ask_user_timeout_seconds=None,
+        allow_user_interaction=interactive,
+    )
+    options = (
+        acp_schema.PermissionOption(optionId="allow", name="Allow", kind="allow_once"),
+        acp_schema.PermissionOption(optionId="reject", name="Reject", kind="reject_once"),
+    )
+
+    async def forward(_session_id, tool_call):
+        decision = await parent.on_permission_request(tool_call, options)
+        if decision.action == "cancelled":
+            return acp_schema.RequestPermissionResponse(outcome=acp_schema.DeniedOutcome(outcome="cancelled"))
+        assert decision.option_id is not None
+        return acp_schema.RequestPermissionResponse(
+            outcome=acp_schema.AllowedOutcome(outcome="selected", option_id=decision.option_id)
+        )
+
+    server = ChrysAcpServer(_FakeManager(child), initial_vision=False)  # type: ignore[arg-type]
+    client = _FakeClient(permission_responder=forward)
+    server.on_connect(client)
+    await server.initialize(
+        1,
+        client_info=acp_schema.Implementation(name=client_name, version="0"),
+        client_capabilities=acp_schema.ClientCapabilities(
+            field_meta={"chrys": {"humanOnlyPermission": True}} if advertises_support else None,
+        ),
+    )
+    shown: list[ApprovalRequest] = []
+    responses: list[ApprovalResponse] = []
+
+    async def confirm(event: ApprovalRequest) -> None:
+        shown.append(event)
+        await parent_bus.publish(ApprovalResponse(request_id=event.request_id, approved=True))
+
+    async def collect(event: ApprovalResponse) -> None:
+        responses.append(event)
+
+    await parent_bus.subscribe(ApprovalRequest, confirm)
+    await child.event_bus.subscribe(ApprovalResponse, collect)
+    try:
+        await server._handle_event(
+            "s1",
+            ApprovalRequest(request_id="r1", tool_name="review_note", human_only=True, session_id="s1"),
+            AcpEventBridge(),
+            {},
+        )
+        assert [event.approved for event in responses] == [expected]
+        assert responses[0].outcome == ("user" if expected else "cancelled" if not interactive else "error")
+        assert len(shown) == int(expected)
+        if client_name == "chrys" and not advertises_support:
+            assert not client.permission_requests
+        else:
+            (request,) = client.permission_requests
+            assert request.tool_call.field_meta["chrys"]["humanOnly"] is True
+        if expected:
+            assert shown[0].human_only is True
+            assert shown[0].judging is False
+        judge.evaluate.assert_not_awaited()
+    finally:
+        await parent.close()
+
+
 @pytest.mark.anyio
 async def test_permission_title_falls_back_to_shell_command() -> None:
     """Without an intent summary the title is the command itself, not
@@ -200,6 +291,7 @@ async def test_auto_approval_judging_request_waits_for_flagged_review() -> None:
     assert responses[0].request_id == "r1"
     assert responses[0].approved is False
     assert responses[0].reason == "Rejected by ACP client."
+    assert responses[0].outcome == "user"
     assert responses[0].session_id == "s1"
 
 
@@ -258,6 +350,7 @@ async def test_cancel_interrupts_before_rejecting_pending_permission_and_allows_
         assert len(pending.responses) == 1
         assert pending.responses[0].approved is False
         assert pending.responses[0].reason == "ACP permission request was cancelled."
+        assert pending.responses[0].outcome == "cancelled"
         assert pending.server._pending_permission_cancels == {}
         assert pending.server._pending_permission_tasks == {}
 
@@ -355,6 +448,7 @@ async def test_wedged_permission_client_times_out_with_configured_seconds() -> N
     assert len(responses) == 1
     assert responses[0].approved is False
     assert responses[0].reason == "ACP permission request timed out."
+    assert responses[0].outcome == "timeout"
     assert server._pending_permission_cancels == {}
     assert server._pending_permission_tasks == {}
 
@@ -479,6 +573,7 @@ async def test_out_of_band_cancellation_tombstone_prevents_lost_early_cancel(kin
     if permission:
         assert responses[0].approved is False
         assert responses[0].reason == "ACP permission request was cancelled."
+        assert responses[0].outcome == "cancelled"
     else:
         assert responses[0].cancelled is True
     # The wait was already dead — the client must never see a request for it
@@ -561,8 +656,8 @@ async def test_session_teardown_cancelled_during_wait_release_still_clears_cance
 
     assert server._permission_cancel_tombstones == set()
     assert server._input_cancel_tombstones == set()
-    assert manager.closed_sessions == []
-    assert manager.deleted_sessions == []
+    assert manager.closed_sessions == (["s1"] if lifecycle == "close" else [])
+    assert manager.deleted_sessions == ([(None, "s1")] if lifecycle == "delete" else [])
 
 
 @pytest.mark.anyio
@@ -721,6 +816,7 @@ async def test_cancelled_permission_request_rejects_tool_call() -> None:
     assert len(responses) == 1
     assert responses[0].approved is False
     assert responses[0].reason == "ACP permission request was cancelled."
+    assert responses[0].outcome == "cancelled"
 
 
 @pytest.mark.anyio
@@ -748,6 +844,7 @@ async def test_failed_permission_request_rejects_tool_call() -> None:
     assert len(responses) == 1
     assert responses[0].approved is False
     assert responses[0].reason == "ACP permission request failed or was cancelled."
+    assert responses[0].outcome == "error"
 
 
 @pytest.mark.anyio
@@ -890,3 +987,72 @@ async def test_permission_and_tool_updates_share_call_id_without_reusing_approva
     assert len(responses) == 1
     assert responses[0].request_id == "approval-456"
     assert responses[0].approved is (option_id == "allow")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("option_id", ["allow", "reject", "unrecognized"])
+async def test_permission_requires_a_recognized_choice_to_record_a_persons_decision(option_id: str) -> None:
+    host = _FakeHost(event_bus=EventBus())
+    server = ChrysAcpServer(_FakeManager(host), initial_vision=False)  # type: ignore[arg-type]
+    server.on_connect(_FakeClient(option_id=option_id))
+    responses: list[ApprovalResponse] = []
+
+    async def collect(event: ApprovalResponse) -> None:
+        responses.append(event)
+
+    await host.event_bus.subscribe(ApprovalResponse, collect)
+    await server._request_permission(
+        "s1", ApprovalRequest(request_id="req", tool_name="edit_file", args={"path": "guide.md"}, session_id="s1")
+    )
+    (response,) = responses
+    assert response.approved is (option_id == "allow")
+    assert response.outcome == ("error" if option_id == "unrecognized" else "user")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["sandbox.read", "sandbox.write", "shell"])
+@pytest.mark.parametrize("has_offer", [True, False])
+@pytest.mark.parametrize("answer", ["allow", "allow_session", "reject"])
+async def test_folder_permission_requires_a_reuse_offer(kind: str, has_offer: bool, answer: str) -> None:
+    from chrys.foundation.models.approval_reuse import ApprovalReuseOffer
+
+    async def respond(_session_id: str, _tool_call: Any) -> acp_schema.RequestPermissionResponse:
+        return acp_schema.RequestPermissionResponse(
+            outcome=acp_schema.AllowedOutcome(outcome="selected", optionId=answer)
+        )
+
+    host = _FakeHost(event_bus=EventBus())
+    client = _FakeClient(permission_responder=respond)
+    server = ChrysAcpServer(_FakeManager(host), initial_vision=False)  # type: ignore[arg-type]
+    server.on_connect(client)
+    responses: list[ApprovalResponse] = []
+
+    async def collect(event: ApprovalResponse) -> None:
+        responses.append(event)
+
+    await host.event_bus.subscribe(ApprovalResponse, collect)
+    offer = ApprovalReuseOffer(kind="read_folder", targets=("/folder",)) if has_offer else None
+    await server._request_permission(
+        "s1",
+        ApprovalRequest(
+            request_id="folder",
+            tool_name="read_file",
+            presentation_kind=kind,
+            args={},
+            session_id="s1",
+            reuse_offer=offer,
+        ),
+    )
+    can_remember = has_offer and kind in {"sandbox.read", "sandbox.write"}
+    options = [option.option_id for option in client.permission_requests[0].options]
+    assert options == (["allow", "allow_session", "reject"] if can_remember else ["allow", "reject"])
+    request = client.permission_requests[0]
+    if can_remember:
+        assert request.tool_call.raw_input["grant_folder"] == "/folder"
+        assert "/folder" in request.options[1].name
+    else:
+        assert "grant_folder" not in request.tool_call.raw_input
+    assert len(responses) == 1
+    assert responses[0].approved is (answer == "allow" or (answer == "allow_session" and can_remember))
+    assert responses[0].remember_choice == ("EXACT_SESSION" if answer == "allow_session" and can_remember else "")
+    assert responses[0].outcome == ("error" if answer == "allow_session" and not can_remember else "user")

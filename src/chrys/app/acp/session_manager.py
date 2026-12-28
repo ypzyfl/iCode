@@ -11,7 +11,8 @@ import os
 import tempfile
 import threading
 import uuid
-from collections.abc import AsyncGenerator, Callable, Coroutine
+from collections import Counter
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Iterable, Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from pathlib import Path
@@ -20,12 +21,14 @@ from weakref import WeakValueDictionary
 
 from acp import schema as acp_schema
 
+from chrys.app.acp.errors import _MAX_MESSAGE_CHARS, fits_message
 from chrys.app.acp.hook_confirmations import AcpSessionHookConfirmations
-from chrys.app.acp.json_values import JsonValue, to_json_object
+from chrys.app.acp.json_values import JsonValue, json_text, to_json_object
 from chrys.app.features.session_title.updater import SessionTitleUpdater
 from chrys.app.workspace_commands import (
     ACP_ALREADY_IN_WORKSPACE,
     ACP_CREATED_AND_MOVED,
+    ACP_CURRENT_DELETED_LIST_ENTRY,
     ACP_CURRENT_LIST_ENTRY,
     ACP_CURRENT_UNSPECIFIED,
     ACP_LIST_ENTRY,
@@ -45,6 +48,7 @@ from chrys.app.workspace_commands import (
 )
 from chrys.foundation.branding import APP_DISPLAY_NAME
 from chrys.foundation.config.context import EvalContext
+from chrys.foundation.config.errors import ConfigValueError
 from chrys.foundation.config.process_settings import reattribute_command_line, route_restart_settings
 from chrys.foundation.config.runtime_pointer import (
     MODEL_POINTER_ENV,
@@ -58,6 +62,7 @@ from chrys.foundation.config.spec import SettingOrigin, Source
 from chrys.foundation.config.user_settings import flatten_user_doc, user_settings_path
 from chrys.foundation.config.warnings import settings_warning_events
 from chrys.foundation.config.yaml_store import read_yaml_doc
+from chrys.foundation.errors.display import with_display_hint
 from chrys.foundation.events.types import (
     AgentLoadFailed,
     AgentProfileSwitch,
@@ -69,6 +74,7 @@ from chrys.foundation.events.types import (
     ModelProfileSwitched,
     ProfileSwitched,
     RollbackResult,
+    SessionTransitionResult,
     SetApprovalMode,
     SetModelProfile,
     SettingsReload,
@@ -78,7 +84,6 @@ from chrys.foundation.events.types import (
     UserRollback,
     Warning,
     WorkspaceChange,
-    WorkspaceChangeFinished,
     WorkspaceOperation,
     WorkspaceUpdated,
 )
@@ -98,18 +103,34 @@ from chrys.foundation.util.abandonable import run_abandonable
 from chrys.foundation.util.once_close import finish_close
 from chrys.foundation.util.session_ids import SESSION_SHORT_ID_LEN, session_short_id
 from chrys.orchestration.engine.workspaces import registry_unreadable_warning
-from chrys.orchestration.session_host import WORKSPACE_WARNING_CODES, ChrysSessionHost, collect_workspace_warnings
+from chrys.orchestration.session_host import (
+    WORKSPACE_WARNING_CODES,
+    ChrysSessionHost,
+    HeadlessRunError,
+    agent_profile_not_found,
+    collect_workspace_warnings,
+)
 from chrys.service.approval.policy import ApprovalMode
 from chrys.service.mcp.adapter import MCPAdapter
+from chrys.service.mutations.types import RestoreOutcome, exclusion_reason_label
 from chrys.service.profiles.agents.loader import AgentProfileLoadError, is_filename_safe_profile_name
 from chrys.service.profiles.agents.loader import load_profile_from_yaml as load_agent_profile_from_yaml
-from chrys.service.profiles.agents.registry import AgentProfileRegistry
+from chrys.service.profiles.agents.loader import read_profile_dir as read_agent_profile_dir
+from chrys.service.profiles.agents.registry import AgentProfileRegistry, is_managed_agent_selector
 from chrys.service.profiles.agents.schema import AgentProfile, MCPServerConfig
 from chrys.service.profiles.agents.serializer import delete_profile as delete_agent_profile
 from chrys.service.profiles.agents.serializer import profile_directory_lock
 from chrys.service.profiles.agents.serializer import profile_to_dict as agent_profile_to_dict
 from chrys.service.profiles.agents.serializer import stored_profile_name as stored_agent_profile_name
+from chrys.service.profiles.diagnostics import (
+    ProfileMissFacts,
+    profile_miss_facts,
+    profile_miss_sentence,
+    selectable_model_labels,
+)
+from chrys.service.profiles.file_scan import ProfileDirScan, unreadable_notes
 from chrys.service.profiles.models.loader import load_profile_from_yaml as load_model_profile_from_yaml
+from chrys.service.profiles.models.loader import read_profile_dir as read_model_profile_dir
 from chrys.service.profiles.models.registry import ModelProfileRegistry
 from chrys.service.profiles.models.schema import ModelProfile
 from chrys.service.profiles.models.serializer import delete_profile as delete_model_profile
@@ -123,7 +144,11 @@ from chrys.service.state.store import (
 )
 from chrys.service.tools.names import chrys_reserved_tool_names
 from chrys.service.trajectory.state import TurnRecord
-from chrys.service.workspaces.paths import NAMED_PRIMARY_MISSING, MissingWorkspacePrimary, resolve_workspace_directory
+from chrys.service.workspaces.paths import (
+    NAMED_PRIMARY_MISSING,
+    MissingWorkspacePrimary,
+    resolve_workspace_directory,
+)
 from chrys.service.workspaces.registry import (
     UNSPECIFIED,
     RegistrySnapshot,
@@ -162,6 +187,7 @@ _SUPPORTED_CONFIG_OPTIONS: tuple[AcpConfigOption, ...] = (
     AcpConfigOption("model_profile", "model.profile.active", "CHRYS_MODEL_PROFILE"),
     AcpConfigOption("approval_judge_model_profile", "model.role.approval_judge", "CHRYS_MODEL_PROFILE_APPROVAL_JUDGE"),
     AcpConfigOption("default_approval_mode", "approval.default_mode", "CHRYS_DEFAULT_APPROVAL_MODE"),
+    AcpConfigOption("approval_allow_git_writes", "approval.allow_git_writes", "CHRYS_APPROVAL_ALLOW_GIT_WRITES"),
     AcpConfigOption("approval_auto_review", "approval.auto_review", "CHRYS_APPROVAL_AUTO_REVIEW"),
     AcpConfigOption("theme", "ui.theme", "CHRYS_THEME"),
     AcpConfigOption("rollback_snapshots_keep", "rollback.snapshots_keep", "CHRYS_ROLLBACK_SNAPSHOTS_KEEP"),
@@ -171,10 +197,233 @@ _SUPPORTED_CONFIG_OPTIONS: tuple[AcpConfigOption, ...] = (
 class AcpSessionError(RuntimeError):
     """Raised when an ACP session request cannot be fulfilled."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        display_message: MessageRef | None = None,
+        short_message: str | None = None,
+    ) -> None:
+        self.display_message = display_message
+        # What a JSON-RPC ``message`` should show when ``message`` itself is too
+        # long to survive truncation; ``None`` means "use ``message``".
+        self.short_message = short_message
+        super().__init__(message)
+
+
+_SELECTOR_SHOWN = 80
+"""How many wire characters of the selector a compact summary keeps.
+
+The tail of the sentence is user input and the reason after it is not, so the
+selector is what gets shortened when the whole sentence cannot be sent.  Wire
+characters, not code points: an unpaired surrogate is spelled ``\\udcXX`` and
+costs six, so code points would hand the cut a budget the wire never had.
+"""
+
+_SURROGATE_WIRE_COST = 6
+"""What ``json_text`` spends on one unpaired surrogate: the six characters of ``\\udcXX``."""
+
+
+def _wire_len(text: str) -> int:
+    """How many characters *text* costs once ``json_text`` has spelled it for the wire.
+
+    The 500-character budget is spent on the escaped text, so a length counted in
+    code points would overstate the room left and the cut it allows lands on the
+    parse reason.
+    """
+    return len(json_text(text))
+
+
+def _character_wire_len(character: str) -> int:
+    """What one character costs on the wire; a surrogate in a ``str`` is always unpaired."""
+    return _SURROGATE_WIRE_COST if "\ud800" <= character <= "\udfff" else 1
+
+
+def _longest_run(characters: Iterable[str], room: int) -> list[str]:
+    """As many of *characters*, in order, as *room* wire characters can hold."""
+    kept: list[str] = []
+    used = 0
+    for character in characters:
+        cost = _character_wire_len(character)
+        if used + cost > room:
+            break
+        kept.append(character)
+        used += cost
+    return kept
+
+
+def _shown_selector(folded: str) -> str:
+    """*folded*, cut to ``_SELECTOR_SHOWN`` wire characters with an ellipsis marking the cut."""
+    kept = _longest_run(folded, _SELECTOR_SHOWN - _wire_len("…"))
+    return folded if len(kept) == len(folded) else "".join(kept) + "…"
+
+
+def _reason_tail(note: str, room: int) -> str:
+    """The longest end of *note* that fits *room* wire characters, ellipsis excluded.
+
+    A note reads ``<path> (<reason>)``, so the end is where the reason is: keeping
+    the end of an over-long note is what keeps the part the reader cannot guess.
+    """
+    return "".join(reversed(_longest_run(reversed(note), room)))
+
+
+def _tail_note(ordered: Sequence[str], budget: int) -> tuple[str, ...]:
+    """The tail of the first note and a count of the rest, or ``()`` when nothing fits.
+
+    The reason sits at the end of a note, so the tail is what a reader can act on.  The
+    count is paid for out of the same budget rather than dropped: a list that stops
+    without it reads as complete, which is the reading this short form exists to avoid.
+    """
+    omitted = len(ordered) - 1
+    marker = f"(+{omitted} more)" if omitted else ""
+    reserved = _wire_len(marker) + (2 if marker else 0)
+    tail = _reason_tail(ordered[0], budget - _wire_len("…") - reserved)
+    if not tail:
+        return ()
+    return ("…" + tail, marker) if marker else ("…" + tail,)
+
+
+def _partial_sentence(ordered: Sequence[str], budget: int, base: str, shown: str, kind: str) -> str:
+    """:func:`_tail_note`'s rendering, for both places a whole note cannot be shown."""
+    unreadable = _tail_note(ordered, budget)
+    return _fitted(
+        profile_miss_sentence(
+            ProfileMissFacts(selector=shown, available=(), unreadable=unreadable), base=base, include_available=False
+        ),
+        kind,
+    )
+
+
+def _fitted(sentence: str, kind: str) -> str:
+    """*sentence* when the wire shows it whole, else the shortest form that still names the miss.
+
+    The branches that build *sentence* already reserve the room, so with the two
+    ``kind`` literals this is a net rather than a path.  The fallback is cut with the
+    same wire measure anyway: a net that overruns the budget is itself cut, which is
+    the outcome it exists to stop.
+    """
+    if fits_message(sentence):
+        return sentence
+    return "".join(_longest_run(f'{kind} not found: "…".', _MAX_MESSAGE_CHARS))
+
+
+def _compact_profile_miss(kind: str, selector: str, scan: ProfileDirScan[Any] | None) -> str:
+    """The one-line form used only when the full sentence cannot fit.
+
+    The available list is what a 500-character cut removes first, so it is dropped
+    here and the parse reason — which the user cannot influence — keeps the space.
+    File names are reduced to their base name for the same reason, and the reason
+    is what survives when even one note is too long to keep whole.
+
+    Every budget here is counted in wire characters (:func:`_wire_len`), because
+    that is the text the cut sees; counting code points spends room the message
+    does not have.  Everything is rendered through :func:`profile_miss_sentence` so
+    a name that carries a control character or a Unicode line break still cannot
+    break the message, exactly as in the full sentence.
+    """
+    folded = " ".join(selector.split())
+    shown = _shown_selector(folded)
+    # Quoted so ``profile_miss_sentence``'s ``base.rstrip(".")`` cannot eat a period
+    # the user typed: ``"ghost."`` and ``"ghost"`` must not read as the same selector.
+    base = f'{kind} not found: "{shown}"'
+    bare = profile_miss_sentence(
+        ProfileMissFacts(selector=shown, available=(), unreadable=()), base=base, include_available=False
+    )
+    notes = unreadable_notes(scan, basenames=True) if scan is not None else None
+    if notes is None or not notes.values:
+        return _fitted(bare, kind)
+    # A parse reason is the one that explains a file the reader expected to work, so
+    # it is kept first when the budget cannot hold every note.
+    ordered = sorted((str(note) for note in notes.values), key=lambda text: (0 if "Invalid YAML" in text else 1, text))
+    head = f"{base}. Could not read these profile files: "
+    budget = _MAX_MESSAGE_CHARS - _wire_len(head) - 1
+    if _wire_len(ordered[0]) > budget:
+        # The note carrying the parse reason does not fit whole. Filling the budget with
+        # the smaller notes would answer with a file that explains less, and the sort put
+        # this one first for exactly that reason, so its tail is what survives — the
+        # reason sits at the end of a note.
+        return _partial_sentence(ordered, budget, base, shown, kind)
+    kept: list[str] = []
+    used = 0
+    for text in ordered:
+        cost = _wire_len(text) + (2 if kept else 0)
+        if used + cost <= budget:
+            kept.append(text)
+            used += cost
+    if kept:
+        omitted = len(ordered) - len(kept)
+        while omitted and kept:
+            # Spelled as one more note so the reader knows the list is partial.  The room is
+            # whatever the fill left over; when that is not enough the last note is given
+            # back instead — never the marker, because a list that stops without it reads
+            # as complete, which is the reading this short form exists to avoid.
+            crowded = f"(+{omitted} more)"
+            if used + _wire_len(crowded) + 2 <= budget:
+                kept.append(crowded)
+                break
+            # The popped note's own separation was charged only if something preceded it,
+            # so read ``kept`` after the pop: an empty list means it went first, unseparated.
+            used -= _wire_len(kept.pop()) + (2 if kept else 0)
+            omitted += 1
+    if kept:
+        return _fitted(
+            profile_miss_sentence(
+                ProfileMissFacts(selector=shown, available=(), unreadable=tuple(kept)),
+                base=base,
+                include_available=False,
+            ),
+            kind,
+        )
+    # Every note the fill kept had to go back to pay for the marker, so nothing is left
+    # to show whole: the first reason's tail stands in, with the count beside it.
+    return _partial_sentence(ordered, budget, base, shown, kind)
+
+
+def _agent_profile_not_found(name: str, registry: AgentProfileRegistry) -> AcpSessionError:
+    """Share the CLI's diagnostic: name any unreadable file beside the available list.
+
+    The wire path still sends ``str(exc)`` via ``invalid_params``; carrying the
+    formatted text means an ACP client finally sees the path and parse reason.  A
+    short form is built only when that sentence cannot survive the one-line cut,
+    because the available list it drops is the only hint a typo gets.
+    """
+    error = agent_profile_not_found(name, registry)
+    user_dir = registry.user_directory
+    # A second directory read, on purpose: `agent_profile_not_found` already scanned
+    # the directory, but this is the error path — one extra listing buys a short form
+    # without reshaping the shared host assembly (and the tests that pin its wording).
+    scan = read_agent_profile_dir(user_dir) if user_dir is not None else None
+    full = error.args[0]
+    short = None if fits_message(full) else _compact_profile_miss("Agent profile", name, scan)
+    return AcpSessionError(full, display_message=error.display_message, short_message=short)
+
+
+def _model_profile_not_found(profile_id: str, registry: ModelProfileRegistry) -> AcpSessionError:
+    """The error both ACP model lookups raise, naming a corrupt file and its reason.
+
+    A file with a YAML error and an id nobody registered both read as "not
+    found", so the directory is re-read to tell the two apart.  The long
+    sentence carries everything for ``data["details"]``; the compact one is only
+    built when the long one would be cut, and then the parse reason keeps the
+    space the available list would have spent.
+    """
+    user_dir = registry.user_directory
+    scan = read_model_profile_dir(user_dir) if user_dir is not None else None
+    # Browsers and Windows serializers turn a long id into a paragraph: it then carries
+    # line breaks into a message that is one line. Collapse them before the budget is
+    # spent, so the parse reason and the file names are not what the 500-character cut
+    # removes.
+    selector = " ".join(profile_id.split())
+    facts = profile_miss_facts(selector, selectable_model_labels(registry.list_profiles()), scan)
+    base = f'Model profile not found: "{selector}"'
+    long = profile_miss_sentence(facts, base=base, available_label="Available model profiles")
+    short = None if fits_message(long) else _compact_profile_miss("Model profile", selector, scan)
+    return AcpSessionError(long, short_message=short)
+
 
 class _WorkspaceChangeError(AcpSessionError):
-    def __init__(self, error: Error) -> None:
-        super().__init__(error.message or error.code or "Workspace update failed.")
+    def __init__(self, error: Error | Warning) -> None:
+        super().__init__(_english_error_with_hint(error, fallback="Workspace update failed."))
         self.error = error
 
 
@@ -215,9 +464,14 @@ class ManagedSession:
     cancels_requested: int = 0
     # Set by Stop while a workspace command can still abandon its uncommitted work.
     workspace_stop: asyncio.Event | None = None
+    # Directory prechecks run before mutation_lock and may overlap each other.
+    workspace_preflight_stops: set[asyncio.Event] = field(default_factory=set)
     # Latest workspace identity the user saw under each name in this conversation.
     shown_workspaces: dict[str, Workspace] = field(default_factory=dict)
     closing: bool = False
+    close_task: asyncio.Task[None] | None = None
+    delete_requested: bool = False
+    delete_error: Exception | None = None
     # The messages each answer segment of the last turn went out as, live
     # (``AcpEventBridge.answer_message_ids``) or replayed: a bare retry that
     # drops a segment from history to ask for it again tells the client to
@@ -252,6 +506,8 @@ class ManagedSession:
 
     def begin_close(self) -> None:
         self.closing = True
+        for stop in self.workspace_preflight_stops:
+            stop.set()
         if self.workspace_stop is not None:
             self.workspace_stop.set()
 
@@ -267,16 +523,14 @@ class ManagedSession:
         if isinstance(name, str):
             self.remember_workspace(replace(workspace, name=name))
 
-    async def shutdown(self) -> None:
-        """Shut down the host, then drain the title updater, then close the hook confirmations.
+    async def close_hook_confirmations(self) -> None:
+        """Claim the adapter before awaiting so release and shutdown close it once."""
+        adapter, self.hook_confirmations = self.hook_confirmations, None
+        if adapter is not None:
+            await adapter.close()
 
-        Order matters: the engine's shutdown drains a still-finalizing run
-        whose success callback can schedule one last title task; the updater
-        must be torn down after so that task is cancelled and awaited —
-        even when the host shutdown itself fails. The engine's shutdown also
-        ends the questions still waiting; the confirmations close after it,
-        draining their cards, and close even when either step before fails.
-        """
+    async def shutdown(self) -> None:
+        """Drain the host before its last possible title task, closing confirmations on every exit."""
         try:
             await self.host.shutdown()
         finally:
@@ -284,8 +538,7 @@ class ManagedSession:
                 if self.title_updater is not None:
                     await self.title_updater.shutdown()
             finally:
-                if self.hook_confirmations is not None:
-                    await self.hook_confirmations.close()
+                await self.close_hook_confirmations()
 
 
 @dataclass
@@ -324,6 +577,8 @@ class AcpSessionManager:
         # handshake declares; sessions created afterwards follow it.
         self.pause_failed_sub_agents = False
         self._sessions: dict[str, ManagedSession] = {}
+        self.release_waits: Callable[[ManagedSession], Coroutine[Any, Any, None]] = self._release_waits
+        self.clear_cancellation_state: Callable[[str], None] = lambda _session_id: None
         # Order cold loads, closes and archive deletion for a persisted ID.
         # Full IDs and their short forms must share the same lock.
         self._saved_session_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
@@ -350,10 +605,15 @@ class AcpSessionManager:
 
     def load_registries(self) -> None:
         """Load profile registries once for this ACP process."""
+        # Re-read the directory each registry already owns.  ``load_all()`` with no
+        # argument falls back to the host default directory and overwrites
+        # ``user_directory``, so a directory holding only unreadable files would lose
+        # the path the diagnostic needs to name — and a registry an embedder built on
+        # another directory would lose every file it had.
         if not self._agent_registry.list_names():
-            self._agent_registry.load_all()
+            self._agent_registry.load_all(self._agent_registry.user_directory)
         if not self._model_registry.list_ids():
-            self._model_registry.load_all()
+            self._model_registry.load_all(self._model_registry.user_directory)
 
     def list_agent_profiles(self) -> list[dict[str, object]]:
         """Return available agent profile summaries."""
@@ -366,10 +626,9 @@ class AcpSessionManager:
     def read_agent_profile(self, name: str) -> dict[str, JsonValue]:
         """Return one agent profile as JSON-like data with launch secrets masked."""
         self.load_registries()
-        profile = self._agent_registry.resolve_selector(name)
+        profile = self._agent_registry.get(name) or self._agent_registry.resolve_selector(name)
         if profile is None:
-            msg = f"Agent profile not found: {name}"
-            raise AcpSessionError(msg)
+            raise _agent_profile_not_found(name, self._agent_registry)
         data = jsonable_dataclass(profile)
         if profile.acp is None:
             data.pop("acp", None)
@@ -443,10 +702,11 @@ class AcpSessionManager:
                 # make the caller re-enter the secrets instead of guessing.
                 ambiguous_identity = True
         acp_restoration = _AcpMaskRestoration(args_were_masked=ambiguous_identity)
+        mcp_restoration = _McpMaskRestoration()
         if existing is not None:
-            _restore_masked_mcp_secrets(profile_data, existing)
+            mcp_restoration = _restore_masked_mcp_secrets(profile_data, existing)
             acp_restoration = _restore_masked_acp_secrets(profile_data, existing)
-        _reject_unresolved_masked_mcp_secrets(profile_data)
+        _reject_unresolved_masked_mcp_secrets(profile_data, restoration=mcp_restoration)
         _reject_unresolved_masked_acp_secrets(profile_data, restoration=acp_restoration)
         profile = _agent_profile_from_data(profile_data)
         profile.name = _safe_profile_file_stem(profile.name, field_name="agent profile name")
@@ -555,11 +815,12 @@ class AcpSessionManager:
     def get_model_profile(self, profile_id: str) -> ModelProfile:
         """Look up the saved profile used by ACP reads and credential restoration."""
         if not self._model_registry.list_ids():
-            self._model_registry.load_all()
+            # Same reason as ``load_registries``: keep the directory this registry
+            # owns instead of silently adopting the host default.
+            self._model_registry.load_all(self._model_registry.user_directory)
         profile = self._model_registry.get(profile_id)
         if profile is None:
-            msg = f"Model profile not found: {profile_id}"
-            raise AcpSessionError(msg)
+            raise _model_profile_not_found(profile_id, self._model_registry)
         return profile
 
     def read_model_profile(self, profile_id: str) -> dict[str, object]:
@@ -581,7 +842,12 @@ class AcpSessionManager:
             raise AcpSessionError(msg)
         self.load_registries()
         profile_data = dict(data)
-        profile_id = str(profile_data.get("id") or "")
+        raw_id = profile_data.get("id")
+        if raw_id is not None and raw_id != "":
+            profile_id = _safe_profile_file_stem(raw_id, field_name="model profile id")
+            profile_data["id"] = profile_id
+        else:
+            profile_id = ""
         existing = self._model_registry.get(profile_id) if profile_id else None
         if existing is not None:
             merged = jsonable_dataclass(existing)
@@ -629,9 +895,21 @@ class AcpSessionManager:
         if is_server_owned_profile_id(profile_id):
             msg = "Model profile is managed by the server catalog and cannot be deleted."
             raise AcpSessionError(msg)
-        deleted = delete_model_profile(profile_id)
-        if deleted:
-            self._model_registry.remove(profile_id)
+        source_paths = self._model_registry.source_paths(profile_id)
+        deleted = False
+        # The same id may be registered from several files (an edit-save writes the
+        # canonical ``<id>.yaml`` next to the ``.yml`` it was loaded from). Remove
+        # every one of them, or a reload will resurrect the profile from the file
+        # that was left behind.  ``delete_model_profile`` validates ownership.
+        for path in source_paths:
+            if delete_model_profile(profile_id, path=path):
+                deleted = True
+        if not source_paths:
+            deleted = delete_model_profile(profile_id)
+        # Always drop the in-memory entry.  The file may already be gone (deleted
+        # externally), and leaving a stale entry keeps the profile selectable
+        # until the next process restart.
+        self._model_registry.remove(profile_id)
         return {"id": profile_id, "deleted": deleted}
 
     def set_config_option(self, key: str, value: object) -> dict[str, object]:
@@ -656,17 +934,15 @@ class AcpSessionManager:
         option = _config_option(key)
         text_value = "" if value is None else str(value)
         with self._global_settings_lock:
-            if text_value:
-                result = persist({option.setting_key: text_value})
-                if not result.ok:
-                    reason = result.rejected[option.setting_key].reason
-                    detail = reason.name.lower() if reason is not None else "rejected"
-                    msg = f"Invalid value for config option {key!r}: {text_value!r} ({detail})."
-                    raise AcpSessionError(msg)
-                stored = result.written[option.setting_key]
-            else:
-                persist({}, remove=(option.setting_key,))
-                stored = ""
+            result = (
+                persist({option.setting_key: text_value}) if text_value else persist({}, remove=(option.setting_key,))
+            )
+            try:
+                result.require_saved()
+            except ConfigValueError as exc:
+                msg = f"Could not save config option {key!r}. {exc}"
+                raise AcpSessionError(msg) from exc
+            stored = result.written[option.setting_key] if text_value else ""
             if option.env_alias == MODEL_POINTER_ENV:
                 pointer = str(stored) if stored else None
                 set_model_pointer(pointer, origin=SettingOrigin(layer=Source.PROCESS_RUNTIME))
@@ -820,8 +1096,7 @@ class AcpSessionManager:
             self.load_registries()
             profile = self._agent_registry.resolve_selector(self._profile_name)
             if profile is None:
-                msg = f"Agent profile not found: {self._profile_name}"
-                raise AcpSessionError(msg)
+                raise _agent_profile_not_found(self._profile_name, self._agent_registry)
             mcp_overlay = _mcp_overlay(mcp_servers)
             # Off-thread: the load reads settings files. Derived per session
             # because each session's cwd names its own project trust domain.
@@ -829,7 +1104,7 @@ class AcpSessionManager:
             if warnings is not None:
                 warnings.extend(settings_warning_events(session_loaded))
             host, title_updater = self._build_host(
-                profile_name=profile.name,
+                profile_name=self._profile_name,
                 cwd=resolved_cwd,
                 loaded_settings=session_loaded,
                 workspace=workspace,
@@ -897,30 +1172,40 @@ class AcpSessionManager:
                 )
                 workspace = (
                     await run_abandonable(
-                        "icode-acp-workspace", _workspace_from_dirs, resolved_cwd, additional_directories
+                        "icode-acp-workspace",
+                        _workspace_from_dirs,
+                        resolved_cwd,
+                        additional_directories,
+                        keep_missing=True,
                     )
                     if additional_directories is not None
                     else None
                 )
                 session_loaded = await asyncio.to_thread(self._session_loaded_settings, resolved_cwd)
-            except Exception:
+                host, title_updater = self._build_host(
+                    profile_name="",
+                    session_id=canonical_id,
+                    cwd=resolved_cwd,
+                    loaded_settings=session_loaded,
+                    workspace=workspace,
+                    mcp_overlay=mcp_overlay,
+                    workspace_snapshot=snapshot,
+                )
+            except Exception as exc:
                 if warnings is not None and snapshot.error is not None:
                     warnings.append(registry_unreadable_warning(canonical_id, snapshot.error))
-                raise
-            host, title_updater = self._build_host(
-                profile_name="",
-                session_id=canonical_id,
-                cwd=resolved_cwd,
-                loaded_settings=session_loaded,
-                workspace=workspace,
-                mcp_overlay=mcp_overlay,
-                workspace_snapshot=snapshot,
-            )
+                raise AcpSessionError(str(exc)) from exc
             host.engine.pin_ask_user_timeout()
             try:
                 await self._start_host(host, warnings)
-            except BaseException:
+                if host.session_id != canonical_id or host.engine.current.loaded is None:
+                    raise AcpSessionError("Session history was restored, but no live runtime is available.")
+            except BaseException as exc:
                 await _shutdown_after_failed_start(host, title_updater)
+                if isinstance(exc, HeadlessRunError):
+                    raise AcpSessionError(_english_error_with_hint(exc.event, fallback=str(exc))) from exc
+                if isinstance(exc, Exception):
+                    raise AcpSessionError(str(exc)) from exc
                 raise
             if warnings is not None:
                 warnings.extend(settings_warning_events(host.engine.loaded_settings))
@@ -996,7 +1281,7 @@ class AcpSessionManager:
 
         ``additional_directories`` is an exact, ordered additional-root filter for
         Unspecified sessions: when supplied with at least one root, such a session
-        matches only if its saved extra roots equal the request exactly. Workspace
+        matches only if its current (or, when closed, saved) extra roots equal the request. Workspace
         sessions skip this filter because their roots come from the workspace
         definition. When omitted or empty, all sessions for ``cwd`` are returned
         (their roots are reported back via ``additionalDirectories``).
@@ -1005,9 +1290,9 @@ class AcpSessionManager:
             return [], None
         sessions = cast(list[ChatSessionMeta], await self._state_store.list_sessions(kind="chat"))
         active = {
-            meta.session_id: _installed_workspace(host)
+            meta.session_id: (session.cwd, session.host.engine.workspace)
             for meta in sessions
-            if (host := self._sessions.get(meta.session_id)) is not None
+            if (session := self._sessions.get(meta.session_id)) is not None
         }
         return await run_abandonable(
             "icode-acp-workspace",
@@ -1022,7 +1307,7 @@ class AcpSessionManager:
     def _list_sessions_for_workspace(
         self,
         sessions: list[ChatSessionMeta],
-        active: dict[str, Workspace | None],
+        active: dict[str, tuple[str, Workspace | None]],
         cwd: str | None,
         cursor: str | None,
         additional_directories: list[str] | None,
@@ -1030,10 +1315,13 @@ class AcpSessionManager:
         requested_cwd = self._resolve_requested_cwd(cwd)
         snapshot = store_workspace_snapshot(self._state_store)
         matches = []
+        registered_roots: dict[str, list[str]] = {}
         for meta in sessions:
             registered = snapshot.session_workspace(meta.session_id)
-            workspace = active.get(meta.session_id, registered)
-            catalog_cwd = _catalog_cwd(meta.primary_cwd, workspace)
+            active_location = active.get(meta.session_id)
+            location_cwd, scope = active_location if active_location is not None else (meta.primary_cwd, registered)
+            workspace = scope if scope is not None and scope.id else None
+            catalog_cwd = _catalog_cwd(location_cwd, workspace)
             if workspace is not None:
                 if (resolved_cwd := resolve_workspace_directory(catalog_cwd)) is None:
                     continue
@@ -1046,7 +1334,14 @@ class AcpSessionManager:
                 ):
                     catalog_cwd = registered_cwd
             if _workspace_cwd_matches(catalog_cwd, requested_cwd, has_workspace=workspace is not None):
-                roots = _workspace_extra_dirs(workspace) if workspace is not None else _session_extra_dirs(meta)
+                if active_location is None and workspace is not None:
+                    if workspace.id not in registered_roots:
+                        registered_roots[workspace.id] = _reference_roots(workspace, _reference_paths(workspace))
+                    roots = registered_roots[workspace.id]
+                elif scope is not None:
+                    roots = _reference_paths(scope)
+                else:
+                    roots = [] if active_location is not None else _session_extra_dirs(meta)
                 matches.append((meta, catalog_cwd, workspace is not None, roots))
         if additional_directories and (not matches or any(not has_workspace for _, _, has_workspace, _ in matches)):
             resolved_additional = [_resolve_dir(path) for path in additional_directories]
@@ -1076,29 +1371,49 @@ class AcpSessionManager:
 
     @contextlib.asynccontextmanager
     async def _mutating_session(self, session: ManagedSession) -> AsyncGenerator[None]:
-        async with session.mutation_lock:
-            if self._sessions.get(session.session_id) is not session or session.closing:
-                raise AcpSessionError(f"ACP session is not active: {session.session_id}")
-            try:
-                yield
-            finally:
+        retire = False
+        try:
+            async with session.mutation_lock:
+                if self._sessions.get(session.session_id) is not session or session.closing:
+                    raise AcpSessionError(f"ACP session is not active: {session.session_id}")
+                try:
+                    yield
+                finally:
+
+                    async def audit_runtime() -> None:
+                        nonlocal retire
+                        engine = session.host.engine
+                        async with engine.permits.gate_lock:
+                            if (
+                                session.host.session_id != session.session_id
+                                or engine.current.loaded is None
+                                or engine.session.shutting_down
+                            ):
+                                session.begin_close()
+                                retire = True
+
+                    await finish_close(asyncio.create_task(audit_runtime()))
+        finally:
+            # Never join a close task while holding either of the locks it needs.
+            if retire:
                 await finish_close(asyncio.create_task(self._retire_lost_session(session)))
 
     async def _retire_lost_session(self, session: ManagedSession) -> None:
-        engine = session.host.engine
-        async with engine.permits.gate_lock:
-            if (
-                session.host.session_id == session.session_id
-                and engine.current.loaded is not None
-                and not engine.session.shutting_down
-            ):
-                return
-            session.begin_close()
-        await self._close_claimed_session(session)
+        if not session.closing:
+            engine = session.host.engine
+            async with engine.permits.gate_lock:
+                if (
+                    session.host.session_id == session.session_id
+                    and engine.current.loaded is not None
+                    and not engine.session.shutting_down
+                ):
+                    return
+                session.begin_close()
+        await self.close(session.session_id, expected=session)
 
-    def tool_kind_resolver(self, session_id: str) -> Callable[[str], str]:
+    def tool_kind_resolver(self, session_id: str | ManagedSession) -> Callable[[str], str]:
         """Return a resolver for live tool kinds in an active session."""
-        session = self.get(session_id)
+        session = session_id if isinstance(session_id, ManagedSession) else self.get(session_id)
         return session.host.engine.tool_kind_for_name
 
     async def cancel(self, session_id: str) -> None:
@@ -1113,6 +1428,8 @@ class AcpSessionManager:
             msg = f"ACP session is not active: {session_id}"
             raise AcpSessionError(msg)
         session.cancels_requested += 1
+        for stop in session.workspace_preflight_stops:
+            stop.set()
         if session.workspace_stop is not None:
             # Stop an uncommitted command without waiting for slow folder reads.
             session.workspace_stop.set()
@@ -1138,68 +1455,102 @@ class AcpSessionManager:
         target_turn: int,
         revert_changes: bool,
         selected_paths: list[str] | None,
+        synchronize: Callable[[ManagedSession, RollbackResult], Awaitable[None]] | None = None,
     ) -> RollbackResult:
-        """Request rollback and wait for the backend result."""
+        """Fence the captured host through rollback, history replay and plan sync."""
         session = self.get(session_id)
+        engine = session.host.engine
+        command = UserRollback(
+            session_id=session.session_id,
+            target_turn=target_turn,
+            revert_changes=revert_changes,
+            selected_paths=selected_paths,
+            expected_current_turn=engine.current_turn_number,
+            expected_conversation_revision=engine.conversation_revision,
+            expected_workspace_cwd=engine.session.workspace_cwd(),
+            expected_build_generation=engine.build_generation,
+        )
         async with self._mutating_session(session):
-            return await self._rollback_locked(
-                session, target_turn=target_turn, revert_changes=revert_changes, selected_paths=selected_paths
-            )
+            if engine.execution_busy() or not session.reserve_turn():
+                raise AcpSessionError("Rollback is not available while a turn is active.")
+            reserved = True
+            try:
+                async with session.prompt_lock:
+                    # Admission is fenced now. A later prompt may reserve its
+                    # turn, but cannot run until replay releases this lock.
+                    session.release_turn()
+                    reserved = False
+                    cancelled = None
+                    try:
+                        await session.host.event_bus.publish(command)
+                    except asyncio.CancelledError as exc:
+                        cancelled = exc
+                    result = command.result
+                    if result is None:
+                        if cancelled is not None:
+                            raise cancelled
+                        raise AcpSessionError("Rollback returned no result.")
+                    if result.runtime_session_id is None:
+                        # Close admission before releasing the replay lock. The
+                        # mutation finalizer joins teardown after both locks drain.
+                        async with engine.permits.gate_lock:
+                            session.begin_close()
+                    rollback = result.rollback
+                    sync_error: Exception | None = None
+                    if (
+                        result.committed
+                        and rollback is not None
+                        and rollback.reached_target
+                        and synchronize is not None
+                    ):
 
-    async def _rollback_locked(
-        self,
-        session: ManagedSession,
-        *,
-        target_turn: int,
-        revert_changes: bool,
-        selected_paths: list[str] | None,
-    ) -> RollbackResult:
-        bus = session.host.event_bus
-        rollback_session_id = session.session_id
-        loop = asyncio.get_running_loop()
-        result_future: asyncio.Future[RollbackResult] = loop.create_future()
+                        async def synchronize_captured() -> None:
+                            nonlocal sync_error
+                            try:
+                                await synchronize(session, rollback)
+                            except Exception as exc:
+                                sync_error = exc
 
-        async def _on_result(event: RollbackResult) -> None:
-            if event.session_id == rollback_session_id and not result_future.done():
-                result_future.set_result(event)
-
-        async def _on_error(event: Error) -> None:
-            if event.session_id == rollback_session_id and not result_future.done():
-                result_future.set_exception(AcpSessionError(event.message or event.code or "Rollback failed."))
-
-        async def _on_warning(event: Warning) -> None:
-            # Only rollback refusals (rollback_*) fail the RPC. A successful rollback
-            # restores the session first, which can emit unrelated non-fatal warnings
-            # (service_session_incompatible, sub_agents_reload_discarded) before the
-            # RollbackResult — those must not be mistaken for a refusal.
-            if (
-                event.session_id == rollback_session_id
-                and (event.code or "").startswith("rollback_")
-                and not result_future.done()
-            ):
-                result_future.set_exception(AcpSessionError(event.message or event.code or "Rollback was refused."))
-
-        await bus.subscribe(RollbackResult, _on_result)
-        await bus.subscribe(Error, _on_error)
-        await bus.subscribe(Warning, _on_warning)
-        try:
-            await bus.publish(
-                UserRollback(
-                    target_turn=target_turn,
-                    revert_changes=revert_changes,
-                    selected_paths=selected_paths,
-                    session_id=rollback_session_id,
-                )
-            )
-            return await asyncio.wait_for(result_future, timeout=30)
-        except TimeoutError as exc:
-            msg = "Timed out waiting for rollback result."
-            raise AcpSessionError(msg) from exc
-        finally:
-            result_future.cancel()
-            await bus.unsubscribe(RollbackResult, _on_result)
-            await bus.unsubscribe(Error, _on_error)
-            await bus.unsubscribe(Warning, _on_warning)
+                        await finish_close(asyncio.create_task(synchronize_captured()))
+                    if cancelled is not None:
+                        raise cancelled
+                    if result.error is not None:
+                        detail = _english_error_with_hint(result.error, fallback="Rollback failed.")
+                        if rollback is not None:
+                            files = _rollback_file_details(rollback)
+                            if files:
+                                detail += "\n\n" + files
+                            if rollback.reached_target:
+                                detail = f"Rolled back to turn {rollback.target_turn}, but {detail}"
+                        if sync_error is not None:
+                            sync_detail = (
+                                f"{type(sync_error).__name__}: {sync_error}"
+                                if str(sync_error)
+                                else type(sync_error).__name__
+                            )
+                            detail += f"\n\nFailed to synchronize rollback state: {sync_detail}"
+                            raise RuntimeError(detail) from sync_error
+                        raise AcpSessionError(detail)
+                    if rollback is None or not rollback.reached_target:
+                        raise AcpSessionError("Rollback did not reach the requested turn.")
+                    if sync_error is not None:
+                        sync_detail = (
+                            f"{type(sync_error).__name__}: {sync_error}"
+                            if str(sync_error)
+                            else type(sync_error).__name__
+                        )
+                        detail = (
+                            f"Rolled back to turn {rollback.target_turn}, "
+                            f"but failed to synchronize rollback state: {sync_detail}"
+                        )
+                        # The rollback_result notification itself may have failed.
+                        if files := _rollback_file_details(rollback):
+                            detail += "\n\n" + files
+                        raise RuntimeError(detail) from sync_error
+                    return rollback
+            finally:
+                if reserved:
+                    session.release_turn()
 
     async def retry_sub_agent(self, session_id: str, invocation_id: str) -> None:
         """Request retry for a paused sub-agent invocation."""
@@ -1252,14 +1603,13 @@ class AcpSessionManager:
         async with self._mutating_session(session):
             self.load_registries()
             profile = self._agent_registry.resolve_selector(profile_name)
+            if profile is None and is_managed_agent_selector(profile_name):
+                # ACP clients can pass a listed native name that looks like a plugin ID.
+                profile = self._agent_registry.get(profile_name)
             if profile is None:
                 # Invalid profiles publish an Error rather than ProfileSwitched, so reject
                 # here instead of waiting out the 60s timeout for an event that never comes.
-                msg = f"Agent profile not found: {profile_name}"
-                available = ", ".join(sorted(self._agent_registry.list_names()))
-                if available:
-                    msg = f"{msg}. Available profiles: {available}"
-                raise AcpSessionError(msg)
+                raise _agent_profile_not_found(profile_name, self._agent_registry)
             if session.profile_name == profile.name:
                 return session.host.engine.current_profile_snapshot()
             result = await self._await_runtime_mutation_locked(
@@ -1326,9 +1676,9 @@ class AcpSessionManager:
         session = self.get(session_id)
         async with self._mutating_session(session):
             self.load_registries()
-            if not profile_id or self._model_registry.get(profile_id) is None:
-                msg = f"Model profile not found: {profile_id}"
-                raise AcpSessionError(msg)
+            # Resolve through the shared lookup so a corrupt model file is named
+            # with its path and parse reason here too, not just on read.
+            self.get_model_profile(profile_id)
             return await self._await_runtime_mutation_locked(
                 session,
                 SetModelProfile(profile_id=profile_id, session_id=session.session_id),
@@ -1531,6 +1881,7 @@ class AcpSessionManager:
         primary_cwd: str,
         *,
         warnings: list[Warning] | None = None,
+        synchronize: Callable[[ManagedSession, WorkspaceUpdated], Awaitable[None]] | None = None,
     ) -> WorkspaceUpdated:
         """Change the session primary workspace cwd.
 
@@ -1540,23 +1891,61 @@ class AcpSessionManager:
                 does for new and load: no prompt stream is open to carry them.
         """
         session = self.get(session_id)
-        # Validate strictly (must exist, be a dir, resolve absolutely) like new/load.
-        resolved_cwd = await run_abandonable("icode-acp-workspace", _resolve_dir, primary_cwd)
-        command = WorkspaceChange(
-            primary_cwd=resolved_cwd, session_id=session.session_id, require_leave_confirmation=False
-        )
+        cancels = session.cancels_requested
+        preflight_stop = asyncio.Event()
+        session.workspace_preflight_stops.add(preflight_stop)
+        try:
+            resolved_cwd = await _unless_stopped(
+                preflight_stop, run_abandonable("icode-acp-workspace", _resolve_dir, primary_cwd), abandon=True
+            )
+        finally:
+            session.workspace_preflight_stops.discard(preflight_stop)
+        if (
+            self._sessions.get(session_id) is not session
+            or session.closing
+            or session.cancels_requested != cancels
+            or resolved_cwd is None
+        ):
+            raise AcpSessionError("Workspace update was cancelled.")
         async with self._mutating_session(session):
+            if session.cancels_requested != cancels:
+                raise AcpSessionError("Workspace update was cancelled.")
+            stop = asyncio.Event()
+            session.workspace_stop = stop
             try:
-                if _installed_workspace(session) is not None:
-                    return await self._set_workspace_locked(session, command, warnings)
-                return await self._await_runtime_mutation_locked(
-                    session,
-                    command,
-                    WorkspaceUpdated,
-                    timeout_message=f"Timed out waiting for workspace update: {resolved_cwd}",
-                    failure_message="Workspace update failed.",
+                command = WorkspaceChange(
+                    primary_cwd=resolved_cwd,
+                    session_id=session.session_id,
+                    require_leave_confirmation=False,
+                    stop=stop,
                 )
+                cancelled = None
+                try:
+                    result = await _unless_stopped(
+                        stop, self._set_workspace_locked(session, command, warnings), abandon=False
+                    )
+                except asyncio.CancelledError as exc:
+                    cancelled = exc
+                    result = command.result
+                self._sync_workspace_cwd(session)
+                if result is not None and result.workspace_update is not None and synchronize is not None:
+                    updated = result.workspace_update
+
+                    async def synchronize_captured() -> None:
+                        await synchronize(session, updated)
+
+                    await finish_close(asyncio.create_task(synchronize_captured()))
+                if cancelled is not None:
+                    raise cancelled
+                if result is None:
+                    raise AcpSessionError("Workspace update was cancelled.")
+                if result.error is not None:
+                    raise _WorkspaceChangeError(replace(result.error, session_id=session.session_id))
+                if result.workspace_update is None:
+                    raise AcpSessionError("Workspace update failed.")
+                return result.workspace_update
             finally:
+                session.workspace_stop = None
                 self._sync_workspace_cwd(session)
 
     @staticmethod
@@ -1568,32 +1957,27 @@ class AcpSessionManager:
 
     async def _set_workspace_locked(
         self, session: ManagedSession, command: WorkspaceChange, warnings: list[Warning] | None
-    ) -> WorkspaceUpdated:
-        """Collect this request's inline result and workspace notices during publication."""
+    ) -> SessionTransitionResult:
+        """Return every settled fact, including an install followed by an error."""
         bus = session.host.event_bus
-        terminal: WorkspaceUpdated | Error | None = None
 
-        async def receive(event: WorkspaceChangeFinished | Warning) -> None:
-            nonlocal terminal
-            if isinstance(event, Warning):
-                if warnings is not None and event.code in WORKSPACE_WARNING_CODES:
-                    warnings.append(event)
-            elif terminal is None and event.request_id == command.event_id:
-                terminal = event.error if event.error is not None else event.workspace_update
+        async def receive(event: Warning) -> None:
+            if warnings is not None and (
+                event.code in WORKSPACE_WARNING_CODES or event.code == "workspace_membership_saved_open_failed"
+            ):
+                warnings.append(event)
 
-        await bus.subscribe(WorkspaceChangeFinished, receive)
         await bus.subscribe(Warning, receive)
         try:
             await bus.publish(command)
         finally:
             await bus.unsubscribe(Warning, receive)
-            await bus.unsubscribe(WorkspaceChangeFinished, receive)
-        if isinstance(terminal, Error):
-            raise _WorkspaceChangeError(terminal)
-        if terminal is None:
-            logger.debug("No WorkspaceChangeFinished for request %s", command.event_id)
+        result = command.result
+        if result is None:
+            raise AcpSessionError("Workspace update returned no result.")
+        if result.error is None and result.workspace_update is None:
             raise AcpSessionError("Workspace update failed.")
-        return terminal
+        return result
 
     @contextlib.asynccontextmanager
     async def workspace_command_session(self, session: ManagedSession) -> AsyncGenerator[None]:
@@ -1646,7 +2030,8 @@ class AcpSessionManager:
                 return WorkspaceCommandReply((snapshot.error.display_message,), error=True), None
             workspaces = tuple(item for item in snapshot.workspaces if not is_unspecified_workspace_name(item.name))
             session.shown_workspaces.update((item.name.casefold(), item) for item in workspaces)
-            return list_workspaces(workspaces, current), None
+            deleted = current is not None and snapshot.workspace(current.id) is None
+            return list_workspaces(workspaces, current, current_deleted=deleted), None
         else:
             cwd, session_id = session.cwd, session.session_id
             has_messages = command.action == "switch" and bool(session.host.engine.history_messages)
@@ -1688,12 +2073,15 @@ class AcpSessionManager:
         warning_start = len(warnings)
         if session.closing and not stop.is_set():
             stop.set()
+        outcome = None
         try:
-            updated = None
             if not stop.is_set():
-                updated = await _unless_stopped(
+                outcome = await _unless_stopped(
                     stop, self._set_workspace_locked(session, change, warnings), abandon=False
                 )
+            if outcome is not None and outcome.error is not None:
+                raise _WorkspaceChangeError(replace(outcome.error, session_id=session.session_id))
+            updated = outcome.workspace_update if outcome is not None else None
             if updated is None:
                 return (WorkspaceCommandReply((WORKSPACE_CREATED.bind(name=created.name),)), None) if created else None
             session.remember_workspace(reply.observed_workspace)
@@ -1704,10 +2092,10 @@ class AcpSessionManager:
                 reply = replace(reply, messages=(ACP_CREATED_AND_MOVED.bind(name=created.name),))
         except _WorkspaceChangeError as error:
             session.remember_workspace_receipt(receipt_workspace, error.error)
-            display = error.error.display_message or WORKSPACE_UPDATE_FAILED.bind()
-            # The workspace was saved before entering it failed: report both, as the TUI does.
+            # Keep the complete request diagnostic separate from workspace facts.
             saved = (WORKSPACE_CREATED.bind(name=reply.created.name),) if reply.created is not None else ()
-            return WorkspaceCommandReply((*saved, display), error=True), None
+            updated = outcome.workspace_update if outcome is not None else None
+            return WorkspaceCommandReply(saved, error=True, diagnostic=error.error), updated
         finally:
             self._sync_workspace_cwd(session)
             for warning in warnings[warning_start:]:
@@ -1721,110 +2109,140 @@ class AcpSessionManager:
             reply = replace(reply, messages=(*reply.messages, ADD_REFERENCE_FOLDERS_HINT.bind()))
         return reply, updated
 
-    async def begin_close(self, session_id: str) -> None:
-        """Stop prompt admission for a session about to be closed.
-
-        Callers release pending client waits between this call and
-        :meth:`close`. Marking the session closing first means a prompt queued
-        on the session's prompt lock fails its post-acquisition re-check
-        instead of being admitted into a fresh turn that the lock-protected
-        teardown would then wedge behind. No-op when the session is not
-        active.
-        """
-        async with self._saved_session_lock(session_id):
-            session = self._sessions.get(session_id)
-            if session is not None:
-                session.begin_close()
-
     async def close(self, session_id: str, *, expected: ManagedSession | None = None) -> None:
         """Close an active session, optionally only if it is the expected host."""
         async with self._saved_session_lock(session_id):
             session = self._sessions.get(session_id)
             if session is None or (expected is not None and session is not expected):
                 return
-            session.begin_close()
-        await self._close_claimed_session(session)
+            task = self._start_close_locked(session)
+        await finish_close(task)
 
-    async def _close_claimed_session(self, session: ManagedSession) -> None:
-        # Keep the closing entry until its host is shut down to fence same-ID loads.
-        # Another session remains free to load or close while this one drains.
-        async with session.prompt_lock:
-            if self._sessions.get(session.session_id) is not session:
-                return
+    async def _release_waits(self, session: ManagedSession) -> None:
+        try:
+            await session.host.cancel_current_turn()
+        finally:
+            await session.close_hook_confirmations()
+
+    def _start_close_locked(self, session: ManagedSession) -> asyncio.Task[None]:
+        session.begin_close()
+        if session.close_task is None:
+            session.close_task = asyncio.create_task(self._close_session(session))
+        return session.close_task
+
+    async def _close_session(self, session: ManagedSession) -> None:
+        shutdown_succeeded = False
+
+        async def shutdown() -> None:
+            nonlocal shutdown_succeeded
+            async with session.mutation_lock, session.prompt_lock:
+                await session.shutdown()
+                shutdown_succeeded = True
+
+        try:
             try:
-                await finish_close(asyncio.create_task(session.shutdown()))
+                await finish_close(asyncio.create_task(self.release_waits(session)))
             finally:
-                if self._sessions.get(session.session_id) is session:
-                    self._sessions.pop(session.session_id)
+                await finish_close(asyncio.create_task(shutdown()))
+        finally:
+            await finish_close(asyncio.create_task(self._finish_close(session, shutdown_succeeded=shutdown_succeeded)))
 
-    async def begin_delete_session(self, *, cwd: str | None, session_id: str) -> str:
-        """Validate a delete request, stop prompt admission, and return the canonical id.
+    async def _finish_close(self, session: ManagedSession, *, shutdown_succeeded: bool) -> None:
+        async with self._saved_session_lock(session.session_id):
+            try:
+                if session.delete_requested and shutdown_succeeded:
+                    try:
+                        await self._state_store.delete_session(session.session_id)
+                    except Exception as exc:
+                        session.delete_error = exc
+            finally:
+                try:
+                    self.clear_cancellation_state(session.session_id)
+                finally:
+                    self._delete_claims.pop(session.session_id, None)
+                    if self._sessions.get(session.session_id) is session:
+                        self._sessions.pop(session.session_id)
 
-        Applies workspace scoping and short-id canonicalization, then marks an
-        active target closing. Validation runs before the per-ID claim, so a
-        rejected request has no side effects. Callers release
-        per-session waits under the canonical id next and finish with
-        :meth:`finish_delete_session`; a prompt queued behind the released
-        turn then fails its re-check instead of starting a turn the teardown
-        would wedge behind.
-        """
+    async def delete_session(self, *, cwd: str | None, session_id: str) -> None:
+        """Claim deletion under the persisted-ID lock and join the unique close."""
         resolved_cwd = await run_abandonable("icode-acp-workspace", self._resolve_requested_cwd, cwd)
         canonical_id, meta = await self._resolve_session_meta(session_id)
-        async with self._saved_session_lock(canonical_id):
+        if canonical_id in self._delete_claims:
+            raise AcpSessionError(f"ACP session is already being deleted: {canonical_id}")
+        # Keep lock acquisition and directory validation cancellable; protect storage
+        # deletion and its lock/claim ownership only once deletion is claimed.
+        lock = self._saved_session_lock(canonical_id)
+        await lock.acquire()
+        lock_handed_off = False
+        unloaded_task: asyncio.Task[None] | None = None
+        close_task: asyncio.Task[None] | None = None
+        session: ManagedSession | None = None
+        try:
             if canonical_id in self._delete_claims:
                 raise AcpSessionError(f"ACP session is already being deleted: {canonical_id}")
             session = self._sessions.get(canonical_id)
-            active_cwd = session.cwd if session is not None else None
+            active_cwd = _active_cwd(session) if session is not None else None
             installed = _installed_workspace(session) if session is not None else None
-            if session is not None and installed is not None:
+            build_generation = session.host.engine.build_generation if session is not None else None
+            if session is not None:
                 await self._validate_active_cwd(session, resolved_cwd)
             else:
-                await run_abandonable(
-                    "icode-acp-workspace",
-                    self._validate_saved_cwd,
-                    meta,
-                    resolved_cwd,
-                    snapshot=RegistrySnapshot() if session is not None else None,
-                )
+                await run_abandonable("icode-acp-workspace", self._validate_saved_cwd, meta, resolved_cwd)
             if self._sessions.get(canonical_id) is not session or (
-                session is not None and (session.cwd != active_cwd or _installed_workspace(session) != installed)
+                session is not None
+                and (
+                    _active_cwd(session) != active_cwd
+                    or _installed_workspace(session) != installed
+                    or session.host.engine.build_generation != build_generation
+                )
             ):
                 raise AcpSessionError(f"ACP session changed before deletion: {canonical_id}")
-            if session is not None:
-                session.begin_close()
             self._delete_claims[canonical_id] = session
-            return canonical_id
+            if session is None:
 
-    async def finish_delete_session(self, canonical_id: str) -> None:
-        """Tear down and delete a session claimed by :meth:`begin_delete_session`."""
-        async with self._saved_session_lock(canonical_id):
-            if canonical_id not in self._delete_claims:
-                raise AcpSessionError(f"No pending deletion for ACP session: {canonical_id}")
-            expected = self._delete_claims[canonical_id]
-            session = self._sessions.get(canonical_id)
-            try:
-                if session is not None:
-                    if session is not expected:
-                        raise AcpSessionError(f"ACP session changed before deletion: {canonical_id}")
-                    await self._close_claimed_session(session)
-                await self._state_store.delete_session(canonical_id)
-            finally:
-                self._delete_claims.pop(canonical_id)
+                async def finish_unloaded_delete() -> None:
+                    try:
+                        await self._state_store.delete_session(canonical_id)
+                    finally:
+                        try:
+                            self.clear_cancellation_state(canonical_id)
+                        finally:
+                            self._delete_claims.pop(canonical_id, None)
+                            lock.release()
 
-    async def delete_session(self, *, cwd: str | None, session_id: str) -> None:
-        """Delete a saved session scoped to this ACP process cwd."""
-        canonical_id = await self.begin_delete_session(cwd=cwd, session_id=session_id)
-        await self.finish_delete_session(canonical_id)
+                unloaded_task = asyncio.create_task(finish_unloaded_delete())
+                lock_handed_off = True
+            else:
+                session.delete_requested = True
+                close_task = self._start_close_locked(session)
+        finally:
+            if not lock_handed_off:
+                lock.release()
+        if unloaded_task is not None:
+            await finish_close(unloaded_task)
+            return
+        if close_task is not None:
+            await finish_close(close_task)
+            if session is not None and session.delete_error is not None:
+                raise session.delete_error
 
     async def shutdown(self) -> None:
-        """Close every active session."""
+        """Close every active session, even if the shutdown waiter is cancelled."""
         sessions = list(self._sessions.values())
-        self._sessions.clear()
         for session in sessions:
             session.begin_close()
-        for session in sessions:
-            async with session.prompt_lock:
-                await session.shutdown()
+
+        async def close_all() -> None:
+            errors: list[Exception] = []
+            for session in sessions:
+                try:
+                    await self.close(session.session_id, expected=session)
+                except Exception as exc:
+                    errors.append(exc)
+            if errors:
+                raise errors[0]
+
+        await finish_close(asyncio.create_task(close_all()))
 
     def _resolve_requested_cwd(self, cwd: str | None) -> str:
         if cwd is None:
@@ -1944,15 +2362,17 @@ class AcpSessionManager:
 
     async def _validate_active_cwd(self, session: ManagedSession, requested_cwd: str) -> Workspace | None:
         workspace = _installed_workspace(session)
-        session_cwd = session.cwd
+        session_cwd = _active_cwd(session)
+        build_generation = session.host.engine.build_generation
         cwd = _catalog_cwd(session_cwd, workspace)
         matches = await run_abandonable(
             "icode-acp-workspace", _workspace_cwd_matches, cwd, requested_cwd, has_workspace=workspace is not None
         )
         if (
             self._sessions.get(session.session_id) is not session
-            or session.cwd != session_cwd
+            or _active_cwd(session) != session_cwd
             or _installed_workspace(session) != workspace
+            or session.host.engine.build_generation != build_generation
         ):
             raise AcpSessionError(f"ACP session changed during directory validation: {session.session_id}")
         if matches:
@@ -2108,7 +2528,8 @@ async def _shutdown_after_failed_start(
             await title_updater.shutdown()
 
 
-def _resolve_dir(path: str) -> str:
+def _resolve_dir(path: str, *, allow_missing: bool = False) -> str:
+    """*allow_missing* returns an absent absolute path as given, for its caller to skip."""
     # A folder name may begin or end with spaces; only a blank path means none.
     raw = path or ""
     if not raw.strip():
@@ -2123,7 +2544,12 @@ def _resolve_dir(path: str) -> str:
         raise AcpSessionError(msg)
     try:
         resolved = expanded.resolve(strict=True)
-    except FileNotFoundError, NotADirectoryError:
+    except FileNotFoundError:
+        if allow_missing:
+            return os.fspath(expanded)
+        msg = f"cwd does not exist: {surrogate_safe_text(raw)}"
+        raise AcpSessionError(msg) from None
+    except NotADirectoryError:
         msg = f"cwd does not exist: {surrogate_safe_text(raw)}"
         raise AcpSessionError(msg) from None
     except OSError:
@@ -2154,10 +2580,14 @@ def _workspace_cwd_matches(left: str, right: str, *, has_workspace: bool) -> boo
     return _same_dir(left, right)
 
 
-def _workspace_from_dirs(primary_cwd: str, additional_directories: list[str] | None) -> Workspace:
+def _workspace_from_dirs(
+    primary_cwd: str, additional_directories: list[str] | None, *, keep_missing: bool = False
+) -> Workspace:
+    """*keep_missing* passes absent folders on, so opening skips them with its usual warning."""
     dirs = [WorkingDir(path=primary_cwd, is_primary=True)]
     for path in additional_directories or []:
-        resolved = _resolve_dir(path)
+        resolved = _resolve_dir(path, allow_missing=keep_missing)
+        # An absent folder is never the primary, so it is always passed on.
         if not _same_dir(resolved, primary_cwd):
             dirs.append(WorkingDir(path=resolved))
     return Workspace(primary_cwd=primary_cwd, working_dirs=dirs)
@@ -2264,13 +2694,17 @@ def _extra_dirs_match(requested: list[str], roots: list[str]) -> bool:
     )
 
 
-def list_workspaces(workspaces: tuple[Workspace, ...], current: Workspace | None) -> WorkspaceCommandReply:
+def list_workspaces(
+    workspaces: tuple[Workspace, ...], current: Workspace | None, *, current_deleted: bool
+) -> WorkspaceCommandReply:
     rows = [
         (ACP_CURRENT_LIST_ENTRY if current is not None and current.id == item.id else ACP_LIST_ENTRY).bind(
             name=item.name, path=DisplayPath(item.primary_cwd)
         )
         for item in workspaces
     ]
+    if current is not None and current_deleted:
+        rows.insert(0, ACP_CURRENT_DELETED_LIST_ENTRY.bind(name=current.name, path=DisplayPath(current.primary_cwd)))
     rows.append((ACP_CURRENT_UNSPECIFIED if current is None else UNSPECIFIED).bind())
     return WorkspaceCommandReply((*rows, ACP_LIST_FOOTER.bind()), list_count=len(rows))
 
@@ -2393,9 +2827,20 @@ def _installed_workspace(session: ManagedSession) -> Workspace | None:
     return workspace if workspace is not None and workspace.id else None
 
 
-def _workspace_extra_dirs(workspace: Workspace) -> list[str]:
-    """Return the reference roots a load with them would install: available, physical, not the primary."""
-    return _reference_roots(workspace, [d.path for d in workspace.working_dirs if not d.is_primary])
+def _active_cwd(session: ManagedSession) -> str:
+    workspace = session.host.engine.workspace
+    return workspace.primary_cwd if workspace is not None and workspace.primary_cwd else session.cwd
+
+
+def _english_error_with_hint(error: Error | Warning, *, fallback: str) -> str:
+    message = error.message or error.code or fallback
+    if error.display_hint is None:
+        return message
+    return with_display_hint(message, format_message(error.display_hint), render=format_message)
+
+
+def _reference_paths(workspace: Workspace) -> list[str]:
+    return [row.path for row in workspace.working_dirs if not row.is_primary]
 
 
 def _reference_roots(workspace: Workspace, paths: list[str]) -> list[str]:
@@ -2408,10 +2853,16 @@ def _reference_roots(workspace: Workspace, paths: list[str]) -> list[str]:
 
 
 def _workspace_extra_dirs_match(requested: list[str], workspace: Workspace) -> bool:
-    # Both sides go through the same rule, so whatever list reports loads again unchanged.
+    installed = _reference_paths(workspace)
+    if requested == installed:
+        return True
+    # Accept equivalent spellings of installed paths, including an explicitly supplied primary.
     if not all(os.path.isabs(path) and resolve_workspace_directory(path) is not None for path in requested):
         return False
-    wanted, saved = _reference_roots(workspace, requested), _workspace_extra_dirs(workspace)
+    wanted, saved = (
+        _reference_roots(workspace, requested),
+        [root for root in installed if not same_directory(root, workspace.primary_cwd)],
+    )
     return len(wanted) == len(saved) and all(
         same_directory(path, root) for path, root in zip(wanted, saved, strict=True)
     )
@@ -2502,24 +2953,53 @@ def _redact_agent_profile_secrets(data: dict[str, object]) -> dict[str, object]:
     return data
 
 
-def _restore_masked_mcp_secrets(data: dict[str, object], existing: AgentProfile) -> None:
+@dataclass(frozen=True)
+class _McpMaskRestoration:
+    restored_keys: frozenset[tuple[int, str, str]] = frozenset()
+    ambiguous_names: frozenset[str] = frozenset()
+
+
+def _restore_masked_mcp_secrets(data: dict[str, object], existing: AgentProfile) -> _McpMaskRestoration:
     """Replace masked ("***") MCP header/env values with the stored originals."""
-    prior_by_name = {server.name: server for server in existing.tools.mcp}
-    for server in _iter_profile_mcp_servers(data):
-        prior = prior_by_name.get(server.get("name"))
-        if prior is None:
+    prior_by_name: dict[str, list[MCPServerConfig]] = {}
+    for server in existing.tools.mcp:
+        prior_by_name.setdefault(server.name, []).append(server)
+    incoming_servers = _iter_profile_mcp_servers(data)
+    incoming_counts: Counter[str] = Counter()
+    for server in incoming_servers:
+        server_name = server.get("name")
+        if isinstance(server_name, str):
+            incoming_counts[server_name] += 1
+    restored: set[tuple[int, str, str]] = set()
+    ambiguous_names: set[str] = set()
+    for index, server in enumerate(incoming_servers):
+        server_name = server.get("name")
+        if not isinstance(server_name, str):
             continue
-        _restore_masked_values(server.get("headers"), prior.headers)
-        _restore_masked_values(server.get("env"), prior.env)
+        prior_matches = prior_by_name.get(server_name)
+        if not prior_matches:
+            continue
+        if len(prior_matches) != 1 or incoming_counts[server_name] != 1:
+            ambiguous_names.add(server_name)
+            continue
+        prior = prior_matches[0]
+        for key in _restore_masked_values(server.get("headers"), prior.headers):
+            restored.add((index, "headers", key))
+        for key in _restore_masked_values(server.get("env"), prior.env):
+            restored.add((index, "env", key))
+    return _McpMaskRestoration(frozenset(restored), frozenset(ambiguous_names))
 
 
-def _restore_masked_values(incoming: object, prior: dict[str, str]) -> None:
+def _restore_masked_values(incoming: object, prior: dict[str, str]) -> set[str]:
     if not _is_string_object_dict(incoming):
-        return
+        return set()
     incoming_values = incoming
+    restored: set[str] = set()
     for key, value in incoming_values.items():
         if value == _MASK and key in prior:
             incoming_values[key] = prior[key]
+            restored.add(key)
+    return restored
 
 
 @dataclass(frozen=True)
@@ -2571,19 +3051,32 @@ def _restore_masked_acp_secrets(data: dict[str, object], existing: AgentProfile)
     return _AcpMaskRestoration(args_restored, bool(prior.args), frozenset(env_keys), frozenset(option_keys))
 
 
-def _reject_unresolved_masked_mcp_secrets(data: dict[str, object]) -> None:
-    for server in _iter_profile_mcp_servers(data):
-        name = server.get("name") or "<unnamed>"
+def _reject_unresolved_masked_mcp_secrets(
+    data: dict[str, object],
+    *,
+    restoration: _McpMaskRestoration | None = None,
+) -> None:
+    restoration = restoration or _McpMaskRestoration()
+    for index, server in enumerate(_iter_profile_mcp_servers(data)):
+        raw_name = server.get("name")
+        name = raw_name or "<unnamed>"
         for field_name in ("headers", "env"):
             mapping = server.get(field_name)
             if not isinstance(mapping, dict):
                 continue
             for key, value in mapping.items():
-                if value == _MASK:
-                    msg = (
-                        f"MCP server {name!r} {field_name}.{key} is still masked; "
-                        "re-enter the secret after renaming or adding the server."
-                    )
+                if value == _MASK and (index, field_name, key) not in restoration.restored_keys:
+                    if isinstance(raw_name, str) and raw_name in restoration.ambiguous_names:
+                        msg = (
+                            f"MCP server {name!r} {field_name}.{key} is still masked because "
+                            "multiple MCP servers share that name; give each server a unique name "
+                            "and re-enter the secret."
+                        )
+                    else:
+                        msg = (
+                            f"MCP server {name!r} {field_name}.{key} is still masked; "
+                            "re-enter the secret after renaming or adding the server."
+                        )
                     raise AcpSessionError(msg)
 
 
@@ -2659,3 +3152,21 @@ def jsonable_dataclass(value: object) -> dict[Any, Any]:
     if isinstance(value, dict):
         return value
     return {}
+
+
+def _rollback_file_details(result: RollbackResult) -> str:
+    outcomes = {
+        RestoreOutcome.APPLIED: "restored",
+        RestoreOutcome.NOOP: "already matched",
+        RestoreOutcome.FAILED: "failed",
+    }
+    lines = [
+        f"{row.path}: {outcomes[row.outcome]}" + (f" — {row.reason}" if row.reason else "")
+        for row in result.restore_results
+    ]
+    for path, reason in result.exclusions:
+        label = exclusion_reason_label(reason)
+        lines.append(f"{path}: excluded — {format_message(label) if isinstance(label, MessageRef) else label}")
+    lines.extend(f"{path}: left unchanged" for path in result.untouched_paths)
+    lines.extend(str(warning) for warning in result.warnings)
+    return "\n".join(lines)

@@ -36,7 +36,6 @@ from chrys.orchestration.workflows.settings import admission_settings
 from chrys.orchestration.workflows.worker_client import CapturedOutput, LoadDiagnostic, LoadNote
 from chrys.service.profiles.agents.registry import AgentProfileRegistry
 from chrys.service.profiles.models.registry import ModelProfileRegistry
-from chrys.service.profiles.models.schema import is_model_profile_selectable
 from chrys.service.workflows.admission import (
     REJECT_AGENT_PROFILE_MISSING,
     REJECT_MODEL_UNRESOLVABLE,
@@ -279,7 +278,17 @@ def _resolve(check: _Check, argument: str, workspace: Path, config_dir: Path) ->
         hint = f"validate the folder: {folder}"
         raise _StageFailed(_error("path_not_workflow", "resolve", message, file=str(target), hint=hint))
     root = target.parent
-    entry = _listed(root, target.name)
+    try:
+        entry = _listed(root, target.name)
+    except OSError as exc:
+        # Prefer the listed spelling even for cwd (notably Windows aliases).
+        # A confined validator may read its workspace but not list its parent.
+        if isinstance(exc, PermissionError) and _is_folder(info) and _same(target, workspace):
+            target = Path(os.path.realpath(target))
+            root, entry = target.parent, target
+        else:
+            message = f"cannot list workflow directory {root}: {exc}"
+            raise _StageFailed(_error("source_unreadable", "resolve", message, file=str(root))) from exc
     if entry is None:
         message = f"{target.name} is not spelled as its folder lists it; pass the name exactly as listed"
         raise _StageFailed(_error("path_not_workflow", "resolve", message, file=str(target)))
@@ -365,11 +374,8 @@ def _kind_of(root: Path, config_dir: Path) -> str:
 
 def _listed(root: Path, name: str) -> os.DirEntry[str] | None:
     """The entry of *root* spelled *name*, else the one entry that matches it ignoring case."""
-    try:
-        with os.scandir(root) as listing:
-            entries = list(listing)
-    except OSError:
-        return None
+    with os.scandir(root) as listing:
+        entries = list(listing)
     exact = [entry for entry in entries if entry.name == name]
     if exact:
         return exact[0]
@@ -602,15 +608,25 @@ def _check_graph(check: _Check, preview: WorkflowPreview) -> WorkflowSummary:
 
 async def _check_bindings(preview: WorkflowPreview, settings: Settings) -> None:
     agents, models = await asyncio.to_thread(_registries)
-    admitted_settings, _model = admission_settings(settings, None, models)
+    admitted_settings = admission_settings(settings, None, models)
     try:
-        admit_manifest(preview.manifest, agent_registry=agents, model_registry=models, settings=admitted_settings)
+        await asyncio.to_thread(
+            admit_manifest,
+            preview.manifest,
+            cwd=str(preview.workspace),
+            workflow=preview.source.route,
+            agent_registry=agents,
+            model_registry=models,
+            settings=admitted_settings,
+            # ``_model_hint`` below prints the same list on its help line.
+            include_available_models=False,
+        )
     except AdmissionError as exc:
         hint = None
         if exc.code == REJECT_AGENT_PROFILE_MISSING:
-            hint = "agent profiles here: " + ", ".join(sorted(agents.list_names()))
+            hint = "agent profiles here: " + ", ".join(sorted(exc.available))
         elif exc.code == REJECT_MODEL_UNRESOLVABLE:
-            hint = _model_hint(models)
+            hint = _model_hint(exc.available)
         file, line, text = _site(preview, exc.node_id)
         raise _StageFailed(
             _error(
@@ -619,11 +635,9 @@ async def _check_bindings(preview: WorkflowPreview, settings: Settings) -> None:
         ) from exc
 
 
-def _model_hint(models: ModelProfileRegistry) -> str:
-    usable = [profile for profile in models.list_profiles() if is_model_profile_selectable(profile)]
-    if not usable:
+def _model_hint(labels: tuple[str, ...]) -> str:
+    if not labels:
         return "set up a model profile on this machine"
-    labels = sorted(f"{profile.name} ({profile.id})" for profile in usable)
     return "model= takes one of the model profiles here: " + ", ".join(labels)
 
 

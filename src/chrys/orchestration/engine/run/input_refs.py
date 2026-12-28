@@ -5,12 +5,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 from chrys.foundation.events.types import RuntimeSkillDetails
+from chrys.foundation.text.slash import parse_slash_draft
 
-_SKILL_REFERENCE_RE = re.compile(r"^[/\uff0f]([A-Za-z][A-Za-z0-9_-]*)(?:[ \t]|$)")
 _WHITESPACE_RE = re.compile(r"\s+")
 _DESCRIPTION_LIMIT = 240
 
@@ -23,14 +23,19 @@ class SkillReference:
     token: str
 
 
-def parse_skill_reference(text: str, skills: Sequence[RuntimeSkillDetails]) -> SkillReference | None:
-    """Return the loaded skill referenced by the leading slash token, if any."""
-    match = _SKILL_REFERENCE_RE.match(text)
-    if match is None:
+def parse_skill_reference(
+    text: str, skills: Sequence[RuntimeSkillDetails], *, reserved_names: Collection[str] = ()
+) -> SkillReference | None:
+    """Return the loaded skill referenced by the leading slash token, if any.
+
+    A name in *reserved_names* belongs to the frontend's own command, so it never names a skill.
+    """
+    draft = parse_slash_draft(text)
+    if draft is None or not draft.name or draft.name in reserved_names:
         return None
-    token = match.group(1)
+    token = draft.name
     for skill in skills:
-        if skill.name == token:
+        if token in (skill.name, skill.qualified_route):
             return SkillReference(skill=skill, token=token)
     return None
 
@@ -38,12 +43,13 @@ def parse_skill_reference(text: str, skills: Sequence[RuntimeSkillDetails]) -> S
 def format_skill_reference_reminder(reference: SkillReference) -> str:
     """Format the short system reminder for a resolved skill reference."""
     skill = reference.skill
+    name = skill.qualified_route or skill.name
     description = _compact_description(skill.description)
     description_text = f" ({description})" if description else ""
     return (
-        f"[Skill Reference] User explicitly invoked a skill: {skill.name}{description_text}. "
+        f"[Skill Reference] User explicitly invoked a skill: {name}{description_text}. "
         "Apply this skill to the user's message; call load_skill with "
-        f'skill_name="{skill.name}" if its full instructions are not yet loaded.'
+        f'skill_name="{name}" if its full instructions are not yet loaded.'
     )
 
 

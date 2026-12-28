@@ -35,6 +35,7 @@ def test_every_persisted_key_is_rendered_or_deliberately_deferred() -> None:
 
     assert rendered_keys() & DEFERRED_KEYS == frozenset()
     assert rendered_keys() | DEFERRED_KEYS == persisted
+    assert {key for key, spec in specs_by_key(Settings).items() if spec.config_only} <= DEFERRED_KEYS
 
 
 def test_layout_lists_each_key_once_and_tab_ids_are_unique() -> None:
@@ -80,7 +81,7 @@ def test_tools_tab_lists_each_tool_category_as_its_own_section() -> None:
             ],
         ),
         ("Ask user", ["tools.ask_user.inline", "tools.ask_user.timeout_seconds"]),
-        ("Workspace notice", ["workspace.change_notice.enabled"]),
+        ("File changes", ["workspace.change_notice.enabled"]),
     ]
 
 

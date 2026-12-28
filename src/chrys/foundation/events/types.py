@@ -25,6 +25,7 @@ from chrys.foundation.models.hook_confirmations import (
 )
 from chrys.foundation.models.hook_executions import HookExecutionView
 from chrys.foundation.models.invocations import ContentChannel, ContentStatus, InvocationOrigin
+from chrys.foundation.models.plugins import ManagedComponentPin
 from chrys.foundation.models.session_surface import SessionSurface
 from chrys.foundation.models.side_questions import SideQuestionEntry
 from chrys.foundation.models.todos import TodoItem
@@ -130,6 +131,10 @@ class PromptShortcutRef:
     """The name typed after ``/``."""
     path: str
     """``PromptShortcut.path``: the file it was read from."""
+    plugin_pin: ManagedComponentPin | None = None
+    """Pinned plugin authorization for managed plugin shortcuts (verified even for pure text)."""
+    typed_text: str = ""
+    """The user's invocation and arguments before a managed shortcut expanded."""
 
 
 @dataclass
@@ -144,7 +149,7 @@ class UserMessage(Event):
     # Set by frontends that submit while a run is active so the resulting
     # mid-run injection can be correlated and cancelled (``UserInjectCancel``)
     # before the model sees it, and by a frontend for any message the user can
-    # withdraw while it is admitted (one carrying ``prompt_shortcut``). ``None``
+    # withdraw while it is admitted (a managed shortcut or one with commands). ``None``
     # for ordinary fresh-turn submits.
     injection_id: str | None = None
     # Set by the backend, before its publish returns, when this message opened
@@ -155,10 +160,8 @@ class UserMessage(Event):
     # the replay of this exact message. ``None`` for every frontend that has no
     # id of its own; the backend mints one before the turn starts.
     client_message_id: str | None = None
-    # The shortcut this message's draft was expanded from, set only when its
-    # text holds ``!`command``` placeholders: the engine runs them for that
-    # shortcut, if it still loads it, once the prompt hooks have passed, and
-    # sends their output in their place. Never joins a running turn.
+    # Distinguish an expanded draft from a typed plugin invocation. Managed
+    # drafts also carry their pin for admission, including plain text.
     prompt_shortcut: PromptShortcutRef | None = None
     # How a message that joins a running turn reaches the model: False (the
     # default) delivers it before the turn's next model call; True steers,
@@ -170,11 +173,20 @@ class UserMessage(Event):
 
 @dataclass
 class SideQuestionRequested(Event):
-    """Ask once beside the main turn, without adding to its history."""
+    """Ask once beside the main turn, without adding to its history.
+
+    ``thread_id`` empty asks a brand-new side question (the thread root is
+    this request's ``request_id``); non-empty follows up on that thread, which
+    the engine admits only while it knows the thread. ``queued`` is the
+    engine's receipt: the request entered the single pending slot instead of
+    starting to run, because another side question is still running.
+    """
 
     request_id: str = ""
     question: str = ""
+    thread_id: str = ""
     accepted: bool = field(default=False, compare=False)
+    queued: bool = field(default=False, compare=False)
 
 
 @dataclass
@@ -196,6 +208,13 @@ class SideQuestionHistoryRequested(Event):
     entries: tuple[SideQuestionEntry, ...] = field(default=(), compare=False)
     accepted: bool = field(default=False, compare=False)
     failed: bool = field(default=False, compare=False)
+    presence_only: bool = field(default=False, compare=False)
+    """Only whether any entry exists: ``entries`` then holds at most one, unordered."""
+
+
+@dataclass(kw_only=True)
+class InvocationSideQuestionStarted(InvocationEvent):
+    """A queued side question dequeued and began running on the backend."""
 
 
 @dataclass(kw_only=True)
@@ -230,6 +249,10 @@ class UserRetry(Event):
     client_message_id: str | None = None
     """The frontend's own id for the guidance note in ``text``, echoed back as the
     retry pass's ``TurnStarted.note_message_id``; ignored for a bare retry."""
+    accepted: bool | None = field(default=None, compare=False)
+    """Set by the engine before publish returns. True for a queued or started retry."""
+    from_local_shortcut: bool = False
+    """The note is an expanded local shortcut body, not a typed plugin invocation."""
 
 
 @dataclass
@@ -324,26 +347,31 @@ class UserRollback(Event):
     selected_paths: list[str] | None = None
     """Paths to include when ``revert_changes`` is True.
 
-    Either ``None`` ("revert every path in the plan") or a non-empty
-    list restricting the revert to those paths.  The rollback modal
-    sends a concrete list when the user leaves files checked, and
-    ``None`` when ``revert_changes`` is False.  ``[]`` is not a supported
-    input — the modal collapses the "no files checked" case into
-    ``revert_changes=False, selected_paths=None``; any empty list arriving
-    from a server-side caller is treated as ``None`` by the engine.
-    Ignored when ``revert_changes`` is False.
+    ``None`` reverts every eligible path in the plan; an explicit list
+    restricts the revert to those paths (``[]`` reverts no files while still
+    discarding the turns).  Ignored when ``revert_changes`` is False.
     """
+
+    recovery_only: tuple[str, ...] = ()
+    """Picker exclusions whose recorded backups should survive history removal."""
+
+    result: SessionTransitionResult | None = field(default=None, init=False, compare=False, repr=False)
 
 
 @dataclass
 class ApprovalResponse(Event):
-    """User responds to an approval request."""
+    """Settlement of an approval wait. Only an explicit choice represents a user decision."""
 
     request_id: str = ""
     approved: bool = False
     reason: str = ""
     modified_args: dict[str, Any] | None = None
     remember_choice: ReuseChoice = ""
+    no_preview: bool = False
+    """Nobody was asked: the frontend could not work out what the write would change (``ApprovalRequest.may_fail_unasked``)."""
+
+    outcome: Literal["user", "judge", "timeout", "cancelled", "error"] = "user"
+    """Existing direct replies are user choices. Adapters must tag unanswered requests."""
 
 
 @dataclass
@@ -446,9 +474,14 @@ class WorkspaceChange(Event):
     edit_workspace: WorkspaceDefinitionEdit | None = None
     """Save this edit when the runtime can adopt it."""
     report_error: bool = True
-    """Also publish the failure separately if the requester does not present its own reply."""
+    """Let the TUI requester present the result; False leaves presentation to its calling dialog.
+
+    Terminal failures are returned only in result, never broadcast separately.
+    """
     stop: asyncio.Event | None = None
     """Set by the requester to abandon the change. It acts only until the change first writes the registry or installs."""
+
+    result: SessionTransitionResult | None = field(default=None, init=False, compare=False, repr=False)
 
 
 @dataclass
@@ -560,7 +593,8 @@ class TurnStarted(Event):
     a fresh turn's prompt or a retry's guidance; ``None`` for a bare retry."""
     note_message_id: str | None = None
     """A guided retry pass's echo of ``UserRetry.client_message_id``, naming the
-    frontend's note that ``opening_item_id`` stores; ``None`` on every other pass."""
+    frontend's note. When admission rejects a queued note, the id is echoed
+    without an opening item so the frontend can return that draft."""
 
 
 @dataclass
@@ -785,6 +819,22 @@ class InvocationProgress(InvocationEvent):
     """ACP attempts whose terminal response did not report spend."""
 
 
+@dataclass(frozen=True)
+class CompactionSample:
+    """Cumulative output in token units. A missing arrival time ends the request's rate window."""
+
+    units: int
+    arrived_at: float | None
+
+
+@dataclass(kw_only=True)
+class InvocationCompactionProgress(InvocationEvent):
+    """Numeric progress only, scoped to one nested compaction."""
+
+    compaction_id: str
+    sample: CompactionSample
+
+
 @dataclass
 class InvocationCompactionStarted(InvocationEvent):
     """Phase-4 LAST_WORDS compaction began inside a sub-agent invocation.
@@ -989,6 +1039,32 @@ class ApprovalRequest(Event):
     verdict flags it (the ACP server always does; the TUI does by default), or
     show it at once with an "Evaluating" spinner.
     """
+    may_fail_unasked: bool = False
+    """A frontend that cannot work out what the write would change may answer ``no_preview`` instead of asking.
+
+    Only where the agent may read that file without asking: the call's error tells what is in it.
+    """
+
+    human_only: bool = False
+    """Require a person even when the request is forwarded to another approval host."""
+
+    file_referent: str | None = None
+    """Resolved target read through a file symlink during an external write."""
+
+
+@dataclass(kw_only=True)
+class SandboxAccessDenied(Event):
+    """The file-access sandbox refused a read iCode itself attempted for a tool.
+
+    A command's own refused ``open`` is not reported: the kernel answers the
+    command directly and iCode never sees it.
+    """
+
+    path: str
+    tool: str = ""
+    outcome: str = "refused"
+    access: str = "read"
+    tool_call_id: str = ""
 
 
 @dataclass
@@ -1021,6 +1097,7 @@ class ApprovalModeUpdated(Event):
     """This update also committed the global default for future launches."""
     save_in_frontend: bool = False
     """The requesting frontend owns the write for this confirmed choice."""
+    prejudge_warning: Warning | None = None
 
 
 @dataclass
@@ -1066,6 +1143,14 @@ class ToolCompacted(Event):
     """Phase 4 only: True when a LAST_WORDS progress note was produced/updated."""
 
 
+@dataclass(kw_only=True)
+class CompactionProgress(Event):
+    """Numeric progress for the main agent's active compaction."""
+
+    compaction_id: str
+    sample: CompactionSample
+
+
 @dataclass
 class CompactionStarted(Event):
     """Phase-4 LAST_WORDS compaction began on the main agent.
@@ -1102,6 +1187,18 @@ class CompactionFinished(Event):
     last_words: str = ""
     format_violation: str = ""
     failure_reason: str = ""
+
+
+@dataclass
+class InvocationContextUpdate(InvocationEvent):
+    """A newly delivered extension version. Never includes the model-only body."""
+
+    agent_name: str = ""
+    extension_id: str = ""
+    key: str = ""
+    version: int = 0
+    action: str = ""
+    display: str | None = None
 
 
 @dataclass
@@ -1325,6 +1422,8 @@ class Error(Event):
     request that brought them; ``injection`` (a message sent into a running turn) refuses
     only itself, and the turn it was sent into goes on.
     """
+    note_message_id: str | None = None
+    """Echo a queued retry note's client id when the retry is dropped before TurnStarted."""
 
 
 @dataclass
@@ -1365,6 +1464,7 @@ class RuntimeSkillDetails:
     name: str = ""
     description: str = ""
     source: str = ""
+    qualified_route: str = ""
 
 
 @dataclass
@@ -1395,6 +1495,11 @@ class RuntimeExtensionDetails:
     contexts: list[str] = field(default_factory=list)
     before_tool_hooks: list[str] = field(default_factory=list)
     after_tool_hooks: list[str] = field(default_factory=list)
+    observers: list[str] = field(default_factory=list)
+    runtime: str = ""
+    binding_id: str | None = None
+    uses_model: bool | None = None
+    instance_id: str = ""
 
 
 @dataclass
@@ -1567,6 +1672,8 @@ class SessionNew(Event):
     primary_cwd: str = ""
     confirmation: WorkspaceConfirmation | None = None
 
+    result: SessionTransitionResult | None = field(default=None, init=False, compare=False, repr=False)
+
 
 @dataclass
 class SessionRestore(Event):
@@ -1585,7 +1692,7 @@ class SessionRestore(Event):
     # so ACP clients can narrow, swap, or clear scope on load.
     working_dirs: list[str] | None = None
     workspace_snapshot: RegistrySnapshot | None = None
-    """Registry snapshot already read at the entry point for this open."""
+    """Snapshot used by the entry point. A changed membership or primary directory requires a new open."""
     opened_cwd: str = ""
     """Validated workspace primary directory supplied by the TUI precheck for the same snapshot."""
 
@@ -1593,6 +1700,8 @@ class SessionRestore(Event):
     workspace_id: str | None = None
     require_leave_confirmation: bool = True
     confirmation: WorkspaceConfirmation | None = None
+
+    result: SessionTransitionResult | None = field(default=None, init=False, compare=False, repr=False)
 
 
 @dataclass
@@ -1608,13 +1717,15 @@ class SessionClear(Event):
 
     One fenced backend transition: prompt admission is closed for the whole
     operation, the deletion is acknowledged by ``SessionDeleted`` before the
-    fresh session starts, and a failed deletion keeps the current session
-    intact and reports ``Error(code="session_clear_failed")`` — the fresh
-    session is never started in that case.  ``session_id`` must be the
-    engine's active session.
+    fresh session starts. A failed deletion never starts a fresh session;
+    ``result.error`` reports the failure without a terminal broadcast. Before
+    deletion starts the archive is intact; after it starts, files may already
+    have been partially deleted. ``session_id`` must be the engine's active session.
     """
 
     session_id: str | None = ""
+
+    result: SessionTransitionResult | None = field(default=None, init=False, compare=False, repr=False)
 
 
 @dataclass
@@ -1698,6 +1809,7 @@ class RollbackResult(Event):
     """
 
     session_id: str | None = ""
+    reached_target: bool = False
     target_turn: int = 0
     """Number of turns kept after the rollback (0 = session start)."""
 
@@ -1721,6 +1833,12 @@ class RollbackResult(Event):
     expected content.  Use ``bool(restore_results)`` to distinguish
     "revert was attempted" from "revert was skipped"."""
 
+    recovery_path: str = ""
+    """Versions saved outside the discarded session before rollback."""
+
+    swap_recovery_path: str = ""
+    """Additional originals retained when a temporary swap guard could not be cleared."""
+
     restore_results: list[RestoreResult] = field(default_factory=list)
     """Per-file :class:`chrys.service.mutations.types.RestoreResult`
     entries — one per path the rollback plan targeted.  The import is
@@ -1742,9 +1860,7 @@ class RollbackResult(Event):
     requested."""
 
     warnings: list[str] = field(default_factory=list)
-    """Advisory, repo-level notice strings attached to the rollback
-    plan (e.g. another chrys session has an active command in this
-    tree).  Per-path hazards are exclusions, never warnings."""
+    """Plan advisories, recovery locations and uncertain restoration outcomes."""
 
     untouched_paths: list[str] = field(default_factory=list)
     """Absolute plan paths the file restore never attempted."""
@@ -1795,19 +1911,27 @@ class WorkspaceUpdated(Event):
     workspace: Workspace | None = None  # Set only when the session belongs to a workspace.
 
 
-@dataclass(kw_only=True)
-class WorkspaceChangeFinished(Event):
-    """Terminal reply to an in-place change with workspace intent, including no-ops.
+@dataclass(frozen=True)
+class SessionTransitionResult:
+    """Immutable terminal outcome written once to the original transition command.
 
-    A current membership, explicit workspace operation or confirmation gives
-    the request workspace intent. Ordinary directory changes in Unspecified
-    use WorkspaceUpdated on success. This reply's error is for the requester
-    waiting on request_id. A standalone Error is for user-facing presentation.
+    ``committed`` records irreversible writes, deletions or runtime handoffs
+    that occurred or may have partially occurred; it does not imply success.
+    ``runtime_session_id`` is ``None`` when no live runtime remains afterwards.
+    Callers read ``error`` (and any payload) from the original command instance
+    instead of matching broadcast events. ``request_id`` associates logs and
+    tests with that request. Payloads carry the same event data as the observer
+    events (and share instances when published together).
     """
 
     request_id: str
+    session_id: str | None = None
+    committed: bool = False
+    runtime_session_id: str | None = None
+    error: Error | Warning | None = None
+    rollback: RollbackResult | None = None
     workspace_update: WorkspaceUpdated | None = None
-    error: Error | None = None
+    missing_cwd: str | None = None
 
 
 @dataclass

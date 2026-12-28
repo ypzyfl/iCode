@@ -211,12 +211,14 @@ async def test_real_build_preserves_main_child_model_context_approval_and_chat_i
         # AIxCoding branding: prompt documentation title
         assert "AIxCoding documentation" in root_options["instructions"]
         assert "Product documentation could not be found" in root_options["instructions"]
-        assert "ROOT-MEMORY-SENTINEL" in root_options["instructions"]
+        assert "ROOT-MEMORY-SENTINEL" not in root_options["instructions"]
+        assert "## Memory" in root_options["instructions"]
         # The recipe profiles turn automatic compaction off: the model is told that folding is up to it.
         assert "Automatic compaction is turned off" in root_options["instructions"]
         assert "platform compacts on its own" not in root_options["instructions"]
         assert child_options["instructions"].startswith("CHILD-INSTRUCTION")
         assert "AIxCoding documentation" not in child_options["instructions"]
+        assert "## Memory" not in child_options["instructions"]
         assert "ROOT-MEMORY-SENTINEL" not in child_options["instructions"]
         root_names = {tool.name for tool in root_options["tools"]}
         child_names = {tool.name for tool in child_options["tools"]}
@@ -230,6 +232,9 @@ async def test_real_build_preserves_main_child_model_context_approval_and_chat_i
         assert not {"Explore", "compress_context", "recall_context", "view_image"} & child_names
         assert root_messages[-1].text.startswith("root question <system-reminder>")
         assert child_messages[-1].text.startswith("child question <system-reminder>")
+        assert "ROOT-MEMORY-SENTINEL" not in child_messages[-1].text
+        assert "## File: ROOT.md\n\nROOT-MEMORY-SENTINEL" in root_messages[-1].text
+        assert root_messages[-1].text == main.call_history[1][0][0].text
         assert model_path(str(tmp_path)) in root_messages[-1].text
         assert model_path(str(tmp_path)) in child_messages[-1].text
         assert len(approvals) == 1

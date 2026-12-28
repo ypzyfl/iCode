@@ -1784,6 +1784,8 @@ def test_snapshot_id_collision_keeps_backend_item_in_memory(monkeypatch: pytest.
     installed = {p.id: p for p in registry.list_profiles()}
     assert installed["a"].name == "a", "the backend item wins in memory, not the preserved custom one"
     assert sorted(registry.list_ids()) == ["a"], "no duplicate/stale custom entry survives the id collision"
+    assert registry.source_paths("a") == []
+    assert "name: Mine" in (directory / "keep.yaml").read_text(encoding="utf-8")
 
 
 def test_upgrade_clears_unmarked_directory_once(
@@ -1950,6 +1952,70 @@ def test_snapshot_includes_preserved_custom_profiles(monkeypatch: pytest.MonkeyP
     runtime = catalog_module._SyncRuntime(registry, lambda _result: None, timeout=1.0)
     runtime._publish(_catalog("a"), result)
     assert sorted(registry.list_ids()) == ["a", "mine"], "both backend and preserved user profiles are installed"
+    assert registry.source_paths("mine") == [directory / "mine.yaml"]
+    assert registry.source_paths("a") == []
+
+
+def test_catalog_refresh_keeps_all_user_sources_for_acp_deletion(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from chrys.app.acp.session_manager import AcpSessionError, AcpSessionManager
+    from chrys.foundation.config.settings import Settings
+    from chrys.foundation.config.settings_store import LoadedSettings
+    from chrys.service.approval.policy import ApprovalMode
+    from chrys.service.profiles.agents.registry import AgentProfileRegistry
+    from chrys.service.profiles.agents.schema import AgentProfile
+    from chrys.service.profiles.models import serializer
+
+    directory = _wire_disk(monkeypatch, tmp_path)
+    directory.mkdir()
+    monkeypatch.setattr(serializer, "_user_profiles_dir", lambda: directory)
+    _add_marker_anchor(directory)
+    original = directory / "alternate.yml"
+    original.write_text("id: mine\nname: Mine\nprovider: openai\nmodel_id: local\n", encoding="utf-8")
+    registry = ModelProfileRegistry()
+    registry.load_profiles(directory)
+    plugin = _profile("plugin")
+    registry.managed[plugin.id] = plugin
+    runtime = catalog_module._SyncRuntime(registry, lambda _result: None, timeout=1.0)
+    catalog = _catalog("server")
+    revision = registry.revision
+    runtime._publish(catalog, catalog_module.apply_catalog(catalog))
+    assert registry.revision == revision + 1
+    assert registry.source_paths("mine") == [original]
+    assert registry.get("plugin") is plugin
+    assert registry.reload_base().list_ids() == ["server", "plugin"]
+
+    agents = AgentProfileRegistry()
+    agents.register(AgentProfile(name="Code"))
+    manager = AcpSessionManager(
+        loaded_settings=LoadedSettings(settings=Settings(), provenance={}),
+        profile_name="Code",
+        approval_mode=ApprovalMode.MANUAL,
+        process_cwd=str(tmp_path),
+        agent_registry=agents,
+        model_registry=registry,
+    )
+    manager.write_model_profile({"id": "mine", "name": "Edited"})
+    canonical = directory / "mine.yaml"
+    assert "Edited" in canonical.read_text(encoding="utf-8")
+    runtime._publish(catalog, catalog_module.apply_catalog(catalog))
+    assert set(registry.source_paths("mine")) == {canonical, original}
+    server_file = directory / "server.yaml"
+    before = server_file.read_bytes()
+    with pytest.raises(AcpSessionError, match="managed by the server catalog"):
+        manager.delete_model_profile("server")
+    assert manager.delete_model_profile("mine") == {"id": "mine", "deleted": True}
+    assert not original.exists()
+    assert not canonical.exists()
+    assert server_file.read_bytes() == before
+    assert registry.source_paths("mine") == []
+    view = registry.reload_base()
+    view.load_profiles(directory)
+    registry.install_reload(view)
+    assert registry.get("mine") is None
+    assert registry.get("server") is not None
+    assert registry.get("plugin") is plugin
 
 
 # --------------------------------------------------------------- logging coverage

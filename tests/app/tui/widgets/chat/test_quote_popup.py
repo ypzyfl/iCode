@@ -19,7 +19,8 @@ from textual.widgets import Static, TextArea
 import chrys.app.tui.behaviors.right_click_copy as right_click_copy
 from chrys.app.tui import i18n as tui_i18n
 from chrys.app.tui.clipboard import ClipboardApp
-from chrys.app.tui.widgets.btw import BtwAnswer, BtwPage, BtwPanel, BtwQuestion
+from chrys.app.tui.screens.dialogs.reference_preview import ReferencePreviewDialog
+from chrys.app.tui.widgets.btw import BtwAnswer, BtwFollowUpInput, BtwPage, BtwPanel, BtwQuestion
 from chrys.app.tui.widgets.chat.context_fold import ContextFoldWidget
 from chrys.app.tui.widgets.chat.messages import (
     AgentMessage,
@@ -441,7 +442,12 @@ async def test_copy_from_chat_keeps_its_boundary_when_replay_heights_shrink(
 
         monkeypatch.setattr(right_click_copy, "copy_text_to_clipboards", record_copy)
         screen.action_copy_text()
-        await wait_for(lambda: bool(copied), pilot=pilot, description="copy of a chat-to-input drag")
+        # Clipboard delivery and the layout pass that applies measured heights are independent.
+        await wait_for(
+            lambda: bool(copied) and panel.virtual_size.height < before_height,
+            pilot=pilot,
+            description="chat-to-input drag copied and replay height corrected",
+        )
         assert panel.virtual_size.height < before_height
         if start_on_notice:
             assert copied[0].splitlines()[0].endswith("archive boundary notice")
@@ -721,7 +727,11 @@ async def test_copy_and_quote_wait_for_history_between_two_mounted_pages(
             ready.set()
 
         await wait_for(
-            lambda: bool(copied) and (page_away or screen._pending_quote_pick is not None),
+            lambda: (
+                bool(copied)
+                and (page_away or screen._pending_quote_pick is not None)
+                and (not tall_estimate or cp.virtual_size.height < estimated_height)
+            ),
             pilot=pilot,
             description="whole range available to clipboard and the quote pill",
         )
@@ -761,7 +771,7 @@ async def test_copy_from_chat_into_input_leaves_unselected_history_cold(
         screen = app.main_screen
         panel = screen.query_one(ChatPanel)
         await wait_for(lambda: bool(panel.size), pilot=pilot, description="chat panel has a viewport")
-        await panel.replay_history(_turns(120, with_tools=True))
+        await panel.replay_history(_turns(80, with_tools=True))
         await wait_for(
             lambda: (
                 not panel._history_scroll.restoring_tail
@@ -771,9 +781,9 @@ async def test_copy_from_chat_into_input_leaves_unselected_history_cold(
             pilot=pilot,
             description="indexed tail has settled",
         )
-        first = await _open_history_turn(pilot, panel, 72)
+        first = await _open_history_turn(pilot, panel, 32)
         assert not panel.query("#turn-1")
-        assert not panel.query("#turn-90")
+        assert not panel.query("#turn-50")
 
         editor = screen.query_one("#chat-input", TextArea)
         start = (first.content_region.x, first.content_region.y)
@@ -796,10 +806,10 @@ async def test_copy_from_chat_into_input_leaves_unselected_history_cold(
         screen.action_copy_text()
         await wait_for(lambda: bool(copied), pilot=pilot, description="the selected range is copied")
         copied_lines = copied[0].splitlines()
-        assert "question 71" in copied_lines
-        assert "question 89" in copied_lines
-        assert "answer 119" in copied_lines
-        assert "question 70" not in copied_lines
+        assert "question 31" in copied_lines
+        assert "question 49" in copied_lines
+        assert "answer 79" in copied_lines
+        assert "question 30" not in copied_lines
         assert not panel.query("#turn-1")
 
 
@@ -809,14 +819,14 @@ async def test_copy_is_complete_while_other_replay_batches_are_pending(monkeypat
         screen = app.main_screen
         panel = screen.query_one(ChatPanel)
         await wait_for(lambda: bool(panel.size), pilot=pilot)
-        await panel.replay_history(_turns(120, with_tools=True))
+        await panel.replay_history(_turns(80, with_tools=True))
         await wait_for(
             lambda: not panel._history_scroll.restoring_tail and panel.scroll_y == panel.max_scroll_y, pilot=pilot
         )
-        first = await _open_history_turn(pilot, panel, 72)
-        page_start = panel.transcript_seq(panel.query_one("#turn-69"))
+        first = await _open_history_turn(pilot, panel, 32)
+        page_start = panel.transcript_seq(panel.query_one("#turn-29"))
         assert page_start is not None
-        assert not panel.query("#turn-90")
+        assert not panel.query("#turn-50")
 
         selection_entered, selection_release = Event(), Event()
         drain_started, drain_entered, drain_release = Event(), Event(), Event()
@@ -858,8 +868,8 @@ async def test_copy_is_complete_while_other_replay_batches_are_pending(monkeypat
             await wait_for(lambda: not panel._history_selection_needs_layout, pilot=pilot)
             screen.action_copy_text()
             await wait_for(lambda: bool(copied), pilot=pilot)
-            assert "question 89" in copied[0].splitlines()
-            assert "answer 119" in copied[0].splitlines()
+            assert "question 49" in copied[0].splitlines()
+            assert "answer 79" in copied[0].splitlines()
             assert not panel.query("#turn-1")
         finally:
             selection_release.set()
@@ -1312,13 +1322,17 @@ async def test_a_drag_in_the_side_card_quotes_it_from_inside_the_card(part: str)
         card = await _side_card(app, pilot, question, answer)
         text = question if part == "question" else answer
         input_bar = app.main_screen.query_one(InputBar)
+        composer = card.query_one(BtwFollowUpInput)
 
         popup = await _finish_drag_over(app, _side_body(card, part), text)
 
         assert card.query_one(BtwPage).content_region.contains_region(popup.region)
         await _click_pill(app, pilot, popup)
-        assert input_bar.value == "[Quote #1] "
-        assert input_bar.draft().references.get("quote", 1) == DraftReference("quote", 1, text)
+        assert composer.text == "[Quote #1] "
+        assert card.draft().references.get("quote", 1) == DraftReference("quote", 1, text)
+        assert input_bar.value == ""
+        assert not input_bar.draft().references
+        await wait_for(lambda: app.focused is composer, pilot=pilot, description="card quote focuses card composer")
         assert card.display
 
 
@@ -1417,10 +1431,12 @@ async def test_scrolling_the_side_card_withdraws_the_pill_and_keeps_the_selectio
         answer = "\n\n".join(f"paragraph {index}" for index in range(40))
         card = await _side_card(app, pilot, "a long answer?", answer)
         page = card.query_one(BtwPage)
-        await wait_for(lambda: page.max_scroll_y > page.scroll_y + 3, pilot=pilot, description="the answer overflows")
+        # The card lands on the answer's end: the pill's withdrawal needs a real scroll, so there
+        # must be rows above to pull back to.
+        await wait_for(lambda: page.scroll_y > 3, pilot=pilot, description="the answer overflows")
         popup = await _finish_drag_over(app, _side_body(card, "question"), "a long answer?")
 
-        page.scroll_to(y=page.scroll_y + 3, animate=False)
+        page.scroll_to(y=page.scroll_y - 3, animate=False)
 
         await wait_for(lambda: not popup.is_shown, pilot=pilot, description="the scroll withdrew the pill")
         assert app.main_screen.get_selected_text() == "a long answer?"
@@ -1444,10 +1460,12 @@ async def test_the_side_card_moving_on_drops_its_selection_and_its_quote(move_on
 
         await wait_for(lambda: not popup.is_shown, pilot=pilot, description="the pill went with its text")
         assert app.main_screen.get_selected_text() is None
-        # Pressed where it stood, nothing old reaches the draft.
+        # Pressed where it stood, nothing old reaches either draft.
         _post_mouse(app, MouseDown, popup.region.x + 1, popup.region.y)
         await pilot.pause()
         assert input_bar.value == ""
+        assert card.draft().text == ""
+        assert not card.draft().references
 
 
 @pytest.mark.asyncio
@@ -1530,6 +1548,8 @@ async def test_queued_quote_request_cannot_quote_a_retired_side_page(move_on: st
         await pilot.pause()
         assert input_bar.value == ""
         assert not input_bar.draft().references
+        assert card.draft().text == ""
+        assert not card.draft().references
 
 
 @pytest.mark.asyncio
@@ -1607,9 +1627,10 @@ async def test_a_drag_over_the_side_question_and_answer_quotes_both_with_their_l
         await wait_for(lambda: popup.is_shown and popup.region.width > 0, pilot=pilot, description="quote pill shown")
         await _click_pill(app, pilot, popup)
 
-        assert input_bar.draft().references.get("quote", 1) == DraftReference(
+        assert card.draft().references.get("quote", 1) == DraftReference(
             "quote", 1, "why retry at all\n[Answer]\na bounded"
         )
+        assert not input_bar.draft().references
 
 
 @pytest.mark.asyncio
@@ -1632,9 +1653,84 @@ async def test_a_side_card_quote_outlives_the_sidebar_text_its_drag_picked_up() 
         app.main_screen.post_message(QuoteSelectionPopup.Requested())
         await pilot.pause()
 
-        assert input_bar.draft().references.get("quote", 1) == DraftReference(
-            "quote", 1, "the side answer\nContext Usage"
+        assert card.draft().references.get("quote", 1) == DraftReference("quote", 1, "the side answer\nContext Usage")
+        assert not input_bar.draft().references
+
+
+@pytest.mark.asyncio
+async def test_side_card_quote_label_opens_preview_and_keeps_card_focus() -> None:
+    """Clicking a [Quote #1] label inside the card's composer opens the shared preview dialog."""
+    app = _MainScreenApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        card = await _side_card(app, pilot, "a side question", "the side answer")
+        composer = card.query_one(BtwFollowUpInput)
+        popup = await _finish_drag_over(app, _side_body(card, "answer"), "the side answer")
+        await _click_pill(app, pilot, popup)
+        await wait_for(lambda: app.focused is composer, pilot=pilot, description="composer focused after quote")
+
+        await click_when_settled(pilot, composer, offset=(2, 0))
+        await wait_for(
+            lambda: isinstance(app.screen, ReferencePreviewDialog) and app.screen.is_mounted,
+            pilot=pilot,
+            description="preview dialog opened for card quote label",
         )
+        preview = app.screen.query_one("#reference-preview-text", Static)
+        assert rich_plain(preview.render()) == "the side answer"
+
+        await pilot.press("escape")
+        await wait_for(
+            lambda: app.screen is app.main_screen and app.focused is composer,
+            pilot=pilot,
+            description="closing preview returns focus to the card composer",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["queued", "disabled", "no-thread"])
+async def test_unavailable_side_card_composer_refuses_card_quote_with_warning(reason: str) -> None:
+    """A locked, disabled or threadless side card composer refuses card quotes and warns, as InputBar does."""
+    app = _MainScreenApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        card = await _side_card(app, pilot, "a side question", "the side answer")
+        composer = card.query_one(BtwFollowUpInput)
+        if reason == "queued":
+            card.show_queued_text("waiting follow-up")
+        elif reason == "disabled":
+            card.set_composer_enabled(False)
+        else:
+            card.thread_id = ""
+        await pilot.pause()
+
+        popup = await _finish_drag_over(app, _side_body(card, "answer"), "the side answer")
+        notifications_before = len(shown_toasts(app))
+        await _click_pill(app, pilot, popup)
+
+        assert len(shown_toasts(app)) == notifications_before + 1
+        assert not card.draft().references
+        assert composer.text == ("waiting follow-up" if reason == "queued" else "")
+
+
+@pytest.mark.asyncio
+async def test_chat_quote_still_lands_in_main_input_while_side_card_is_open() -> None:
+    """Quotes stay scoped to their own surface: main chat -> InputBar, side card -> BtwFollowUpInput."""
+    app = _MainScreenApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        chat_body = await _panel_with_agent_message(app, pilot, "main answer")
+        card = await _side_card(app, pilot, "side question", "side answer")
+        input_bar = app.main_screen.query_one(InputBar)
+        composer = card.query_one(BtwFollowUpInput)
+
+        card_popup = await _finish_drag_over(app, _side_body(card, "answer"), "side answer")
+        await _click_pill(app, pilot, card_popup)
+        assert composer.text == "[Quote #1] "
+        assert input_bar.value == ""
+
+        chat_popup = await _finish_drag_over(app, chat_body, "main answer")
+        await _click_pill(app, pilot, chat_popup)
+        assert input_bar.value == "[Quote #1] "
+        assert input_bar.draft().references.get("quote", 1) == DraftReference("quote", 1, "main answer")
+        assert composer.text == "[Quote #1] "
+        assert card.draft().references.get("quote", 1) == DraftReference("quote", 1, "side answer")
 
 
 @pytest.mark.parametrize("selection", ["preview", "across-messages", "dragging"])

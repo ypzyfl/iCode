@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 from bisect import bisect_right
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import pytest
 from rich.cells import chop_cells
@@ -17,7 +17,7 @@ from textual.geometry import Offset, Region
 from textual.screen import ModalScreen
 from textual.selection import SELECT_ALL, Selection
 from textual.widget import Widget
-from textual.widgets import Button, Static
+from textual.widgets import Button, Checkbox, RadioButton, Static
 
 from chrys.app.tui.clipboard import wait_for_clipboard
 from chrys.app.tui.screens.dialogs.approval import ApprovalDialog
@@ -50,7 +50,9 @@ _CHRYS_CSS = SRC_ROOT / "chrys" / "app" / "tui" / "chrys.tcss"
 async def test_create_approval_body_rejects_invalid_builder_result(monkeypatch: pytest.MonkeyPatch) -> None:
     tool_name = "invalid-approval-body-result"
 
-    def invalid_builder(_tool_kind: str, _args: dict[str, Any], _workspace_cwd: str | None) -> object:
+    def invalid_builder(
+        _tool_kind: str, _args: dict[str, Any], _workspace_cwd: str | None, _file_referent: str | None
+    ) -> object:
         return "not-an-approval-body"
 
     monkeypatch.setitem(
@@ -994,6 +996,49 @@ async def test_file_approval_body_resolves_relative_paths_against_workspace_cwd(
     assert edit_preview._after == "new\ncontent\n"
 
 
+@pytest.mark.parametrize(
+    ("tool_name", "args"),
+    [
+        ("write_file", {"content": "after", "overwrite": True}),
+        ("edit_file", {"old_string": "before", "new_string": "after"}),
+    ],
+)
+async def test_file_approval_body_uses_the_saved_read_source(tmp_path, tool_name, args):
+    from chrys.app.tui.screens.dialogs.approval.bodies.file_edit import ApprovalDiffPreview
+
+    entry = tmp_path / "entry.txt"
+    referent = tmp_path / "snapshot-source.txt"
+    await asyncio.to_thread(entry.write_text, "different", encoding="utf-8")
+    await asyncio.to_thread(referent.write_text, "before", encoding="utf-8")
+
+    body = await create_approval_body(
+        tool_name, KIND_FILESYSTEM_WRITE, {"path": str(entry), **args}, file_referent=str(referent)
+    )
+
+    assert body is not None
+    preview = body.widgets[0]
+    assert isinstance(preview, ApprovalDiffPreview)
+    assert preview._path == str(entry)
+    assert preview._before == "before"
+    assert preview._after == "after"
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "args"),
+    [
+        ("write_file", {"content": "new", "overwrite": "true"}),
+        ("edit_file", {"old_string": "a", "new_string": "b", "replace_all": "true"}),
+        ("edit_file", {"old_string": "a"}),
+    ],
+)
+async def test_file_approval_body_is_left_out_where_the_arguments_are_not_the_tools_types(
+    tmp_path: Path, tool_name: str, args: dict[str, object]
+) -> None:
+    target = tmp_path / "notes.txt"
+    target.write_text("a a", encoding="utf-8")
+    assert await create_approval_body(tool_name, KIND_FILESYSTEM_WRITE, {"path": str(target), **args}) is None
+
+
 @pytest.mark.asyncio
 async def test_write_file_approval_body_scoped_to_filesystem_write(tmp_path: Path) -> None:
     write_body = await create_approval_body(
@@ -1487,3 +1532,132 @@ async def test_approval_dialog_reason_newline_keeps_cursor_visible_after_height_
         cursor_y = input_area.cursor_location[0]
         scroll_y = round(input_area.scroll_y)
         assert scroll_y <= cursor_y < scroll_y + input_area.content_size.height
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "offer_kind", "title", "reuse", "workdir_offered"),
+    [
+        ("sandbox.read", "read_folder", "Read outside the workspace", "read in this folder", True),
+        ("sandbox.write", "write_folder", "Write outside the workspace", "write in this folder", False),
+    ],
+)
+async def test_sandbox_grant_dialog_says_which_access_and_how_long(
+    kind: str, offer_kind: Literal["read_folder", "write_folder"], title: str, reuse: str, workdir_offered: bool
+) -> None:
+    """A write grant is asked for as one, and can't be remembered beyond the session."""
+    dialog = ApprovalDialog(
+        caller_name="",
+        tool_name="write_file",
+        tool_kind=kind,
+        presentation_kind=kind,
+        args={"path": "/x/new/project/y", "tool": "write_file"},
+        reuse_offer=ApprovalReuseOffer(kind=offer_kind, targets=("/x",)),
+    )
+
+    class TestApp(App):
+        def compose(self) -> ComposeResult:
+            yield Static("placeholder")
+
+    app = TestApp()
+    async with app.run_test(size=(120, 50)) as pilot:
+        await app.push_screen(dialog)
+        await pilot.pause()
+        remember = dialog.query_one("#reuse-remember", Checkbox)
+        assert reuse in str(remember.label)
+        rendered = "\n".join(str(widget.render()) for widget in dialog.query(Static))
+        assert title in rendered or title in str(dialog.query_one("#approval-container").border_title)
+        assert bool(dialog.query("#reuse-workdir")) is workdir_offered
+        assert dialog.query_one("#reuse-turn", RadioButton).value is True
+        remember.value = True
+        await pilot.pause()
+        assert dialog.remember_choice == "" and dialog._selected_reuse_choice() == "EXACT_TURN"
+        folder = dialog.query_one("#reuse-folder", Static)
+        assert folder.region.height > 0
+        region = folder.region
+        rows = dialog._compositor.render_strips()[region.y : region.bottom]
+        assert "".join(row.crop(region.x, region.right).text.strip() for row in rows) == "/x"
+        dialog.query_one("#reuse-session", RadioButton).value = True
+        await pilot.pause()
+        assert dialog._selected_reuse_choice() == "EXACT_SESSION"
+
+
+async def test_sandbox_persistent_selection_keeps_workdir_scope() -> None:
+    """Ordinary workspace approvals must not change the sandbox's folder grant scope."""
+    dialog = ApprovalDialog(
+        caller_name="",
+        tool_name="read_file",
+        tool_kind="sandbox.read",
+        presentation_kind="sandbox.read",
+        args={"path": "/outside/file"},
+        reuse_offer=ApprovalReuseOffer(kind="read_folder", targets=("/outside",)),
+    )
+
+    class TestApp(App):
+        def compose(self) -> ComposeResult:
+            yield Static("placeholder")
+
+    async with TestApp().run_test(size=(120, 50)) as pilot:
+        await pilot.app.push_screen(dialog)
+        await click_when_settled(pilot, "#reuse-remember")
+        await click_when_settled(pilot, "#reuse-workdir")
+        await click_when_settled(pilot, "#approval-yes")
+        assert dialog.remember_choice == "EXACT_WORKDIR"
+
+
+@pytest.mark.parametrize(
+    ("locale", "width", "label"),
+    [
+        ("zh-Hans", 40, "此工作目录"),
+        ("en", 56, "This working directory"),
+        ("en", 40, "This working directory"),
+        ("en", 32, "This working directory"),
+    ],
+)
+@pytest.mark.parametrize("scrolled", [False, True])
+async def test_keyboard_grant_scope_remains_visible_on_resize(locale, width, label, scrolled):
+    from chrys.app.tui.i18n import LocaleController
+    from chrys.foundation.i18n import Localizer
+
+    class TestApp(App):
+        locale_controller = LocaleController(localizer=Localizer(locale))
+
+    dialog = ApprovalDialog(
+        caller_name="",
+        tool_name="read_file",
+        tool_kind="sandbox.read",
+        presentation_kind="sandbox.read",
+        args={"path": "/outside/file", "tool": "read_file"},
+        reuse_offer=ApprovalReuseOffer(kind="read_folder", targets=("/outside",)),
+    )
+    height = 20 if scrolled else 24
+    async with TestApp().run_test(size=(width, height)) as pilot:
+        await pilot.app.push_screen(dialog)
+        if scrolled:
+            await pilot.pause()
+            dialog.query_one("#approval-inner").scroll_end(animate=False)
+            await pilot.pause()
+        dialog.query_one("#reuse-remember").focus()
+        await pilot.press("space")
+        dialog.query_one("#reuse-scope").focus()
+        await pilot.press("down", "down", "space")
+        assert dialog._selected_reuse_choice() == "EXACT_WORKDIR"
+
+        def visible_scope() -> str:
+            region = dialog.query_one("#reuse-workdir").region
+            rows = dialog._compositor.render_strips()
+            return " ".join(row.crop(region.x, region.right).text.strip() for row in rows[region.y : region.bottom])
+
+        for columns, lines in ((width, height), (120, 32), (width, height)):
+            if (columns, lines) != (pilot.app.size.width, pilot.app.size.height):
+                await pilot.resize_terminal(columns, lines)
+            await wait_for(
+                lambda columns=columns: (
+                    visible_scope() == f"(*) {label}"
+                    and (dialog.query_one("#reuse-scope").size.height == 1) is (columns == 120)
+                ),
+                pilot=pilot,
+                description="selected scope fully visible after reflow",
+            )
+        await pilot.press("y")
+        assert dialog.remember_choice == "EXACT_WORKDIR"

@@ -121,6 +121,19 @@ ARCHITECTURE_RULES = (
     TestRule("tests/architecture/test_hygiene_workspace_reads.py", ("src/chrys/**",)),
     TestRule("tests/architecture/test_analytics_facts.py", ("src/chrys/service/analytics/**",)),
     TestRule(
+        "tests/architecture/test_approval_runtime_boundaries.py",
+        (
+            "src/chrys/foundation/models/execution_validity.py",
+            "src/chrys/foundation/models/approval_evidence.py",
+            "src/chrys/kernel/**",
+            "src/chrys/service/approval/**",
+            "src/chrys/service/agent_middleware/control/approval.py",
+            "src/chrys/orchestration/engine/build/builder.py",
+            "src/chrys/orchestration/sub_agents/tools.py",
+            "src/chrys/orchestration/workflows/agent_node_build.py",
+        ),
+    ),
+    TestRule(
         "tests/architecture/test_chrys_test.py",
         ("AGENTS.md", "README.md", "scripts/chrys_test.py", "tests/architecture/**", ".github/workflows/**"),
     ),
@@ -130,6 +143,7 @@ ARCHITECTURE_RULES = (
     TestRule("tests/architecture/test_copy_freshness.py"),
     TestRule("tests/architecture/test_engine_fixture.py"),
     TestRule("tests/architecture/test_event_declaration_guard.py", ("src/chrys/foundation/events/**",)),
+    TestRule("tests/architecture/test_guard_boundary.py", ("src/chrys/**",)),
     TestRule(
         "tests/architecture/test_entrypoint_bootstrap.py",
         ("src/chrys/app/cli/**", "src/chrys/app/installer.py", "src/chrys/app/tui/app.py"),
@@ -152,6 +166,7 @@ ARCHITECTURE_RULES = (
     TestRule("tests/architecture/test_hygiene_tui_bindings.py", ("src/chrys/app/tui/**",)),
     TestRule("tests/architecture/test_hygiene_tui_locale_controller.py"),
     TestRule("tests/architecture/test_hygiene_tui_prose.py", ("src/chrys/app/tui/**",)),
+    TestRule("tests/architecture/test_hygiene_tui_tab_strips.py"),
     TestRule("tests/architecture/test_hygiene_user_turn_events.py", ("src/chrys/app/tui/**",)),
     TestRule("tests/architecture/test_layering.py", ("src/chrys/**",)),
     TestRule("tests/architecture/test_network_egress.py"),
@@ -164,6 +179,7 @@ ARCHITECTURE_RULES = (
         ("src/**", "docs/**", "locales/**", "tests/*.py"),
     ),
     TestRule("tests/architecture/test_quarantine.py"),
+    TestRule("tests/architecture/test_runtime_pins.py", ("pyproject.toml", "uv.lock")),
     TestRule("tests/architecture/test_test_file_size.py", ("tests/**",)),
     TestRule("tests/architecture/test_test_hygiene.py"),
     TestRule(
@@ -226,6 +242,8 @@ REGULAR_RULES = (
     TestRule("tests/service/approval/test_formal_core.py", ("src/chrys/service/approval/principles.json",)),
     TestRule("tests/app/tui/screens/test_approval_review_reason.py", ("src/chrys/service/approval/principles.json",)),
     TestRule("tests/foundation/test_documentation.py", ("pyproject.toml", "docs/index.yaml")),
+    # Calibration is imported dynamically by its tests.
+    TestRule("tests/app/tui/support/test_gc_freeze_calibration.py", ("scripts/calibrate_gc_freeze.py",)),
     # Builds a wheel in a subprocess: the build hook compiles the PO into it.
     TestRule(
         "tests/integration/test_distribution_artifacts.py",
@@ -245,6 +263,7 @@ REGULAR_RULES = (
             "tests/support/mcp_reload_probe_server.py",
         ),
     ),
+    TestRule("tests/app/acp/test_settings_reload_full.py", ("tests/support/mcp_reload_probe_server.py",)),
     TestRule("tests/app/tui/screens/test_reload_mcp.py", ("tests/support/mcp_reload_probe_server.py",)),
     TestRule("tests/service/mcp/test_stdio_cwd.py", ("tests/service/mcp/mcp_cwd_server.py",)),
     TestRule("tests/orchestration/engine/test_settings_reload.py", ("tests/support/mcp_reload_probe_server.py",)),
@@ -292,6 +311,194 @@ REGULAR_RULES = (
             "src/chrys/app/tui/widgets/editor/**",
             "src/chrys/app/tui/screens/dialogs/editor.py",
         ),
+    ),
+    # Sandbox guards that scan the source rather than import it.
+    TestRule("tests/foundation/sandbox/test_tool_coverage.py", ("src/chrys/**",)),
+    TestRule("tests/foundation/sandbox/test_rollback_entry_points.py", ("src/chrys/**",)),
+    TestRule("tests/foundation/sandbox/test_spawn_sites.py", ("src/chrys/**",)),
+    TestRule("tests/foundation/sandbox/test_settings_reload.py", ("src/chrys/foundation/sandbox/process/**",)),
+    TestRule(
+        "tests/foundation/sandbox/test_workspace_startup.py",
+        ("src/chrys/app/cli/**", "src/chrys/foundation/guard.py", "src/chrys/service/workspaces/**"),
+    ),
+    TestRule("tests/foundation/sandbox/test_no_fallback.py", ("src/chrys/foundation/sandbox/process/**",)),
+    # This regression imports the real CLI and Shell in a fresh subprocess.
+    TestRule(
+        "tests/foundation/sandbox/test_shell_startup.py",
+        (
+            "src/chrys/app/cli/**",
+            "src/chrys/foundation/guard.py",
+            "src/chrys/foundation/models/session_env.py",
+            "src/chrys/foundation/sandbox/**",
+            "src/chrys/foundation/platform/**",
+            "src/chrys/service/tools/builtins/shell.py",
+        ),
+    ),
+    # A fresh `icode run` turn, checked for what the sandbox would touch: the CLI, the tools and approval it drives.
+    TestRule(
+        "tests/foundation/test_guard.py",
+        ("src/chrys/app/cli/**", "src/chrys/service/agent_middleware/control/**", "src/chrys/service/tools/**"),
+    ),
+    TestRule(
+        "tests/foundation/sandbox/test_unified_entry.py",
+        (
+            "src/chrys/foundation/config/**",
+            "src/chrys/foundation/guard.py",
+            "src/chrys/foundation/sandbox/**",
+            "src/chrys/service/tools/builtins/shell.py",
+        ),
+    ),
+    # Real tools and sandbox approval run inside fresh confined subprocesses.
+    TestRule(
+        "tests/foundation/sandbox/test_startup_configuration_runtime.py",
+        ("src/chrys/foundation/**", "src/chrys/service/tools/builtins/shell.py"),
+    ),
+    TestRule(
+        "tests/foundation/sandbox/test_configuration_boundaries.py",
+        ("src/chrys/foundation/**", "src/chrys/service/agent_middleware/control/**"),
+    ),
+    TestRule(
+        "tests/app/tui/terminal/test_sandbox_selection_inheritance.py",
+        ("src/chrys/app/cli/**", "src/chrys/foundation/config/**", "src/chrys/foundation/guard.py"),
+    ),
+    TestRule(
+        "tests/foundation/sandbox/test_tools_and_attacks.py",
+        (
+            "src/chrys/foundation/guard.py",
+            "src/chrys/foundation/models/execution_validity.py",
+            "src/chrys/service/agent_middleware/control/**",
+            "src/chrys/service/approval/**",
+            "src/chrys/service/tools/**",
+        ),
+    ),
+    TestRule(
+        "tests/foundation/sandbox/test_storage_startup.py",
+        (
+            "src/chrys/app/cli/**",
+            "src/chrys/foundation/config/**",
+            "src/chrys/service/state/**",
+            "src/chrys/orchestration/**",
+            "src/chrys/service/tools/**",
+            "tests/foundation/sandbox/_storage_startup_child.py",
+        ),
+    ),
+    TestRule(
+        "tests/foundation/sandbox/test_workflow_grants.py",
+        (
+            "src/chrys/orchestration/**",
+            "src/chrys/service/agent_middleware/**",
+            "tests/orchestration/workflows/_hosting.py",
+            "tests/orchestration/workflows/test_agent_node_retry.py",
+        ),
+    ),
+    TestRule(
+        "tests/foundation/sandbox/test_workflow_integration.py",
+        (
+            "src/chrys/app/cli/workflow.py",
+            "src/chrys/app/tui/screens/agents/panels/acp.py",
+            "src/chrys/app/tui/screens/diff/rollback_modal.py",
+            "src/chrys/app/tui/screens/dialogs/connection_test.py",
+            "src/chrys/app/tui/screens/dialogs/session_title.py",
+            "src/chrys/app/tui/support/file_manager.py",
+            "src/chrys/app/tui/theme.py",
+            "src/chrys/foundation/sandbox/process/**",
+            "src/chrys/service/agent_middleware/control/approval.py",
+            "src/chrys/service/tools/builtins/shell.py",
+            "tests/foundation/sandbox/test_write_control.py",
+            "tests/service/mutations/test_trace.py",
+            "src/chrys/foundation/guard.py",
+            "src/chrys/orchestration/engine/loader.py",
+            "src/chrys/orchestration/workflows/**",
+            "src/chrys/service/agent_middleware/events/**",
+            "src/chrys/service/tools/builtins/filesystem.py",
+            "src/chrys/service/acp_client/**",
+            "src/chrys/service/hooks/**",
+            "src/chrys/service/mutations/**",
+            "src/chrys/service/workflows/**",
+            "tests/orchestration/workflows/_hosting.py",
+            "tests/orchestration/workflows/test_agent_node_retry.py",
+            "tests/service/hooks/test_manager.py",
+            "tests/support/acp_stub_agent.py",
+        ),
+    ),
+    # Nested process probes import the guard and Shell inside a fresh interpreter.
+    TestRule(
+        "tests/foundation/sandbox/test_process_boundaries.py",
+        ("src/chrys/foundation/**", "src/chrys/service/tools/builtins/shell.py"),
+    ),
+    # Subprocess probes do not appear in the import graph.
+    TestRule(
+        "tests/foundation/sandbox",
+        ("src/chrys/foundation/sandbox/**", "src/chrys/service/sandbox/**", "src/chrys/app/cli/sandbox.py"),
+    ),
+    # Reads vendored engine sources and sandbox package files by path.
+    TestRule(
+        "tests/service/sandbox/test_backend.py",
+        (
+            "third_party/jiuwenbox/src/jiuwenbox/server/sandbox_manager.py",
+            "third_party/jiuwenbox/src/jiuwenbox/server/policy_engine.py",
+            "third_party/jiuwenbox/src/jiuwenbox/models/sandbox.py",
+            "src/chrys/service/sandbox/__init__.py",
+            "src/chrys/service/sandbox/types.py",
+            "src/chrys/service/sandbox/client.py",
+            "src/chrys/service/sandbox/backend.py",
+        ),
+    ),
+    # Scans the source tree for engine imports and reads the dependency pins by path.
+    TestRule(
+        "tests/service/sandbox/test_supervisor.py",
+        ("src/chrys/**", "pyproject.toml", "uv.lock", "third_party/jiuwenbox/src/jiuwenbox/server/launcher.py"),
+    ),
+    # These tests import vendored runtime modules; third_party/ is not a module root.
+    TestRule(
+        "tests/service/sandbox/test_root_sandbox_identity.py",
+        (
+            "third_party/jiuwenbox/src/jiuwenbox/server/runtime/process.py",
+            "third_party/jiuwenbox/src/jiuwenbox/supervisor/sandbox_daemon.py",
+        ),
+    ),
+    TestRule(
+        "tests/service/sandbox/test_exec_cancel_closes_ipc.py",
+        (
+            "third_party/jiuwenbox/src/jiuwenbox/server/runtime/process.py",
+            "third_party/jiuwenbox/src/jiuwenbox/supervisor/sandbox_daemon.py",
+        ),
+    ),
+    TestRule(
+        "tests/service/sandbox/test_daemon_cancel_and_timeout.py",
+        ("third_party/jiuwenbox/src/jiuwenbox/supervisor/sandbox_daemon.py",),
+    ),
+    TestRule(
+        "tests/service/sandbox/test_daemon_ipc_exec_retry.py",
+        (
+            "third_party/jiuwenbox/src/jiuwenbox/server/runtime/process.py",
+            "third_party/jiuwenbox/src/jiuwenbox/supervisor/sandbox_daemon.py",
+        ),
+    ),
+    # These tests import the vendored HTTP server; third_party/ is not a module root.
+    TestRule(
+        "tests/service/sandbox/test_server_auth.py",
+        ("third_party/jiuwenbox/src/jiuwenbox/server/auth.py",),
+    ),
+    TestRule(
+        "tests/service/sandbox/test_server_cors.py",
+        ("third_party/jiuwenbox/src/jiuwenbox/server/app.py",),
+    ),
+    # These import modules across the vendored engine, and those import each other.
+    *(
+        TestRule(f"tests/service/sandbox/{name}.py", ("third_party/jiuwenbox/src/jiuwenbox/**",))
+        for name in (
+            "test_daemon_orphan_sweep",
+            "test_daemon_process_tree",
+            "test_disk_floor_watcher",
+            "test_guarded_proxy_protocol",
+            "test_guarded_proxy_timeout",
+            "test_hidden_host_dirs",
+            "test_launcher_host_exit",
+            "test_offline_network",
+            "test_sandbox_runtime_fixes",
+            "test_sensitive_binds",
+        )
     ),
 )
 

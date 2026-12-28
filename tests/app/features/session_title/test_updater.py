@@ -20,11 +20,11 @@ from chrys.app.features.session_title.updater import (
 )
 from chrys.foundation.config.settings import Settings
 from chrys.foundation.events.bus import EventBus
-from chrys.foundation.events.types import SessionTitleUpdated
+from chrys.foundation.events.types import SessionTitleUpdated, Warning
 from chrys.foundation.models.history_markers import HistoryMarkerKind
 from chrys.kernel import Content, Message
 from chrys.kernel.compaction import EXCLUDED_KEY
-from chrys.service.profiles.models.schema import ModelProfile
+from chrys.service.profiles.models.schema import BoundModelProfile, ModelProfile
 from chrys.service.state.store import JsonFileStateStore
 from tests.support.waiting import ENGINE_TURN_TIMEOUT, wait_for, wait_until
 
@@ -91,6 +91,23 @@ def _updater(store, engine, monkeypatch, *, title: str = "Login bug fix") -> tup
 
 
 # ─── happy path ─────────────────────────────────────────────────────
+
+
+async def test_plugin_model_skips_title_generation_with_configuration_hint(tmp_path: Path, monkeypatch) -> None:
+    store = await _saved_store(tmp_path)
+    engine = _FakeEngine()
+    engine.active_model_profile = BoundModelProfile(**vars(engine.active_model_profile), binding="test", key_env="")
+    updater, bus = _updater(store, engine, monkeypatch)
+    warnings = []
+
+    async def record(event: Warning) -> None:
+        warnings.append(event.message)
+
+    await bus.subscribe(Warning, record)
+    updater.on_turn_finished()
+    await updater._task
+    assert len(warnings) == 1 and "model.role.session_title" in warnings[0]
+    assert not (await store.load_session_meta("sess1")).generated_title
 
 
 async def test_turn_finished_persists_generated_title_and_publishes(tmp_path: Path, monkeypatch) -> None:
@@ -825,6 +842,18 @@ async def test_sanitize_title_strips_quotes_labels_and_punctuation() -> None:
     assert _sanitize_title("Title: Fix login bug.") == "Fix login bug"
     assert _sanitize_title("标题：修复登录问题。") == "修复登录问题"  # noqa: RUF001
     assert _sanitize_title("multi\nline   title") == "multi line title"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Fix login bug ! ?", "Fix login bug"),
+        ("修复登录问题 。", "修复登录问题"),
+        ("x" * 78 + " .z", "x" * 78),
+    ],
+)
+async def test_sanitize_title_cleans_trailing_spaces_and_punctuation(text: str, expected: str) -> None:
+    assert _sanitize_title(text) == expected
 
 
 async def test_sanitize_title_extracts_a_single_model_return_wrapper() -> None:

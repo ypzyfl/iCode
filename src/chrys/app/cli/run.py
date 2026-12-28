@@ -23,6 +23,7 @@ from chrys.app.parsing import (
     WorkspaceHelpFormatter,
     add_startup_session_option,
 )
+from chrys.foundation import guard
 from chrys.foundation.branding import APP_COMMAND, APP_DISPLAY_NAME
 from chrys.foundation.config.settings_store import LoadedSettings
 from chrys.foundation.config.spec import Source
@@ -44,13 +45,15 @@ from chrys.orchestration.session_host import (
     SessionNotFoundError,
     collect_workspace_warnings,
 )
+from chrys.orchestration.startup import start_idle_mutation_cleanup
 from chrys.service.approval.policy import ApprovalMode
+from chrys.service.profiles.file_scan import ProfileDirScan, unreadable_notes
 from chrys.service.profiles.models.registry import ModelProfileRegistry
 from chrys.service.profiles.models.resolver import (
-    format_available_profile_labels,
     loaded_with_active_model_profile,
     resolve_profile_selector,
 )
+from chrys.service.profiles.models.schema import ModelProfile
 from chrys.service.workspaces.paths import MissingWorkspacePrimary
 from chrys.service.workspaces.registry import WorkspaceRegistryError
 
@@ -80,6 +83,15 @@ _MODEL_PROFILE_NOT_FOUND = msg(
 _MODEL_PROFILE_NOT_FOUND_WITH_AVAILABLE = msg(
     "run.model_profile_not_found_with_available",
     fallback="Model profile not found: {model}. Available model profiles: {available}",
+)
+_MODEL_PROFILE_UNREADABLE = msg(
+    "run.model_profile_unreadable",
+    fallback="Model profile not found: {model}. Could not read these profile files: {files}",
+)
+_MODEL_PROFILE_NOT_FOUND_WITH_AVAILABLE_AND_UNREADABLE = msg(
+    "run.model_profile_not_found_with_available_and_unreadable",
+    fallback="Model profile not found: {model}. Available model profiles: {available}. "
+    "Could not read these profile files: {files}",
 )
 
 
@@ -156,25 +168,47 @@ class ModelProfileNotFoundError(KeyError):
 def _apply_active_model_selection(
     loaded: LoadedSettings,
     model_profile: str | None,
+    cwd: str | Path | None = None,
 ) -> tuple[LoadedSettings, ModelProfileRegistry | None]:
     model = (model_profile or "").strip()
     if not model:
         return loaded, None
     registry = ModelProfileRegistry()
-    registry.load_all()
+    target, scan = registry.read_profiles()
+    registry.install_profiles(target, scan)
+    managed = ":model/" in model.casefold()
+    if managed:
+        from chrys.service.plugins.runtime import discover_profiles
+
+        discover_profiles(cwd or Path.cwd(), None, registry)
     profile = resolve_profile_selector(registry, model)
-    if profile is None:
-        error_message = f"Model profile not found: {model}"
-        available = format_available_profile_labels(registry)
-        if available:
-            error_message = f"{error_message}. Available model profiles: {available}"
-            profiles = sorted(registry.list_profiles(), key=lambda item: item.name.casefold())
-            labels = DisplaySequence(f"{item.name} ({item.id})" for item in profiles)
-            display_message = _MODEL_PROFILE_NOT_FOUND_WITH_AVAILABLE.bind(model=model, available=labels)
-        else:
-            display_message = _MODEL_PROFILE_NOT_FOUND.bind(model=model)
-        raise ModelProfileNotFoundError(error_message, display_message=display_message)
+    if profile is None or (managed and registry.managed.get(profile.id) is not profile):
+        raise _model_profile_not_found(model, registry, scan)
     return loaded_with_active_model_profile(loaded, profile, Source.CLI), registry
+
+
+def _model_profile_not_found(
+    model: str, registry: ModelProfileRegistry, scan: ProfileDirScan[ModelProfile]
+) -> ModelProfileNotFoundError:
+    """The error for a model selector nothing resolved, naming any file that could not be read.
+
+    Two profiles may share a display name, and then the ids in the list are the only
+    way to pick one; naming the unreadable file instead of the list hides that choice.
+    """
+    notes = unreadable_notes(scan)
+    profiles = sorted(registry.list_profiles(), key=lambda item: item.name.casefold())
+    labels = DisplaySequence(f"{item.name} ({item.id})" for item in profiles)
+    if profiles and notes is not None:
+        display_message = _MODEL_PROFILE_NOT_FOUND_WITH_AVAILABLE_AND_UNREADABLE.bind(
+            model=model, available=labels, files=notes
+        )
+    elif notes is not None:
+        display_message = _MODEL_PROFILE_UNREADABLE.bind(model=model, files=notes)
+    elif profiles:
+        display_message = _MODEL_PROFILE_NOT_FOUND_WITH_AVAILABLE.bind(model=model, available=labels)
+    else:
+        display_message = _MODEL_PROFILE_NOT_FOUND.bind(model=model)
+    return ModelProfileNotFoundError(format_message(display_message), display_message=display_message)
 
 
 def _write_result(result: HeadlessRunResult, *, as_json: bool, duration: float) -> None:
@@ -247,7 +281,9 @@ def _read_task_file(task: str) -> str:
         raise TaskFileError(message, code="task_file_not_file")
 
     try:
-        raw = resolved.read_bytes()
+        # Only the task file was selected, not its directory or subsequent tools.
+        with guard.current().user_reads():
+            raw = resolved.read_bytes()
     except FileNotFoundError as exc:
         message = f"Task file does not exist: {task}"
         raise TaskFileError(message, code="task_file_not_found") from exc
@@ -286,7 +322,12 @@ async def run_command(args: argparse.Namespace, holder: PreparedRuntimeHolder) -
         prepared = headless.prepare_runtime(restoring_session=bool(session_id))
     holder.runtime = prepared
     headless.write_pending_warnings(prepared, as_json=args.json)
-    loaded, model_registry = _apply_active_model_selection(prepared.loaded, args.model)
+    model_cwd = cwd
+    if session_id and not cwd and args.model and ":model/" in args.model.casefold():
+        from chrys.foundation.guard import startup_session_workdir
+
+        model_cwd = startup_session_workdir()
+    loaded, model_registry = _apply_active_model_selection(prepared.loaded, args.model, model_cwd)
     host = ChrysSessionHost(
         profile_name=args.agent,
         session_id=session_id or None,
@@ -329,6 +370,12 @@ async def run_command(args: argparse.Namespace, holder: PreparedRuntimeHolder) -
             else:
                 progress.warnings(delta)
                 progress.restored(host.session_id or "")
+        # A fresh run has no session backups yet. A restored run has already taken its active lock.
+        start_idle_mutation_cleanup(
+            prepared.loaded,
+            host.sessions_root,
+            opened_identity=host.sessions_root_identity,
+        )
         try:
 
             def workspace_warning(event: Event) -> None:
@@ -397,6 +444,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if (args.prompt is None) == (args.task is None):
         parser.error("provide either a prompt or --task FILE, not both")
+    headless.report_sandbox(as_json=args.json)
     if (
         args.workspace is None
         and (missing_cwd := launch_cwd_missing_message(workdir_flag=True, workdir=args.cwd)) is not None
@@ -426,13 +474,12 @@ def main(argv: list[str] | None = None) -> int:
             message = headless.exception_message(exc)
         else:
             message = runtime.localizer.render(event.display_message)
-            if event.display_hint is not None:
-                message = with_display_hint(
-                    message, runtime.localizer.render(event.display_hint), render=runtime.localizer.render
-                )
             if event.code == "executor_error":
                 # The display says what went wrong; the raw text is the evidence.
                 detail = event.message.strip() or None
+        if event.display_hint is not None:
+            render = runtime.localizer.render if runtime is not None and not args.json else format_message
+            message = with_display_hint(message, render(event.display_hint), render=render)
         if event.code == "session_cwd_missing":
             hint = _localized_or_english(_SESSION_CWD_MISSING_HINT.bind(), as_json=args.json, runtime=runtime)
             render = runtime.localizer.render if runtime is not None and not args.json else None

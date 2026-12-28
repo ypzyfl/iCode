@@ -15,21 +15,31 @@ import contextlib
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from chrys.foundation.config.errors import config_error_display
 from chrys.foundation.events.types import Error, RollbackResult, SessionRestore, UserRollback, Warning
 from chrys.foundation.i18n import DisplayBlock, DisplayJoined, DisplayPath, MessageRef, msg
-from chrys.foundation.platform.files import atomic_write_text
+from chrys.foundation.models.plugins import MANAGED_PLUGIN_HISTORY_KEY
+from chrys.foundation.models.session_surface import SessionSurface
 from chrys.foundation.util.async_tasks import await_task_quiescence
 from chrys.foundation.util.lock import FileLock
 from chrys.orchestration.engine.session_lifecycle import SESSION_RESTART_FAILED
 from chrys.orchestration.engine.state.machine import EngineState
+from chrys.orchestration.engine.transitions import (
+    current_transition,
+    transition_complete,
+    transition_exception,
+    transition_rollback,
+)
+from chrys.service.mutations.restore_view import RollbackFiles
 from chrys.service.mutations.snapshot_files import (
     read_rollback_snapshot,
     rollback_snapshot_for_target,
     rollback_snapshot_paths,
+    snapshot_target,
     snapshot_target_turn,
     snapshot_target_turns,
     write_rollback_snapshot,
@@ -37,11 +47,18 @@ from chrys.service.mutations.snapshot_files import (
 from chrys.service.mutations.snapshot_files import (
     turn_prompt_previews as collect_turn_prompt_previews,
 )
+from chrys.service.mutations.store import SwapCleanup
 from chrys.service.mutations.types import (
     RollbackFileWarning,
+    recovery_notices,
     rollback_file_result_messages,
 )
-from chrys.service.mutations.workspace_changes import format_partial_revert_notice, format_retained_changes_notice
+from chrys.service.mutations.workspace_changes import (
+    RETAINED_CHANGES_FALLBACK_NOTICE,
+    format_partial_revert_notice,
+    format_retained_changes_notice,
+)
+from chrys.service.state._session_files import _atomic_write_text as write_checkpoint
 from chrys.service.state.store import SESSION_BACKUP_FILE_NAME, SESSION_RECOVERY_FILE_NAME, recorded_surface
 from chrys.service.trajectory.state import turn_records
 from chrys.service.workspaces.paths import MissingWorkspacePrimary
@@ -58,6 +75,8 @@ if TYPE_CHECKING:
     from chrys.orchestration.engine.state.session_writer import SessionWriter
     from chrys.orchestration.engine.trajectory import TrajectoryRecorder
     from chrys.service.mutations.snapshot_files import RollbackSnapshot
+    from chrys.service.mutations.store import SnapshotStore
+    from chrys.service.mutations.types import FileSnapshot
     from chrys.service.mutations.workspace_changes import WorkspaceChangeTracker
     from chrys.service.session.history import SessionHistoryManager
     from chrys.service.state.store import StateStore
@@ -128,9 +147,21 @@ _ROLLBACK_FILE_RESULTS = msg(
     fallback="File restoration results:\n{detail}",
     multiline=True,
 )
+_ROLLBACK_FINISH_FAILED = msg(
+    "rollback.finish_failed",
+    fallback="Rollback reached the target, but finishing it failed:\n{detail}",
+    multiline=True,
+)
 _ROLLBACK_SESSION_CHANGED = msg(
     "rollback.session_changed",
     fallback="Discard cancelled because the active session changed.",
+)
+_ROLLBACK_BACKUP_REMOVED = msg(
+    "rollback.backup_removed",
+    fallback=(
+        "The rollback range includes missing or unreadable backups, so files cannot be restored automatically. "
+        "First roll back newer turns with intact backups, or discard only the conversation."
+    ),
 )
 _ROLLBACK_REFUSED = msg(
     "rollback.refused",
@@ -155,6 +186,48 @@ class _RollbackLockLease:
         self.lock = None
         if lock is not None:
             lock.release()
+
+
+def _forget_recovery(result: RollbackResult, directory: Path) -> None:
+    """Keep ACP warnings and TUI paths aligned with the copies still on disk."""
+    for warning in recovery_notices([], str(directory)):
+        result.warnings.remove(warning)
+    if result.recovery_path == str(directory):
+        result.recovery_path = result.swap_recovery_path
+    result.swap_recovery_path = ""
+
+
+async def _stage_recovery(
+    store: SnapshotStore,
+    group: list[FileSnapshot],
+    contents: dict[str, bytes],
+    result: RollbackResult,
+    pending: contextlib.ExitStack,
+) -> Path:
+    """Withdraw a provisional recovery notice only when cleanup removes its copies."""
+    export = asyncio.get_running_loop().run_in_executor(None, store.preserve_swap, group, contents)
+    try:
+        directory = await asyncio.shield(export)
+    except asyncio.CancelledError:
+
+        def discard_cancelled(done: asyncio.Future[Path]) -> None:
+            if not done.cancelled() and done.exception() is None:
+                store.clear_swap(done.result(), len(group))
+
+        export.add_done_callback(discard_cancelled)
+        raise
+
+    def discard_uncommitted() -> None:
+        if store.clear_swap(directory, len(group)) is not SwapCleanup.COPIES_REMAIN:
+            _forget_recovery(result, directory)
+
+    pending.callback(discard_uncommitted)
+    if result.recovery_path:
+        result.swap_recovery_path = str(directory)
+    else:
+        result.recovery_path = str(directory)
+    result.warnings.extend(recovery_notices([], str(directory)))
+    return directory
 
 
 def _read_envelope_meta(path: Path) -> dict[str, Any]:
@@ -273,16 +346,16 @@ class RollbackController:
         """Copy the current ``session.json`` to ``snapshots/turn_N.json``."""
         capture_snapshot_writer(self._session, self._settings_handle)()
 
-    def turn_prompt_previews(self) -> dict[int, str]:
+    def turn_prompt_previews(self, *, for_draft: bool = False) -> dict[int, str]:
         """Return ``{turn_number: first_user_prompt}`` for every known turn."""
         if not self._history.is_bound:
             return {}
         blocks = self._history.state.get("compressed_msgs", []) or []
-        return collect_turn_prompt_previews(list(self._history.messages), blocks)
+        return collect_turn_prompt_previews(list(self._history.messages), blocks, for_draft=for_draft)
 
     def first_rolled_back_user_text(self, target_turn: int) -> str:
         """Return the first user prompt that rollback to ``target_turn`` discards."""
-        previews = self.turn_prompt_previews()
+        previews = self.turn_prompt_previews(for_draft=True)
         discarded_turns = [turn for turn in previews if turn > target_turn]
         return previews[min(discarded_turns)] if discarded_turns else ""
 
@@ -296,8 +369,8 @@ class RollbackController:
         if current_turn > 0:
             turns = {turn for turn in turns if turn < current_turn}
         has_history = bool(
-            (self._session.mutation_tracker is not None and self._session.mutation_tracker.get_all_turns())
-            or (self._history.is_bound and (self._history.messages or self._history.state.get("compressed_msgs")))
+            (self._history.is_bound and (self._history.messages or self._history.state.get("compressed_msgs")))
+            or (self._session.mutation_tracker is not None and self._session.mutation_tracker.get_all_turns())
         )
         if not has_history:
             return []
@@ -315,7 +388,7 @@ class RollbackController:
         sid = self._session.session_id
         session_generation = self._permits.session_generation
         if sid is None:
-            await self._bus.publish(
+            transition_complete(
                 Warning(
                     code="rollback_no_session",
                     message="No active session to roll back.",
@@ -323,9 +396,9 @@ class RollbackController:
                 ),
             )
             return
-        if await self._cancel_if_rollback_owner_changed(event, sid, session_generation):
+        if self._cancel_if_rollback_owner_changed(event, sid, session_generation):
             return
-        if await self._refuse_if_rollback_state_invalid(sid):
+        if self._refuse_if_rollback_state_invalid(sid):
             return
 
         transition_owner = await self._permits.prepare_session_transition_if_current(
@@ -334,7 +407,7 @@ class RollbackController:
             session_generation=session_generation,
         )
         if transition_owner is None:
-            await self._cancel_if_rollback_owner_changed(event, sid, session_generation)
+            self._cancel_if_rollback_owner_changed(event, sid, session_generation)
             return
         try:
             prepared = await self._prepare_user_rollback_with_permit(
@@ -368,25 +441,25 @@ class RollbackController:
         lifecycle_task = self._turn_state.lease.run_task
         await self._permits.wait_for_agent_load_idle()
         target_turn = event.target_turn
-        if await self._cancel_if_rollback_owner_changed(event, sid, session_generation):
+        if self._cancel_if_rollback_owner_changed(event, sid, session_generation):
             return None
-        if await self._refuse_if_rollback_state_invalid(sid):
+        if self._refuse_if_rollback_state_invalid(sid):
             return None
 
         # IDLE is reached before final persistence and after-turn hooks finish.
         # New admission is fenced and older reserved admissions have drained, so
         # this task cannot be replaced while rollback waits for durable quiescence.
         await await_task_quiescence(lifecycle_task)
-        if await self._cancel_if_rollback_owner_changed(event, sid, session_generation):
+        if self._cancel_if_rollback_owner_changed(event, sid, session_generation):
             return None
-        if await self._refuse_if_rollback_state_invalid(sid):
+        if self._refuse_if_rollback_state_invalid(sid):
             return None
 
         if (
             event.expected_conversation_revision is not None
             and self._turn_state.lease.conversation_revision != event.expected_conversation_revision
         ):
-            await self._bus.publish(
+            transition_complete(
                 Warning(
                     code="rollback_conversation_changed",
                     message="Rollback cancelled because the conversation changed after the picker was loaded.",
@@ -397,7 +470,7 @@ class RollbackController:
             return None
 
         if event.expected_current_turn is not None and self._session.turn_number != event.expected_current_turn:
-            await self._bus.publish(
+            transition_complete(
                 Warning(
                     code="rollback_conversation_changed",
                     message=(
@@ -419,7 +492,7 @@ class RollbackController:
         ) or (
             event.expected_workspace_cwd is not None and self._session.workspace_cwd() != event.expected_workspace_cwd
         ):
-            await self._bus.publish(
+            transition_complete(
                 Warning(
                     code="rollback_runtime_changed",
                     message="Rollback cancelled because the workspace or runtime changed after the picker was loaded.",
@@ -431,7 +504,7 @@ class RollbackController:
 
         if event.relative_turns is not None:
             if event.relative_turns <= 0:
-                await self._bus.publish(
+                transition_complete(
                     Warning(
                         code="rollback_invalid_turn",
                         message="relative_turns must be positive.",
@@ -442,7 +515,7 @@ class RollbackController:
                 return None
             target_turn = self._session.turn_number - event.relative_turns
             if target_turn < 0:
-                await self._bus.publish(
+                transition_complete(
                     Warning(
                         code="rollback_unavailable",
                         message=(
@@ -459,7 +532,7 @@ class RollbackController:
                 return None
 
         if target_turn < 0:
-            await self._bus.publish(
+            transition_complete(
                 Warning(
                     code="rollback_invalid_turn",
                     message="target_turn must be >= 0.",
@@ -471,7 +544,7 @@ class RollbackController:
 
         available = self.available_turns()
         if target_turn not in available:
-            await self._bus.publish(
+            transition_complete(
                 Warning(
                     code="rollback_unavailable",
                     message=f"Cannot roll back to turn {target_turn}; available turns: {available}",
@@ -504,7 +577,7 @@ class RollbackController:
             await self._writer.flush()
             reset_lock_acquired, welcome_reset_lock = self._acquire_welcome_reset_write_lock(sid, lock_timeout_seconds)
             if not reset_lock_acquired:
-                await self._bus.publish(
+                transition_complete(
                     Error(
                         code="rollback_reset_failed",
                         message="Rollback to welcome could not reset the session because the session state is busy.",
@@ -515,6 +588,7 @@ class RollbackController:
                 return
 
         welcome_lock_lease = _RollbackLockLease(welcome_reset_lock)
+        pending = contextlib.ExitStack()
         try:
             await self._execute_user_rollback_after_resource_preflight(
                 event,
@@ -525,9 +599,11 @@ class RollbackController:
                 rolled_back_user_text=rolled_back_user_text,
                 lock_timeout_seconds=lock_timeout_seconds,
                 welcome_lock_lease=welcome_lock_lease,
+                pending=pending,
             )
         finally:
             welcome_lock_lease.release()
+            pending.close()
 
     async def _execute_user_rollback_after_resource_preflight(
         self,
@@ -540,22 +616,11 @@ class RollbackController:
         rolled_back_user_text: str,
         lock_timeout_seconds: float,
         welcome_lock_lease: _RollbackLockLease,
+        pending: contextlib.ExitStack,
     ) -> None:
         """Build the rollback plan and mutate only after secured preflight resources."""
 
         discarded_turn_count = self._session.turn_number - target_turn
-
-        tracker = self._session.mutation_tracker
-        tracker_turn_ids: list[int] = sorted(t.turn_id for t in tracker.get_all_turns()) if tracker is not None else []
-        retained_notice = (
-            format_retained_changes_notice(
-                tracker,
-                cwd=self._session.workspace_cwd(),
-                max_entries=self._settings_handle.settings.workspace_change_notice_max_entries,
-            )
-            if target_turn == 0 and not event.revert_changes
-            else None
-        )
 
         result = RollbackResult(
             session_id=sid,
@@ -563,26 +628,46 @@ class RollbackController:
             rolled_back_user_text=rolled_back_user_text,
             discarded_turn_count=discarded_turn_count,
         )
+        transition_rollback(result)
+        retained_notice = None
+        tracker = self._session.mutation_tracker
+        try:
+            retained_notice = (
+                format_retained_changes_notice(
+                    tracker,
+                    cwd=self._session.workspace_cwd(),
+                    max_entries=self._settings_handle.settings.workspace_change_notice_max_entries,
+                )
+                if target_turn == 0 and not event.revert_changes
+                else None
+            )
+        except Exception:
+            logger.exception("Failed to prepare retained changes notice")
+            retained_notice = RETAINED_CHANGES_FALLBACK_NOTICE
         apply_file_rollback: Callable[[], None] | None = None
+        files = None
         workspace_cwd = self._session.workspace_cwd()
-        if event.revert_changes and tracker is not None and tracker_turn_ids:
-            rollback_turn_ids = {tid for tid in tracker_turn_ids if tid > target_turn}
-            only_paths: set[str] | None = set(event.selected_paths) if event.selected_paths else None
-            if rollback_turn_ids:
+        if event.revert_changes and tracker is not None:
+            try:
+                turns = [turn for turn in tracker.get_all_turns() if turn.turn_id > target_turn]
+            except Exception as exc:
+                logger.exception("Failed to prepare rollback files")
+                transition_complete(transition_exception(exc, code="rollback_files_failed", session_id=sid))
+                return
+            if turns:
+                rollback_turn_ids = {turn.turn_id for turn in turns}
+                only_paths = set(event.selected_paths) if event.selected_paths is not None else None
                 # Truncated detection means the rolled-back turns may hold
                 # writes that never became plan candidates; the flag lives on
                 # the turns rollback_turns removes, so capture it here.
-                if any(
-                    turn.detection_truncated for turn in tracker.get_all_turns() if turn.turn_id in rollback_turn_ids
-                ):
-                    result.warnings.append(RollbackFileWarning.DETECTION_INCOMPLETE)
                 try:
+                    if any(turn.detection_truncated for turn in turns):
+                        result.warnings.append(RollbackFileWarning.DETECTION_INCOMPLETE)
                     # Authoritative peer re-check before the only destructive
                     # consumer acts: force-reclassify against the coordination
                     # registry (a peer's claim may have landed after our
                     # finalize), then let the coordinator exclude paths a peer
                     # modified since and warn about in-flight peer commands.
-                    # Coordination failures must not break rollback itself.
                     coordinator = self._session.mutation_coordinator
                     loop = asyncio.get_running_loop()
                     # The workspace cwd doubles as the registry fallback root:
@@ -590,57 +675,131 @@ class RollbackController:
                     # the destructive rollback-time check must rediscover the
                     # same peer files.
                     if coordinator is not None:
-                        try:
-                            await loop.run_in_executor(
-                                None,
-                                lambda: coordinator.reclassify(tracker, force=True, fallback_root=workspace_cwd),
-                            )
-                        except Exception:
-                            logger.debug("Pre-rollback attribution re-check failed", exc_info=True)
+                        await loop.run_in_executor(
+                            None, lambda: coordinator.reclassify(tracker, force=True, fallback_root=workspace_cwd)
+                        )
                     # Build the plan FIRST: rollback_turns removes the turns
                     # it rolls back, so exclusions/warnings cannot be
                     # reconstructed afterwards — execute from the pre-built
                     # plan and thread its report into the result event.
-                    plan = tracker.get_rollback_plan_for_turns(rollback_turn_ids)
+                    plan = await loop.run_in_executor(None, tracker.get_rollback_plan_for_turns, rollback_turn_ids)
+                    local_plan = plan
                     if coordinator is not None:
-                        try:
-                            plan = await loop.run_in_executor(
-                                None,
-                                lambda: coordinator.augment_rollback_plan(
-                                    tracker,
-                                    plan,
-                                    scope_paths=[workspace_cwd],
-                                    fallback_root=workspace_cwd,
-                                ),
-                            )
-                        except Exception:
-                            logger.debug("Rollback plan peer augmentation failed", exc_info=True)
+                        plan = await loop.run_in_executor(
+                            None,
+                            lambda: coordinator.augment_rollback_plan(
+                                tracker, plan, scope_paths=[workspace_cwd], fallback_root=workspace_cwd
+                            ),
+                        )
+                    plan = plan.for_confirmation(only_paths, event.recovery_only, before_peer_check=local_plan)
+                    # Selection only limits workspace writes. Even an empty selection
+                    # can discard the last usable backup when the checkpoint changes.
+                    blob_contents = await loop.run_in_executor(None, tracker.prepare_rollback, plan, only_paths)
                     result.exclusions = [(path, reason.value) for path, reason in plan.exclusions]
-                    result.warnings.extend(w.message for w in plan.warnings)
+                    if blob_contents is None:
+                        transition_complete(
+                            Warning(
+                                code="rollback_backup_removed",
+                                message=(
+                                    "The rollback range includes missing or unreadable backups. File rollback was refused. "
+                                    "First roll back newer turns with intact backups, or discard only the conversation."
+                                ),
+                                display_message=_ROLLBACK_BACKUP_REMOVED.bind(),
+                                session_id=sid,
+                            )
+                        )
+                        return
+                    # Even an empty selection drops the ledger. Export displaced
+                    # versions before either checkpoint publication or welcome reset.
+                    # Keep permanent recovery exports separate from temporary swap
+                    # guards so restored files never pollute the user's recovery folder.
+                    outputs, source_backups = plan.output_protection(only_paths)
+                    recovery_group = [*plan.recovery_snapshots, *outputs]
+                    guarded = plan.guarded_backups(only_paths)
+                    # Read-only sources also protect displaced bytes. Never authorize
+                    # writes to them or require a restore result for those paths.
+                    protected = {(s.path, s.content_hash): s for s in guarded}
+                    for sources in source_backups.values():
+                        for source in sources:
+                            protected.setdefault((source.path, source.content_hash), source)
+                    swap_group = list(protected.values())
+                    store = tracker.store if recovery_group or swap_group else None
+                    swap_directory: Path | None = None
+                    if recovery_group and store is not None:
+                        await _stage_recovery(store, recovery_group, blob_contents, result, pending)
+                    if swap_group and store is not None:
+                        swap_directory = await _stage_recovery(store, swap_group, blob_contents, result, pending)
+                    if recovery_group or swap_group:
+                        plan = replace(plan, recovery_snapshots=(), prepared_recovery=True)
+                    for w in plan.warnings:
+                        if (
+                            w.message is RollbackFileWarning.DETECTION_INCOMPLETE
+                            and RollbackFileWarning.DETECTION_INCOMPLETE.reported_in(result.warnings)
+                        ):
+                            continue
+                        result.warnings.append(w.message)
                     paths = plan.paths
-                    selected = paths if only_paths is None else paths & only_paths
+                    selected = paths if only_paths is None else paths & {plan.path_for(path) for path in only_paths}
+                    entries = (
+                        await asyncio.to_thread(tracker.projected_restores, plan, only_paths, blob_contents)
+                        if selected and plan.endpoints
+                        else [(path, snap) for path, snap in plan.entries if path in selected]
+                    )
+                    if entries:
+                        files = RollbackFiles(entries, blob_contents, tracker.store.read_content)
                     result.untouched_paths = sorted(paths)
+
+                    from chrys.foundation import guard
+
+                    workspace = self._session.workspace
+                    rollback_roots = (
+                        [workspace.primary_cwd, *(wd.path for wd in workspace.working_dirs)] if workspace else []
+                    )
+                    rollback_session_id = self._session.session_id
 
                     def _apply_file_rollback() -> None:
                         result.untouched_paths = sorted(paths - selected)
                         try:
-                            result.restore_results = tracker.rollback_turns(
-                                rollback_turn_ids,
-                                only_paths=only_paths,
-                                plan=plan,
-                            )
-                            if selected.difference(row.path for row in result.restore_results):
-                                result.warnings.append(RollbackFileWarning.RESTORE_UNKNOWN)
-                        except Exception:
+                            # Restore files under the same scope as the tool calls.
+                            with guard.current().session_scope(rollback_session_id, rollback_roots, workspace_cwd):
+                                result.restore_results = tracker.rollback_turns(
+                                    rollback_turn_ids,
+                                    only_paths=only_paths,
+                                    plan=plan,
+                                    blob_contents=blob_contents,
+                                )
+                                if swap_group and swap_directory is not None and store is not None:
+                                    restored = {row.path for row in result.restore_results if row.ok}
+                                    if all(s.path in restored for s in guarded) and store.release_restored_swap(
+                                        swap_directory, swap_group
+                                    ):
+                                        _forget_recovery(result, swap_directory)
+                                result.warnings.extend(recovery_notices(result.restore_results))
+                                if selected.difference(row.path for row in result.restore_results):
+                                    result.warnings.append(RollbackFileWarning.RESTORE_UNKNOWN)
+                        except Exception as exc:
+                            transition_complete(transition_exception(exc, code="rollback_files_failed", session_id=sid))
                             logger.exception("Rollback file-restore failed (target_turn=%d)", target_turn)
                             result.warnings.append(RollbackFileWarning.RESTORE_UNKNOWN)
 
                     apply_file_rollback = _apply_file_rollback
-                except Exception:
-                    logger.exception("Rollback file-restore failed (target_turn=%d)", target_turn)
-                    result.warnings.append(RollbackFileWarning.RESTORE_UNKNOWN)
+                except Exception as exc:
+                    transition_complete(transition_exception(exc, code="rollback_files_failed", session_id=sid))
+                    logger.exception("Failed to prepare rollback files (target_turn=%d)", target_turn)
+                    return
 
-        if await self._cancel_if_rollback_owner_changed(event, sid, session_generation):
+        # Even a native session may have gained bindings since the last build.
+        restart_settings = None
+        if target_turn == 0 and self._session.surface in (SessionSurface.CLI, SessionSurface.TUI):
+            try:
+                restart_settings = await self._lifecycle.check_rollback_bindings(
+                    None, reset_to_welcome=True, files=files
+                )
+            except (OSError, ValueError) as exc:
+                transition_complete(transition_exception(exc, code="rollback_reset_failed", session_id=sid))
+                return
+
+        if self._cancel_if_rollback_owner_changed(event, sid, session_generation):
             return
         if (
             target_turn > 0
@@ -670,7 +829,9 @@ class RollbackController:
             if (tasks := self._session.background_tasks) is not None:
                 await tasks.stop_turns_after(target_turn)
             if apply_file_rollback is not None:
-                apply_file_rollback()
+                # Both callers drain the committed session step before restart.
+                # Propagate the guard context without blocking the event loop.
+                await asyncio.to_thread(apply_file_rollback)
                 result.files_reverted = sum(row.changed for row in result.restore_results)
 
         if target_turn == 0:
@@ -680,12 +841,14 @@ class RollbackController:
             rollback_turns = turn_records(rollback_history_state)
             superseded_turn_ids = [record.turn_id for record in rollback_turns]
             self._permits.commit_session_transition(transition_owner)
+            deferred_cleanups = pending.pop_all()
 
             async def finish_welcome_rollback() -> None:
                 try:
                     reset_succeeded = await self._lifecycle.reset_session_to_welcome(
                         sid,
                         write_lock_held=welcome_lock_lease.held,
+                        restart_settings=restart_settings,
                         after_delete=restore_working_files,
                         before_restart=welcome_lock_lease.release,
                         failure_hint=failure_hint,
@@ -693,7 +856,8 @@ class RollbackController:
                 finally:
                     welcome_lock_lease.release()
                 if not reset_succeeded:
-                    await self._bus.publish(
+                    deferred_cleanups.close()
+                    transition_complete(
                         Error(
                             code="rollback_reset_failed",
                             message="Rollback to welcome could not reset the session because the session state is busy.",
@@ -707,6 +871,9 @@ class RollbackController:
                 # recovers the old branch and this event atomically opens the new one.
                 # A failed reset never reaches here and therefore never supersedes the
                 # branch of the session that was restored.
+                result.reached_target = True
+                result.superseded_turn_ids = superseded_turn_ids
+                transition_complete()
                 await record_rollback(
                     superseded_turns=rollback_turns,
                     target_turns=[],
@@ -716,18 +883,20 @@ class RollbackController:
                         retained_notice, cwd=self._session.workspace_cwd()
                     )
                 self._queue_partial_revert_notice(result)
-                result.superseded_turn_ids = superseded_turn_ids
-                await self._bus.publish(result)
 
-            await self._permits.finish_committed_session_step(finish_welcome_rollback)
+            try:
+                await self._permits.finish_committed_session_step(finish_welcome_rollback)
+            finally:
+                if result.reached_target:
+                    await self._bus.publish(result)
             return
 
         live_turns = turn_records(self._history.state if self._history.is_bound else None)
 
         resume_at = await self._lifecycle._restore_resume()
         try:
-            snapshot = self._publish_rollback_snapshot(
-                session_dir, sid, target_turn, transition_owner, lock_timeout_seconds
+            snapshot = await self._publish_rollback_snapshot(
+                session_dir, sid, target_turn, transition_owner, lock_timeout_seconds, files, pending
             )
         except (OSError, ValueError) as exc:
             # Releasing the write lock can fail after the primary was published.
@@ -744,7 +913,7 @@ class RollbackController:
                 )
                 return
             if isinstance(exc, TimeoutError):
-                await self._bus.publish(
+                transition_complete(
                     Error(
                         code="rollback_swap_locked",
                         message=f"Timed out waiting for session lock: {exc}",
@@ -753,18 +922,21 @@ class RollbackController:
                     ),
                 )
                 return
-            await self._bus.publish(
+            detail = config_error_display(exc)
+            transition_complete(
                 Error(
                     code="rollback_swap_failed",
                     message=f"Failed to restore snapshot: {exc}",
-                    display_message=_ROLLBACK_SWAP_FAILED.bind(detail=DisplayBlock(str(exc))),
+                    display_message=_ROLLBACK_SWAP_FAILED.bind(
+                        detail=DisplayBlock(detail) if isinstance(detail, str) else detail
+                    ),
                     session_id=sid,
                 ),
             )
             return
 
         if snapshot is None:
-            await self._bus.publish(
+            transition_complete(
                 Warning(
                     code="rollback_snapshot_missing",
                     message=f"Snapshot for turn {target_turn} is missing.",
@@ -785,6 +957,7 @@ class RollbackController:
             with self._session.saves_suppressed():
                 try:
                     await restore_working_files()
+                    self._settle_checkpoint_moves(snapshot, result, sid, lock_timeout_seconds)
                     for path in rollback_snapshot_paths(session_dir):
                         turn = snapshot_target_turn(path)
                         if turn is not None and turn > target_turn:
@@ -830,47 +1003,122 @@ class RollbackController:
             superseded_turns = [record for record in live_turns if record.turn_id not in retained_ids]
             superseded_turn_ids = [record.turn_id for record in superseded_turns]
 
-            if event.revert_changes:
+            result.reached_target = True
+            result.superseded_turn_ids = superseded_turn_ids
+            transition_complete()
+            if event.revert_changes and (event.selected_paths != [] or apply_file_rollback is not None):
                 self._workspace_change_tracker.invalidate()
                 # After the invalidate: the stale baseline can never rediscover
                 # files the revert retained, so they must be reported directly.
                 self._queue_partial_revert_notice(result)
-                await self._writer.save_current_session()
+                try:
+                    if not await self._writer.save_current_session():
+                        raise RuntimeError("Failed to save the rolled-back session.")
+                except Exception as exc:
+                    if (transition := current_transition.get()) is not None and (prior := transition.error) is not None:
+                        transition_complete(
+                            Error(
+                                code="rollback_failed",
+                                message=f"{prior.message}\n\n{exc}",
+                                display_message=_ROLLBACK_FINISH_FAILED.bind(
+                                    detail=DisplayJoined((prior.display_message or prior.message, str(exc)), "\n\n")
+                                ),
+                                display_hint=prior.display_hint,
+                                session_id=sid,
+                            )
+                        )
+                    raise
 
-            result.superseded_turn_ids = superseded_turn_ids
-            await self._bus.publish(result)
             if audit_cancelled:
                 raise asyncio.CancelledError
 
-        await self._permits.finish_committed_session_step(restore_committed_snapshot)
+        try:
+            await self._permits.finish_committed_session_step(restore_committed_snapshot)
+        finally:
+            if result.reached_target:
+                await self._bus.publish(result)
 
-    def _publish_rollback_snapshot(
-        self, session_dir: Path | None, sid: str, target_turn: int, owner: str, timeout: float
+    async def _publish_rollback_snapshot(
+        self,
+        session_dir: Path | None,
+        sid: str,
+        target_turn: int,
+        owner: str,
+        timeout: float,
+        files: RollbackFiles | None,
+        pending: contextlib.ExitStack,
     ) -> RollbackSnapshot | None:
         """Publish the complete positive-turn checkpoint while holding the session write lock."""
         if session_dir is None or (chosen := rollback_snapshot_for_target(session_dir, target_turn)) is None:
             return None
+        _, agent = snapshot_target(chosen)
+        await self._lifecycle.check_rollback_bindings(agent, files=files)
         lock_path = self._session.session_write_lock_path(sid)
         if lock_path is None:
             raise OSError("session state store is unavailable")
         primary = session_dir / "session.json"
         with FileLock(lock_path, timeout=timeout):
-            snapshot = read_rollback_snapshot(chosen, target_turn, sid, _read_session_overlays(primary))
+            snapshot = read_rollback_snapshot(
+                chosen,
+                target_turn,
+                sid,
+                _read_session_overlays(primary),
+                tracker=self._session.mutation_tracker,
+                managed_plugin_influence=self._history.is_bound
+                and bool(self._history.state.get(MANAGED_PLUGIN_HISTORY_KEY)),
+            )
             if snapshot is None:
                 return None
-            atomic_write_text(primary, snapshot.payload)
+            if snapshot.agent != agent:
+                raise ValueError("The snapshot agent changed during rollback.")
+            write_checkpoint(primary, snapshot.payload)
+            pending.pop_all()
             self._permits.commit_session_transition(owner)
             if self._state_store is not None:
                 with contextlib.suppress(OSError):
                     self._state_store.discard_ignored_recovery_under_write_lock(sid)
-            backup = primary.with_name(SESSION_BACKUP_FILE_NAME)
-            try:
-                atomic_write_text(backup, snapshot.payload)
-            except OSError:
-                with contextlib.suppress(OSError):
-                    backup.unlink()
-                logger.warning("Failed to update rollback backup %s", backup, exc_info=True)
+            self._refresh_rollback_backup(primary, snapshot.payload)
             return snapshot
+
+    @staticmethod
+    def _refresh_rollback_backup(primary: Path, payload: str) -> None:
+        backup = primary.with_name(SESSION_BACKUP_FILE_NAME)
+        try:
+            write_checkpoint(backup, payload)
+        except OSError:
+            with contextlib.suppress(OSError):
+                backup.unlink()
+            logger.warning("Failed to update rollback backup %s", backup, exc_info=True)
+
+    def _settle_checkpoint_moves(
+        self,
+        snapshot: RollbackSnapshot,
+        result: RollbackResult,
+        sid: str,
+        timeout: float,
+    ) -> None:
+        if RollbackFileWarning.RESTORE_UNKNOWN.reported_in(result.warnings):
+            return
+        try:
+            keys = snapshot.moves.released_keys(result.restore_results)
+            tracker = self._session.mutation_tracker
+            parents = tracker.restored_chat_parents() if tracker else {}
+            if not keys and not parents:
+                return
+            directory = self._session.session_dir
+            lock = self._session.session_write_lock_path(sid)
+            if directory is None or lock is None:
+                raise OSError("session state store is unavailable")
+            primary = directory / "session.json"
+            with FileLock(lock, timeout=timeout):
+                payload = snapshot.release_payload(primary, keys, parents)
+                write_checkpoint(primary, payload)
+                self._refresh_rollback_backup(primary, payload)
+        except Exception:
+            # The guarded checkpoint already committed. Reload it even if
+            # we cannot safely make earlier snapshots actionable again.
+            logger.warning("Failed to settle checkpoint move guards", exc_info=True)
+            result.warnings.append(RollbackFileWarning.RESTORE_UNKNOWN)
 
     def _queue_partial_revert_notice(self, result: RollbackResult) -> None:
         """Report known retained paths separately from an incomplete batch result."""
@@ -892,7 +1140,7 @@ class RollbackController:
         workspace = self._session.session_workspace
         if workspace is None or (missing := workspace.missing_primary()) is None:
             return False
-        await self._bus.publish(
+        transition_complete(
             Error(
                 code="workspace_primary_missing",
                 message=str(MissingWorkspacePrimary(missing, workspace_name=workspace.name)),
@@ -902,7 +1150,7 @@ class RollbackController:
         )
         return True
 
-    async def _cancel_if_rollback_owner_changed(
+    def _cancel_if_rollback_owner_changed(
         self,
         event: UserRollback,
         session_id: str,
@@ -915,7 +1163,7 @@ class RollbackController:
             and (event.session_id is None or event.session_id == session_id)
         ):
             return False
-        await self._bus.publish(
+        transition_complete(
             Warning(
                 code="rollback_session_changed",
                 message="Rollback cancelled because the active session changed.",
@@ -925,11 +1173,11 @@ class RollbackController:
         )
         return True
 
-    async def _refuse_if_rollback_state_invalid(self, session_id: str) -> bool:
+    def _refuse_if_rollback_state_invalid(self, session_id: str) -> bool:
         """Preserve the immediate refusal contract for a genuinely active turn."""
         if self._fsm.state in (EngineState.IDLE, EngineState.INTERRUPTED, EngineState.FAILED):
             return False
-        await self._bus.publish(
+        transition_complete(
             Warning(
                 code="rollback_refused",
                 message=f"Rollback is not allowed in state {self._fsm.state.name}.",

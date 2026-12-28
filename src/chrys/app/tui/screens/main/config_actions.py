@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Literal
@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     from chrys.app.tui.notifications import NotificationService
     from chrys.app.tui.screens.main.ports import ProfileDescriptionProvider, RuntimeConfigView, StartWorker
     from chrys.app.tui.screens.main.settings_coordinator import SettingsCoordinator
+    from chrys.foundation.events.types import SessionOnlySwitch
     from chrys.service.profiles.models.registry import ModelProfileRegistry
 
 
@@ -69,6 +70,7 @@ class RuntimeConfigCallbacks:
     debug: Callable[[str, str], None]
     notification_service: Callable[[], NotificationService]
     settings_coordinator: Callable[[], SettingsCoordinator]
+    pick_model: Callable[[str], Awaitable[SessionOnlySwitch | None]]
     user_picked: Callable[[], None]
     """The user chose an agent or model; a prompt shortcut's pending switch gives way to it.
 
@@ -139,7 +141,7 @@ class RuntimeConfigController:
         """Open the agent picker modal."""
         if (
             self._state.run.agent_running
-            or self._state.run.agent_loading
+            or self._state.transition_busy
             or self._services.execution_busy()
             or self._services.agent_registry is None
         ):
@@ -150,7 +152,9 @@ class RuntimeConfigController:
             if result:
                 self.start_agent_profile_switch(result)
 
-        self._view.push_screen(AgentsScreen(self._services.agent_registry, self._state.runtime.profile), _on_result)
+        self._view.push_screen(
+            AgentsScreen(self._services.agent_registry, self._state.runtime.profile_name), _on_result
+        )
 
     def on_selector_busy(self, selector: Literal["profile", "model"]) -> None:
         """Tell the user why a status-bar selector ignored a click during a run."""
@@ -163,7 +167,7 @@ class RuntimeConfigController:
             # The lock outlasts any run, so it is explained even while one is busy.
             self._explain_model_lock()
             return
-        if self._services.execution_busy():
+        if self._services.execution_busy() or self._state.transition_busy:
             return
         match mode:
             case "configure":
@@ -200,16 +204,21 @@ class RuntimeConfigController:
         )
 
     async def on_model_picked(self, profile_id: str) -> None:
-        """Persist a picked model profile and request a backend settings reload.
-
-        The pick is for this session and the default together, so it also ends
-        the session's own model (a prompt shortcut's, a restored session's).
-        """
-        if self._services.execution_busy():
+        """Pick managed models for this session only. Native picks also update the default."""
+        if self._services.execution_busy() or self._state.transition_busy:
             return
         from chrys.foundation.events.types import SettingsReload
         from chrys.service.profiles.models.env_bridge import activate_model_profile
 
+        if ":model/" in profile_id:
+            switch = await self._callbacks.pick_model(profile_id)
+            if switch is None:
+                return
+            if switch.model_left_out:
+                self._explain_model_lock()
+            elif switch.applied:
+                self._callbacks.user_picked()
+            return
         try:
             await asyncio.to_thread(activate_model_profile, profile_id)
         except Exception as exc:
@@ -229,7 +238,7 @@ class RuntimeConfigController:
 
     async def switch_agent_profile(self, profile_name: str) -> None:
         """Publish an AgentProfileSwitch event to the backend."""
-        if self._state.run.agent_running or self._state.run.agent_loading or self._services.execution_busy():
+        if self._state.run.agent_running or self._state.transition_busy or self._services.execution_busy():
             return
         from chrys.foundation.events.types import AgentProfileSwitch
 
@@ -248,7 +257,7 @@ class RuntimeConfigController:
 
     def open_model_config(self) -> None:
         """Schedule opening the model configuration modal."""
-        if self._state.run.agent_loading:
+        if self._state.transition_busy:
             self._view.notify(_MODEL_CONFIG_LOADING.bind(), title=_BUSY_TITLE.bind(), severity="warning")
             return
         if self._services.model_registry is None or self._model_config_opening:
@@ -272,7 +281,7 @@ class RuntimeConfigController:
             registry = self._services.model_registry
             if registry is None:
                 return
-            if self._state.run.agent_loading:
+            if self._state.transition_busy:
                 self._view.notify(_MODEL_CONFIG_LOADING.bind(), title=_BUSY_TITLE.bind(), severity="warning")
                 return
 
@@ -346,7 +355,9 @@ class RuntimeConfigController:
             set_model_pointer(default_id, origin=SettingOrigin(layer=Source.PROCESS_RUNTIME))
 
     def resolve_profile_name(self) -> str:
-        """Resolve current display name to canonical profile name."""
+        """The current agent's profile name; matched by display name only until the engine reports it."""
+        if self._state.runtime.profile_name:
+            return self._state.runtime.profile_name
         if self._services.agent_registry is not None:
             for profile in self._services.agent_registry.list_profiles(include_sub_agent_only=True):
                 if (profile.display_name or profile.name) == self._state.runtime.profile:
@@ -386,7 +397,7 @@ class RuntimeConfigController:
         self._open_agent_config_at_tab(tab)
 
     def _open_agent_config_at_tab(self, tab: str | None) -> None:
-        if self._state.run.agent_loading:
+        if self._state.transition_busy:
             self._view.notify(_AGENT_CONFIG_LOADING.bind(), title=_BUSY_TITLE.bind(), severity="warning")
             return
         if self._services.agent_registry is None:

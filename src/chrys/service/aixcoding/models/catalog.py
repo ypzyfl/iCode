@@ -230,6 +230,8 @@ class CatalogSyncResult:
     preserved_profiles: tuple[ModelProfile, ...] = ()
     #: Server ids that overwrote a same-id user profile, for the post-sync warning.
     overwritten_custom_ids: tuple[str, ...] = ()
+    #: Actual user files from this publication, including alternate names and .yml files.
+    preserved_sources: tuple[tuple[Path, ModelProfile], ...] = ()
 
     @property
     def removed_profile_ids(self) -> tuple[str, ...]:
@@ -1015,7 +1017,9 @@ def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> Cata
     overwritten = tuple(
         final_names[os.path.normcase(name)] for name, _ in custom_files if os.path.normcase(name) in final_names
     )
-    preserved_profiles = tuple(profile for name, profile in custom_files if os.path.normcase(name) not in final_names)
+    preserved_sources = tuple(
+        (directory / name, profile) for name, profile in custom_files if os.path.normcase(name) not in final_names
+    )
     try:
         directory.mkdir(parents=True, exist_ok=True)
         _remove_orphan_tmp(directory)
@@ -1085,8 +1089,9 @@ def apply_catalog(catalog: ModelCatalog, *, source: str = SOURCE_REMOTE) -> Cata
         profile_ids=catalog.profile_ids(),
         default_profile_id=catalog.default_profile_id,
         previous_profile_ids=previous_ids,
-        preserved_profiles=preserved_profiles,
+        preserved_profiles=tuple(profile for _, profile in preserved_sources),
         overwritten_custom_ids=overwritten,
+        preserved_sources=preserved_sources,
     )
     _detail_log.log(
         _DETAIL_LEVEL,
@@ -1358,7 +1363,10 @@ class _SyncRuntime:
             # ruling true in memory too (peer review R1).
             server_ids = {profile.id for profile in catalog.items}
             kept = tuple(profile for profile in result.preserved_profiles if profile.id not in server_ids)
-            registry.install_snapshot((*catalog.items, *kept))
+            sources = tuple(
+                (path, profile) for path, profile in result.preserved_sources if profile.id not in server_ids
+            )
+            registry.install_snapshot((*catalog.items, *kept), sources=sources)
         except Exception:
             _detail_log.log(_DETAIL_LEVEL, "模型目录注册表安装失败；下次同步将重试。", exc_info=True)
             return

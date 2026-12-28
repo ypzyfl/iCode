@@ -21,7 +21,7 @@ from chrys.foundation.i18n.formatting import format_message
 from chrys.foundation.observability import setup as otel_setup
 from chrys.kernel.aixcoding.command_migration import LEGACY_APP_COMMAND
 from chrys.service.agent_middleware.control.approval import _REMEMBER_FAILED
-from chrys.service.context.providers.context_management import _INSTRUCTIONS
+from chrys.service.context.providers.context_management import ReminderInstructionsProvider, context_instructions
 from chrys.service.context.providers.documentation import DocumentationProvider
 from chrys.service.tools.builtins.filesystem import _ReadMaxTokens
 from chrys.service.tools.builtins.web.hosted import hosted_web_tools_warning
@@ -51,11 +51,17 @@ def test_c052_documentation_prompt_tail_names_the_brand_checkout() -> None:
     assert "in an iCode checkout" not in instructions
 
 
-def test_c053_context_management_instructions_carry_no_brand_self_reference() -> None:
-    # C053 retired with upstream 0.38.0: the compressed instructions dropped the
-    # product self-reference sentence, so neither brand may appear there.
-    assert "iCode" not in _INSTRUCTIONS
-    assert "AIxCoding" not in _INSTRUCTIONS
+def test_context_and_reminder_instructions_carry_no_brand_self_reference() -> None:
+    automatic = context_instructions(automatic_compaction=True)
+    manual = context_instructions(automatic_compaction=False)
+    reminders = ReminderInstructionsProvider().contributed_instructions()
+    assert "The platform compacts on its own" in automatic
+    assert "Automatic compaction is turned off" in manual
+    assert "## System reminders" in reminders
+    assert "## Memory" in reminders
+    for instructions in (automatic, manual, reminders):
+        assert "iCode" not in instructions
+        assert "AIxCoding" not in instructions
 
 
 def test_c057_c058_skill_prompt_carry_no_brand_self_reference() -> None:

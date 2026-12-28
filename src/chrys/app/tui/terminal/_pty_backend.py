@@ -24,11 +24,15 @@ class WinPTYProtocol(Protocol):
 
     def isalive(self) -> bool: ...
 
+    def iseof(self) -> bool: ...
+
+    def cancel_io(self) -> bool: ...
+
     def read(self, *, blocking: bool) -> str: ...
 
     def set_size(self, cols: int, rows: int) -> None: ...
 
-    def spawn(self, command: str, *, cwd: str, env: str) -> None: ...
+    def spawn(self, appname: str, *, cmdline: str | None, cwd: str, env: str) -> bool: ...
 
     def write(self, text: str) -> None: ...
 
@@ -84,6 +88,11 @@ def kill_posix_process(pid: int, *, fallback_to_process: bool) -> None:
     """Kill a POSIX process group, optionally falling back to its leader."""
     posix_os = cast(Any, os)
     posix_signal = cast(Any, signal)
+    from chrys.foundation.platform.process import kill_process_group
+
+    # Also reaches the command behind a sandbox stub (a linked session).
+    if kill_process_group(pid):
+        return
     try:
         posix_os.killpg(pid, posix_signal.SIGKILL)
     except ProcessLookupError, PermissionError, OSError:

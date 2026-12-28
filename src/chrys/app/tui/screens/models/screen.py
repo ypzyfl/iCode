@@ -112,6 +112,10 @@ _MODEL_SETTINGS_TITLE = msg("tui.model_config.title.settings", fallback="Model S
 _VALIDATION_ERROR_TITLE = msg("tui.model_config.title.validation_error", fallback="Validation Error")
 _SAVE_ERROR_TITLE = msg("tui.model_config.title.save_error", fallback="Save Error")
 _MODEL_PROFILE_SAVED = msg("tui.model_config.saved", fallback="Model profile saved")
+_MODEL_PROFILE_FILE_MISSING = msg(
+    "tui.model_config.delete.file_missing",
+    fallback="Model profile file was not found on disk; removed the stale entry.",
+)
 _CONFIGURATION_TITLE = msg("tui.model_config.title.configuration", fallback="Model Configuration")
 _PROFILE_NAME = msg("tui.model_config.profile_name", fallback="Profile Name")
 _PROFILE_NAME_PLACEHOLDER = msg(
@@ -369,7 +373,7 @@ _HTTP_READ_TIMEOUT_LABEL = msg(
 )
 _FIELD_POSITIVE_NUMBER = msg(
     "tui.model_config.validation.field_positive_number",
-    fallback="{label} must be a positive number.",
+    fallback="{label} must be a finite positive number.",
 )
 _FIELD_VALID_NUMBER = msg(
     "tui.model_config.validation.field_valid_number",
@@ -664,9 +668,11 @@ def _validate_chat_option_string(
         return [render_message(_CHAT_OPTION_STRING.bind(row=index, key=DisplayBlock(key)))]
     if key == "model":
         # A model override replaces the profile's model id on the wire —
-        # including the ``Chrys-Model-Id`` header — so it carries the
-        # same charset constraint.  ``{{ENV_VAR}}`` templates are ASCII
-        # and pass; resolved values are re-checked at request time.
+        # including the ``Chrys-Model-Id`` header, which carries the
+        # percent-encoded form.  Only the control-character and outer-space
+        # rules remain, the same gate the profile's own model id passes.
+        # ``{{ENV_VAR}}`` templates are ASCII and pass; resolved values are
+        # re-checked at request time.
         charset_error = model_id_charset_error(value)
         if charset_error:
             return [
@@ -1084,8 +1090,9 @@ class ModelConfigScreen(BaseDialog[str]):
         from chrys.service.aixcoding.models.catalog import server_owned_profile_ids
 
         server_ids = server_owned_profile_ids()
+        profiles = self._registry.list_profiles(include_managed=False)
         return sorted(
-            (profile for profile in self._registry.list_profiles() if profile.id not in server_ids),
+            (profile for profile in profiles if profile.id not in server_ids),
             key=lambda profile: reading_order(profile.name),
         )
 
@@ -1108,7 +1115,7 @@ class ModelConfigScreen(BaseDialog[str]):
 
     def _update_delete_button(self) -> None:
         """Disable Delete when there is only one profile (or none selected)."""
-        count = len(self._registry.list_profiles())
+        count = len(self._registry.list_profiles(include_managed=False))
         button = self.query_one("#mc-delete", Button)
         button.disabled = self._read_only or count <= 1 or not self._selected_profile_id
         if self._read_only:
@@ -1938,7 +1945,7 @@ class ModelConfigScreen(BaseDialog[str]):
 
         # Case-insensitive collision check: "Profile 1" / "profile 1" are
         # treated as duplicates to match the uniqueness rule used elsewhere.
-        existing_names = {p.name.casefold() for p in self._registry.list_profiles()}
+        existing_names = {p.name.casefold() for p in self._registry.list_profiles(include_managed=False)}
         base = "Profile"
         counter = 1
         name = f"{base} {counter}"
@@ -1977,7 +1984,7 @@ class ModelConfigScreen(BaseDialog[str]):
     def _clone_name_indices(self, root_name: str) -> list[int]:
         """Return existing generated clone suffixes for the given root."""
         indices: list[int] = []
-        for profile in self._registry.list_profiles():
+        for profile in self._registry.list_profiles(include_managed=False):
             parts = self._clone_name_parts(profile.name)
             if parts is not None and parts[0].casefold() == root_name.casefold():
                 indices.append(parts[1])
@@ -1985,7 +1992,7 @@ class ModelConfigScreen(BaseDialog[str]):
 
     def _next_clone_name(self, source_name: str) -> str:
         """Generate a unique display name for a cloned model profile."""
-        existing_names = {p.name.casefold() for p in self._registry.list_profiles()}
+        existing_names = {p.name.casefold() for p in self._registry.list_profiles(include_managed=False)}
         source_parts = self._clone_name_parts(source_name)
         if source_parts is None:
             root_name = source_name
@@ -2104,8 +2111,31 @@ class ModelConfigScreen(BaseDialog[str]):
         active_profile = resolve_profile_selector(self._registry, get_active_profile_id())
         was_runtime_effective = active_profile is not None and active_profile.id == profile_id
 
-        await asyncio.to_thread(delete_profile, profile_id)
+        # Resolve ALL source paths for this profile id before calling
+        # delete_profile. The same id may be registered from multiple files
+        # (e.g. work.yaml and work.yml, or different spellings). Only warn
+        # when NONE of the registered paths actually exist on disk.
+        matched_paths = self._registry.source_paths(profile_id)
+        disk_present = any(path.is_file() for path in matched_paths)
+        deleted = False
+        # Remove every recorded file, not just the first — an edit-save writes the
+        # canonical ``<id>.yaml`` alongside the ``.yml`` it was loaded from, and a
+        # reload would resurrect the profile from whichever file is left behind.
+        for path in matched_paths:
+            if await asyncio.to_thread(delete_profile, profile_id, path=path):
+                deleted = True
+        if not matched_paths:
+            deleted = await asyncio.to_thread(delete_profile, profile_id)
         self._registry.remove(profile_id)
+        if not deleted and not disk_present:
+            # The file was truly absent on disk — the registry row was stale.
+            self.notify(
+                self._render_toast(_MODEL_PROFILE_FILE_MISSING.bind()),
+                title=self._render_toast(_MODEL_SETTINGS_TITLE.bind()),
+                severity="warning",
+                timeout=5,
+                markup=False,
+            )
 
         profiles = self._listed_profiles()
         seeded_default = not profiles
@@ -2310,7 +2340,7 @@ class ModelConfigScreen(BaseDialog[str]):
             # insensitive — "Default" and "default" collide).  Compare by
             # id so the currently-edited profile is excluded.
             lowered = name.casefold()
-            for other in self._registry.list_profiles():
+            for other in self._registry.list_profiles(include_managed=False):
                 if other.id != self._selected_profile_id and other.name.casefold() == lowered:
                     errors.append(self._render_toast(_PROFILE_EXISTS.bind(name=DisplayBlock(other.name))))
                     break
@@ -2381,7 +2411,9 @@ class ModelConfigScreen(BaseDialog[str]):
             if val:
                 try:
                     f = float(val)
-                    if f <= 0:
+                    # ``nan`` and ``inf`` compare false against every bound, so
+                    # they need an explicit finiteness test before the range one.
+                    if not math.isfinite(f) or f <= 0:
                         errors.append(self._render_toast(_FIELD_POSITIVE_NUMBER.bind(label=label)))
                 except ValueError:
                     errors.append(self._render_toast(_FIELD_VALID_NUMBER.bind(label=label)))
