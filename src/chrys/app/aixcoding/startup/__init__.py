@@ -12,7 +12,10 @@ aggregate startup tasks from every lower tier without a ceiling.
 ``_TASKS`` instead of re-wiring upstream.
 
 Each task is idempotent and fail-safe on its own. This entry adds per-task
-containment so adding a task cannot break CLI startup.
+containment so adding a task cannot break CLI startup. Before the tasks run,
+the headless command guard (``command_guard.enforce_command_guard``) sits
+outside that containment and deliberately ends the process (exit code 2) for
+disabled headless commands (batches/headless-mode-ban).
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from __future__ import annotations
 import logging
 import sys
 
+from .command_guard import enforce_command_guard
 from .tasks import _configure_environment, _ensure_file_sink, _install_gateway_outband_observer
 
 # AIxCoding logging (batches/logging-coverage): a failed startup task is a
@@ -37,7 +41,8 @@ _TASKS = (_configure_environment, _ensure_file_sink, _install_gateway_outband_ob
 
 
 def aixcoding_startup() -> None:
-    """Run every customization startup task; per-task fail-safe, idempotent."""
+    """Enforce the command guard, then run every customization startup task."""
+    enforce_command_guard(sys.argv[1:])
     for task in _TASKS:
         try:
             task()
