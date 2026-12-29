@@ -813,3 +813,25 @@ PR #204 首轮评审（Comment，建议修正后合并；评审版本 `7ae1aed8`
 
 - `audit_manual.py`（新定稿为基准）：24 章映射、4 份 skill 拷贝一致、审计通过；`check_links.py` 定稿 PASS（165 / 0 / 0）；`check_docs.py --closure` OK；`pytest tests/foundation/test_documentation.py aixcoding/tests/tools/test_ci_impact.py -n0 -q` → 99 passed。
 - 显式路径提交（zh/en `start/getting-started.md` + 批次 `plan.md` / `verification.md`）并推送。
+
+## 2026-12-29 CI macOS runner 红项排查与解决（合并主干使分支不落后）
+
+### 1. 现象
+
+PR #204 提交 `f344b253` 的 23 个 check-run 中 7 项红：3 failure（`AIxCoding quality gate`、`AIxCoding upstream gate`、`ci / Test (macos)`）+ 4 cancelled（`Guard hooks (macos-latest)`、`ci / Unix shard (macos/core|1/tui|2/tui)`）。多次 Re-run failed jobs（attempt 3/4/7/9）仍同。
+
+### 2. 定位（API 数据实测）
+
+- 所有 macOS job 从未获得 runner（`runner=None`，结论 cancelled）；run #537 annotations：`The job was not acquired by Runner of type hosted even after multiple attempts`、`Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times`、`Internal server error. Correlation ID: …`。同一提交非 macOS job 全部 success（govern、Custom tests ubuntu/windows、Guard hooks ubuntu/windows、ci linux/windows 各 shard、Architecture and lint、Build、filter）——与改动无因果。
+- 同期其他分支同症状：`feat/headless-mode-ban`（runs 52480456169 / 52480456226）、`main_aixcoding_cli`（run 52480472552）同样因 macOS runner 缺失红 → 仓库/平台级 macOS runner 容量问题。
+- **为何 docs-only PR 会触发 macOS**：workflow filter 用 `git diff "${{ github.event.pull_request.base.sha }}" HEAD`（取 base 分支当前 tip，非 merge-base）。本分支基点 `8ce0eff8` 之后主干已前进到 `91596677`（#203/#200/#205 等改了源码/工作流），两点 diff = 104 文件（含源码）→ `test_touched=true`、`guard_touched=true`、`upstream_touched=true` → 触发 guard(macos) 与 upstream ci 的 macOS 分片；而 macOS runner 无法分配 → fail-closed gate 红。
+
+### 3. 解决：将主干合入分支
+
+- `git merge --no-edit origin/main_aixcoding_cli`（基线 `91596677`）：无冲突，merge commit `9709d1d3`。
+- 合并后 `git diff --name-only origin/main_aixcoding_cli HEAD` = **47 文件**（仅 `aixcoding/manual/` + 本批次文档）；本地复算分类器：`ci_impact.py --domains` → `test_touched=false / guard_touched=false`；`ci_impact.py <files>` → `upstream_touched=false` → test / guard / upstream 矩阵按 scope skip，两个 gate 走 `skipped` 绿路，不再依赖 macOS runner；`govern`（ruff / check_docs --closure / gen_customizations --strict / R2-R3）照常运行。
+- 说明：filter 的 base.sha 口径属既有设计；本次不改 workflow/工具（不属于手册批次）。后续如主干再前进，保持分支合入最新主干即可。
+
+### 4. 推送
+
+- 推送 `9709d1d3` 至 `origin/docs/user-manual-v0.41.0`（待责任人确认）后观察新 run。
