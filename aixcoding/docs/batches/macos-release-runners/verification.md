@@ -1,6 +1,17 @@
-# 本地验证记录：macOS 发布资源迁移
+# 验证记录：macOS 发布资源迁移
 
 2026-12-28，目标基线 `f1225aa0`，来源 `ad137141`。
+
+## 源分支 CD 的历史耗时
+
+2026-12-25，`main_aixcoding_cli_0.38.3` 的 [CD #227](https://github.com/ypzyfl/iCode/actions/runs/51736296223) 在 `ad137141` 上成功。下表按 GitHub Actions 首次尝试的作业时间戳计算，启动等待为创建到开始的间隔，执行耗时为开始到结束的间隔。
+
+| 离线构建作业 | runner | 启动等待 | 执行耗时 |
+|---|---|---:|---:|
+| [ARM64](https://github.com/ypzyfl/iCode/actions/runs/51736296223/job/159937330380) | `macos-15-xlarge` | 3 秒 | 1 分 50 秒 |
+| [Intel](https://github.com/ypzyfl/iCode/actions/runs/51736296223/job/159937330451) | `macos-15-large` | 4 秒 | 1 分 58 秒 |
+
+同日旧配置的 [#226 Intel 首次作业](https://github.com/ypzyfl/iCode/actions/runs/51719412020/job/159882698615) 在 `macos-15-intel` 上等待 1 分 43 秒，执行 11 分 25 秒。两次观测中 Intel 启动等待缩短 99 秒。[#226 ARM64 作业](https://github.com/ypzyfl/iCode/actions/runs/51719412020/job/159882698780) 已取消，缺少完整对照。单次对比无法排除资源负载等因素，也不能推断 0.41.0 或独立安装器的耗时。
 
 ## 迁移一致性
 
