@@ -81,7 +81,7 @@ aixcoding-cli
 
 To switch directories after startup, enter `/chdir`; see [Working directory](../guides/daily-use/workspaces.md) for details.
 
-AIxCoding-CLI first prints `Starting AIxCoding-CLI...` and shows a loading screen while it gets ready. When the main screen appears, it keeps showing that it is loading until the agent is ready.
+When AIxCoding-CLI starts, the terminal may briefly show `Starting AIxCoding...`, and a loading screen appears while it gets ready. When the main screen appears, it keeps showing that it is loading until the agent is ready.
 
 ## 3. Use agents
 

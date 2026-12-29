@@ -81,7 +81,7 @@ aixcoding-cli
 
 启动后如需切换目录，请输入 `/chdir`，详情请参阅[工作目录](../guides/daily-use/workspaces.md#工作目录)。
 
-AIxCoding-CLI 会先显示 `Starting AIxCoding-CLI...`，并在准备期间显示加载界面。进入主界面后，主界面会继续显示加载状态，直到智能体准备就绪。
+启动时，终端可能短暂显示 `Starting AIxCoding...`，并在准备期间显示加载界面。进入主界面后，主界面会继续显示加载状态，直到智能体准备就绪。
 
 ## 3. 使用智能体
 

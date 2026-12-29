@@ -786,3 +786,30 @@ PR #204 首轮评审（Comment，建议修正后合并；评审版本 `7ae1aed8`
 
 - 显式路径提交（zh/en `cli.md` + 批次 `plan.md` / `verification.md`）并推送；PR 描述更新（Finding-2）由责任人在 GitHub 页执行（本机无 gh CLI）。
 - 范围外同句提示：`aixcoding/manual/{zh-Hans,en}/start/getting-started.md` L84（`AIxCoding-CLI 会先显示 \`Starting AIxCoding-CLI...\`…`）与桌面《AIxCoding-CLI快速上手手册》L28 同句——待责任人拍板是否一并修正。
+
+## 2026-12-29 B-27：开始使用章启动提示句同口径修正（Finding-1 范围外同句）
+
+### 1. 起因与核实
+
+- PR #204 Finding-1 范围外同句：`start/getting-started.md` zh/en L84 与桌面《AIxCoding-CLI快速上手手册》L28 仍写 `Starting AIxCoding-CLI...`（0.38.3 基线既有）；责任人 2026-12-29 拍板“改”。
+- 口径同 Finding-1：`src/chrys/app/cli/app.py:47` + `src/chrys/foundation/branding.py:8`（`APP_DISPLAY_NAME = "AIxCoding"`），仅 `sys.stderr.isatty()` 时输出。
+
+### 2. 改动与登记
+
+- zh `start/getting-started.md` L84：`AIxCoding-CLI 会先显示 \`Starting AIxCoding-CLI...\`，并在准备期间显示加载界面。进入主界面后，主界面会继续显示加载状态，直到智能体准备就绪。` → `启动时，终端可能短暂显示 \`Starting AIxCoding...\`，并在准备期间显示加载界面。进入主界面后，主界面会继续显示加载状态，直到智能体准备就绪。`
+- en `start/getting-started.md` L84：`AIxCoding-CLI first prints \`Starting AIxCoding-CLI...\` and shows a loading screen while it gets ready. When the main screen appears, it keeps showing that it is loading until the agent is ready.` → `When AIxCoding-CLI starts, the terminal may briefly show \`Starting AIxCoding...\`, and a loading screen appears while it gets ready. When the main screen appears, it keeps showing that it is loading until the agent is ready.`
+- 桌面 `AIxCoding-CLI快速上手手册.md` L28：`屏幕先显示 \`Starting AIxCoding-CLI...\`，随后进入加载界面。看到输入栏和顶栏，就说明启动成功了。…` → `启动时，终端可能短暂显示 \`Starting AIxCoding...\`。看到输入栏和顶栏，就说明启动成功了。…`（先备份 `_工作底稿\backup-before-B-27（快速上手提示同句修正）\AIxCoding-CLI快速上手手册.md`）。
+- 清单：先备份 `_工作底稿\change-list.before-B-27（责任人填写版快照10）.md`；B-26 之后、D 类之前原位插入 B-27 块。`items.py` / `items_en.py` 追加 B-27（GS L84 整行 replace；基线 L84 与当前 L84 逐字一致）。
+- `apply_items.py --ids B-27 --dry-run / --apply`：zh/en 各 1 落点、0 错误；`grep -rn 'Starting AIxCoding-CLI' aixcoding/manual/` → 0。
+
+### 3. 对账与重出（备份 `_工作底稿\backup-before-B-27（快速上手提示同句修正）\`）
+
+- `verify_items.py` 全量重放：zh `ids=51 files=21 identical=21 different=0`；en `ids=48 files=20 identical=20 different=0`；无未解释改动。
+- `build_manual_final.py --source worktree --version 0.41.0 --prev <备份> --out <定稿>`：lines=4598 bytes=370093；与备份 `diff` 仅 L180 一行。
+- 无超链接版：4527 行 / 363357 字节；粘贴用版 4589 行 / 364167 字节。
+- PDF（`make_pdf.py` Edge 异步落盘——约 7 秒后出现，4,876,072 字节；`add_bookmarks.py` 补书签自校验）：96 页、36 书签（7 部 / 24 章 / 5 节）、`/PageMode /UseOutlines`；文本层 `Starting AIxCoding...` 2、`Starting AIxCoding-CLI...` 0、`glm-4.6` 0、`tmux` 0、`/think` 4。
+
+### 4. 门禁与提交
+
+- `audit_manual.py`（新定稿为基准）：24 章映射、4 份 skill 拷贝一致、审计通过；`check_links.py` 定稿 PASS（165 / 0 / 0）；`check_docs.py --closure` OK；`pytest tests/foundation/test_documentation.py aixcoding/tests/tools/test_ci_impact.py -n0 -q` → 99 passed。
+- 显式路径提交（zh/en `start/getting-started.md` + 批次 `plan.md` / `verification.md`）并推送。
