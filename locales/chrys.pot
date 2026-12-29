@@ -26,6 +26,12 @@ msgstr ""
 msgid "aixcoding.tui.commands.description.logout"
 msgstr ""
 
+#. English: 设置当前模型的思考模式与强度
+#. chrys-meta={"fingerprint":"3f278a63230e8736a46bdccb473763ee5486b7646a3d2b49d32232cf06c5178a","multiline":false,"placeholders":[]}
+#: src/chrys/app/aixcoding/tui/think_actions.py
+msgid "aixcoding.tui.commands.description.think"
+msgstr ""
+
 #. English: 打开 AIxCoding 设备码登录对话框。  对话框显示用户码并自动在浏览器打开验证 页面；在页面上确认授权即可完成登录。
 #. 凭据以操作系统级加密存储，下次启动时 静默校验。取消对话框不会存储任何内容。
 #. chrys-meta={"fingerprint":"cd08e589b9cd6a4cc5040495d7611d90b50b47d0e7e3100faf75a874fb7af58d","multiline":true,"placeholders":[]}
@@ -37,6 +43,14 @@ msgstr ""
 #. chrys-meta={"fingerprint":"55b4fa11a286ea52fb6c1966391ea0161292bc7322478835a8d8b883a4d128c5","multiline":true,"placeholders":[]}
 #: src/chrys/app/aixcoding/tui/login_actions.py
 msgid "aixcoding.tui.man.logout.body"
+msgstr ""
+
+#. English: 查看或设置当前模型的思考模式与强度。  无参数时列出可选项并标记当前值；带参数时 直接设置。档位数不少于两个时可选关闭、
+#. 默认或具体档位；档位数不超过一个时只有 关闭与开启。  设置会立即写入当前模型的配置文件，并重载 模型配置，使下一回合生效。
+#. 非思考模型会提示当前模型不支持思考设置。
+#. chrys-meta={"fingerprint":"f1ecba439438621fc7f428d152e68750549c582a3fc2db7b0d6df697037eb960","multiline":true,"placeholders":[]}
+#: src/chrys/app/aixcoding/tui/think_actions.py
+msgid "aixcoding.tui.man.think.body"
 msgstr ""
 
 #. English: Allowed once, but the approval could not be remembered. Check

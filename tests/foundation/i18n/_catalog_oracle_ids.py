@@ -486,6 +486,7 @@ _message_ids: set[str | tuple[str, str]] = {
     "tui.commands.description.language",
     "aixcoding.tui.commands.description.login",  # AIxCoding tui: /login /logout keys
     "aixcoding.tui.commands.description.logout",
+    "aixcoding.tui.commands.description.think",  # AIxCoding tui: /think keys
     "tui.commands.description.man",
     "tui.commands.description.models",
     "tui.commands.description.new",
@@ -759,6 +760,7 @@ _message_ids: set[str | tuple[str, str]] = {
     "tui.man.language.body",
     "aixcoding.tui.man.login.body",
     "aixcoding.tui.man.logout.body",
+    "aixcoding.tui.man.think.body",
     "tui.man.man.body",
     "tui.man.models.body",
     "tui.man.new.body",

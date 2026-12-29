@@ -85,7 +85,12 @@ payload 形状是**服务端自己的**，不是 iCode 的 `ModelProfile`。包�
       "model": "openai/gpt-4o-mini",
       "apiBase": "http://127.0.0.1:7777/v1",
       "contextLength": 128000,
-      "completionOptions": { "maxTokens": 16000, "reasoning": true },
+      "completionOptions": {
+        "maxTokens": 16000,
+        "reasoning": true,
+        "reasoningEffort": ["low", "medium", "high"],
+        "defaultReasoningEffort": "medium"
+      },
       "capabilities": { "uploadImage": true },
       "requestOptions": { "verifySsl": false }
     }
@@ -105,7 +110,9 @@ payload 形状是**服务端自己的**，不是 iCode 的 `ModelProfile`。包�
 | `apiBase` | `base_url` | 缺省时回落 `CONTINUE_BASE_URL` |
 | `contextLength` | `max_context_tokens` | 只接受正数 |
 | `completionOptions.maxTokens` | `max_output_tokens` | 运行时折为请求 `max_tokens` |
-| `completionOptions.reasoning`（仅字面 `true`） | `chat_options` = `'{"extra_body":{"think":true}}'` | 深度思考开关；其他值/缺失不写 |
+| `completionOptions.reasoning` | `chat_options` | 字面 `true` 写 `'{"extra_body":{"think":true}}'`（用户状态在写盘时合成）；字面 `false` 写 `'{"extra_body":{"think":false}}'`；缺失或非布尔不写 |
+| `completionOptions.reasoningEffort` | `reasoning_efforts` | 去重保序的非空字符串数组；畸形值丢弃并记 detail |
+| `completionOptions.defaultReasoningEffort` | `default_reasoning_effort` | 须在档位数组内；数组为空不写 |
 | `capabilities.uploadImage` | `vision` | 模型配置的 Vision 开关 |
 | `requestOptions.verifySsl` | `verify_ssl` | httpx 的 `verify`；样例取 `false` 便于观测 |
 | `provider` / `api_style` | 写死 | 下发模型统一走 OpenRouter 兼容链路 |

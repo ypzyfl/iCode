@@ -9,6 +9,11 @@ on:
         description: 'Release ref to validate; empty uses the triggering ref'
         type: string
         default: ''
+      # AIxCoding CD macOS: declare an opt-in for larger test runners.
+      use_large_macos:
+        description: 'Use larger macOS runners for CD tests'
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ inputs.build_ref || github.ref }}-${{ github.workflow }}
@@ -110,7 +115,8 @@ jobs:
 
   test_macos:
     name: Unix shard (${{ matrix.label }})
-    runs-on: macos-latest
+    # AIxCoding CD macOS: select TUI runners for both shards.
+    runs-on: ${{ inputs.use_large_macos == true && 'macos-15-xlarge' || 'macos-latest' }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -216,7 +222,8 @@ jobs:
     needs: build
     if: ${{ !cancelled() }}
     name: Unix shard (${{ matrix.label }})
-    runs-on: macos-latest
+    # AIxCoding CD macOS: select core runner using the same policy as TUI.
+    runs-on: ${{ inputs.use_large_macos == true && 'macos-15-xlarge' || 'macos-latest' }}
     timeout-minutes: 40
     strategy:
       matrix:

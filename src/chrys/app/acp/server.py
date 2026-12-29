@@ -41,6 +41,9 @@ from chrys.app.acp.session_manager import AcpSessionError, AcpSessionManager, Ma
 
 # AIxCoding queue-progress: ACP notification (the dedupe lives in the customization package)
 from chrys.app.aixcoding.acp.queue_notify import confirm_queue_status, queue_status_payload, reset_queue_session
+
+# AIxCoding acp: model reasoning passthrough (src/chrys/app/aixcoding/acp/reasoning)
+from chrys.app.aixcoding.acp.reasoning import apply_model_reasoning, model_info_meta
 from chrys.app.workspace_commands import (
     COMMAND_UNAVAILABLE_RUNNING,
     WORKSPACE,
@@ -174,6 +177,8 @@ ACP_EXTENSION_METHODS: tuple[str, ...] = (
     "mcp/test",
     "mcp/list",
     "skills/list",
+    # AIxCoding acp: model reasoning passthrough (src/chrys/app/aixcoding/acp/reasoning)
+    "session/set_model_reasoning",
 )
 
 ACP_EXTENSION_NOTIFICATIONS: tuple[str, ...] = (
@@ -1271,6 +1276,18 @@ class ChrysAcpServer:
                 await self._send_warning(session_id, warning)
             await self._send_runtime_update(session_id)
             return {"sessionId": session_id, **result}
+        # AIxCoding acp: model reasoning passthrough (src/chrys/app/aixcoding/acp/reasoning)
+        if method == "session/set_model_reasoning":
+            session_id = _string_param(params, "sessionId") or _string_param(params, "session_id")
+            result = await apply_model_reasoning(
+                self._manager,
+                session_id,
+                model_id=_optional_string_param(params, "modelId"),
+                think=_bool_param(params, "think", default=True),
+                reasoning_effort=_optional_string_param(params, "reasoningEffort"),
+            )
+            await self._send_runtime_update(session_id)
+            return result
         if method == "session/set_workspace":
             session_id = _string_param(params, "sessionId") or _string_param(params, "session_id")
             primary_cwd = _string_param(params, "primaryCwd") or _string_param(params, "primary_cwd")
@@ -1977,6 +1994,8 @@ class ChrysAcpServer:
                     modelId=str(profile["id"]),
                     name=str(profile.get("name") or profile["id"]),
                     description=_model_info_description(profile),
+                    # AIxCoding acp: model reasoning passthrough meta (src/chrys/app/aixcoding/acp/reasoning)
+                    field_meta=model_info_meta(str(profile["id"])),
                 )
                 for profile in self._manager.list_model_profiles()
             ],
