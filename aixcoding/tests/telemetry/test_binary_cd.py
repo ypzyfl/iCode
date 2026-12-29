@@ -149,10 +149,25 @@ def test_workflow_dispatch_inputs_use_single_platform_choice():
     assert len(inputs) <= 10, f"GitHub Actions allows at most 10 workflow_dispatch inputs, got {len(inputs)}"
     assert "adapter_manifest_sha256" not in inputs
     assert "adapter_release" in inputs
+    assert inputs["skip_ci"]["type"] == "boolean"
+    assert inputs["skip_ci"]["default"] == "false"
     spec = inputs["platform"]
     assert spec["type"] == "choice"
     assert spec["default"] == "all"
     assert spec["options"] == _PLATFORM_CHOICE_OPTIONS
+
+
+def test_skip_ci_downstream_jobs_declare_explicit_conditions():
+    data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    jobs = data["jobs"]
+    for job_name in (
+        "build-wheel",
+        "compute-matrix",
+        "build-binaries",
+        "collect-telemetry-assets",
+    ):
+        condition = jobs[job_name].get("if", "")
+        assert "!cancelled()" in condition, f"{job_name} must declare an explicit !cancelled() condition for skip_ci"
 
 
 @pytest.mark.parametrize(
@@ -275,10 +290,21 @@ def test_workflow_stays_aligned_with_upstream_cd_and_ci_contracts():
     upstream_cd = yaml.load((workflows_dir / "cd.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     upstream_ci = yaml.load((workflows_dir / "ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
-    # Reusable CI call must only pass inputs declared by ci.yml.
+    # Reusable CI call must only pass inputs declared by ci.yml and obey the ADR
+    # restricting use_large_macos to main cd.yml.
     allowed_ci_inputs = set(upstream_ci["on"]["workflow_call"]["inputs"])
-    passed_ci_inputs = set(telemetry_cd["jobs"]["ci"].get("with", {}))
-    assert passed_ci_inputs <= allowed_ci_inputs
+    ci_with = telemetry_cd["jobs"]["ci"].get("with", {})
+    assert set(ci_with) <= allowed_ci_inputs
+    assert "use_large_macos" not in ci_with
+
+    # macOS release runners and Windows ARM64 vcpkg pin must match cd.yml.
+    filter_run = next(s["run"] for s in telemetry_cd["jobs"]["compute-matrix"]["steps"] if s.get("id") == "filter")
+    assert '"key":"macos-aarch64","target":"aarch64-apple-darwin","os":"macos-15-xlarge"' in filter_run
+    assert '"key":"macos-x86_64","target":"x86_64-apple-darwin","os":"macos-15-large"' in filter_run
+    assert (
+        telemetry_cd["jobs"]["build-binaries"]["env"]["WINDOWS_ARM_VCPKG_COMMIT"]
+        == upstream_cd["jobs"]["build-binaries"]["env"]["WINDOWS_ARM_VCPKG_COMMIT"]
+    )
 
     # setup-uv version must match cd.yml across all jobs.
     def _uv_versions(doc: dict) -> set[str]:
