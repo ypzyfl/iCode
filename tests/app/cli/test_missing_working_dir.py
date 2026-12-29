@@ -44,6 +44,15 @@ def _pin_locale_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CHRYS_LOCALE", "en")
 
 
+@pytest.fixture(autouse=True)
+def _isolate_headless_command_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    # AIxCoding headless-mode-ban: isolate the startup guards so these tests can still drive the CLI run route
+    from chrys.app.aixcoding import startup
+
+    monkeypatch.setattr(startup, "_PREFLIGHT_HANDLERS", ())
+    monkeypatch.setattr(startup, "enforce_command_guard", lambda _argv: None)
+
+
 def _enter_deleted_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Make the process cwd a directory that no longer exists, as a shell keeps it after ``rm -r``.
 

@@ -8,7 +8,7 @@
 - 责任人：施利利
 - 状态：已确认
 - 确认日期：2026-12-29
-- 确认意见：同意新增的 R3 项、workflow -- run 拦截规则及沙箱前接线改为通用预检钩子
+- 确认意见：同意新增的 R3 项、workflow -- run 拦截规则、沙箱前接线改为通用预检钩子，及 4 个上游 guard 回归测试文件加隔离夹具的 R2 项
 
 ## 方案概述
 
@@ -91,7 +91,7 @@ icode …（任意调用）
 | 在 `run.py`/`workflow.py`/`rsi.py` 内部各自拦截 | 直接调用模块也会被禁 | 3 个上游文件，拦截发生在参数解析/入口之后；上方面积大 | 3 文件 | 否 |
 | 扩大禁用范围（连同 workflow list/validate、rsi start 等） | 口径更“彻底” | 误伤管理与调试能力，与责任人确认的范围冲突 | 同方案 A | 否（已确认保留） |
 
-R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcoding/startup/command_guard.py`；上游产品侧仅 `src/chrys/app/cli/app.py::main()` 新增 1 处通用预检钩子接线（+4 行含 marker，无业务判断逻辑、不出现具体政策名）；另有 2 处上游工具/测试适配（`tests/app/cli/test_app.py`、`scripts/check_wheel.py`），均列入 R2 表并带 marker。
+R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcoding/startup/command_guard.py`；上游产品侧仅 `src/chrys/app/cli/app.py::main()` 新增 1 处通用预检钩子接线（+4 行含 marker，无业务判断逻辑、不出现具体政策名）；另有 6 处上游测试/工具适配（`tests/app/cli/test_app.py`、4 个 guard 回归测试文件的隔离夹具、`scripts/check_wheel.py`），均列入 R2 表并带 marker。
 
 ## 上游改动清单（R2）
 
@@ -101,6 +101,10 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 |---|---|---|---|
 | `src/chrys/app/cli/app.py` | `main()` 在 `argv = _enable_sandbox(sys.argv[1:])` 之前导入并调用通用预检钩子 `chrys.app.aixcoding.startup.aixcoding_preflight(sys.argv[1:])`；被禁命令在沙箱初始化之前以 `SystemExit(2)` 退出，不启动 broker；`_TASKS` 与其它启动顺序不变 | 4 行（2 行代码 + 1 行空行 + 1 行 marker） | 调用块上一行加单行英文 marker `# AIxCoding customizations: generic pre-sandbox startup hook (checks live in chrys.app.aixcoding.startup)` |
 | `tests/app/cli/test_app.py` | `test_chrys_run_dispatches_to_run_subcommand`：`cli_app.main()` 在 `["chrys","run",...]` 下被守卫拒绝，旧断言（返回 fake run_main 的 7）不再成立；改为断言被拒（`SystemExit` 退出码 2、未调用 `run_module.main`、stderr 含禁用提示）。其余 `rsi list`、ACP、serve、TUI、help 用例保留不动（均已实测/确认与改造兼容）。 | ~10 行（净改 1 个测试函数） | 改动处上一行加单行英文 marker `# AIxCoding headless-mode-ban: run is disabled by startup command guard (src/chrys/app/aixcoding/startup)` |
+| `tests/app/cli/test_missing_working_dir.py` | 新增 autouse 夹具 `_isolate_headless_command_guard`：局部隔离两处守卫（`startup._PREFLIGHT_HANDLERS = ()` 与 `startup.enforce_command_guard` 置空），让 `test_dispatch_from_deleted_directory_with_trusted_workdir_config` 等通过 `cli_app.main()` 驱动 `run` 路由的测试保留原有业务断言（PR #200 第五轮评审 blocker-4 回归） | +9 行（1 个夹具） | 夹具上一行加 marker `# AIxCoding headless-mode-ban: isolate the startup guards so these tests can still drive the CLI run route` |
+| `tests/app/cli/test_guard_storage_startup.py` | 同上夹具；隔离后 `test_real_bootstrap_and_engine_restore_custom_storage` 5 个参数化用例恢复通过 | +9 行 | 同上 marker |
+| `tests/app/cli/test_guard_review.py` | 同上夹具；隔离后 `test_restored_workdir_unavailable_guard_warns_before_dispatch`、`test_real_headless_restore_keeps_saved_directory_policy` 恢复通过 | +9 行 | 同上 marker |
+| `tests/app/cli/test_guard_restore_workspace.py` | 同上夹具；隔离后 `test_restored_workspace_roots_agree` 16 个参数化用例恢复通过 | +9 行 | 同上 marker |
 | `scripts/check_wheel.py` | `HELP_COMMANDS` 移除 `("run",)`；在 `check_install` 内接入仓库根 `sys.path` 并调用 fork 侧 `aixcoding/tools/check_wheel_guard.py::probe_disabled_headless`（复用现有 `run()`，由 helper 把非 0 退出当作待校验结果）探测禁用契约：退出码 2、stdout 为空、stderr 含禁用提示；该定制模块在 `aixcoding/tools/`，stdlib-only。其余命令的 help 检查不变。原因：守卫拒绝 `run --help`，原 wheel 检查执行到该命令必然失败（PR #200 评审 blocker-2）。 | ~8 行 | `HELP_COMMANDS` 上一行与 `check_install` 调用块上一行各加 `# AIxCoding headless-mode-ban: ...` marker（共 2 处） |
 
 若责任人不同意改动上游测试，替代路径是把该断言改为测试允许命令/删除该用例（同样属于上游测试改动的其他形态）；不存在保持旧断言同时实现禁用的不改测试方案。
@@ -120,13 +124,17 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 
 上游定制挂接 C004 仍在 `src/chrys/app/cli/app.py::main()`（`AIxCoding customizations: startup hooks on every icode invocation`，登记于 `batches/auth-logging/design.md`），本次在其之前新增 1 处通用预检钩子接线（不按功能命名，后续沙箱前检查追加到 `_PREFLIGHT_HANDLERS` 即可，不再改上游）；本批次对 `src/chrys/app/aixcoding/startup/__init__.py` 的修改与 `command_guard.py` 均在定制包内。
 
-上游 marker 三处，均为 R2 表批准的适配（产品入口 `src/chrys/app/cli/app.py`、测试 `tests/app/cli/test_app.py` 与打包检查脚本 `scripts/check_wheel.py`）：
+上游 marker 共八处、分布于七个文件，均为 R2 表批准的适配（产品入口 `src/chrys/app/cli/app.py`、测试 `tests/app/cli/test_app.py` 与 4 个 guard 回归测试文件、打包检查脚本 `scripts/check_wheel.py`）：
 
 | id | 落点 | marker 锚 | 预期计数 | anchor | risk | removal_condition |
 |---|---|---|---|---|---|---|
 | headless-mode-ban:pre-sandbox-preflight | src/chrys/app/cli/app.py | AIxCoding customizations: generic pre-sandbox startup hook | 1 | `src/chrys/app/cli/app.py::main()`（`_enable_sandbox` 之前调用通用预检钩子 `aixcoding_preflight`） | 中（上游产品入口，合并 0.41.x 时需保留该行） | 〔上游并入同类钩子 / 启动顺序可承载定制〕上游提供通用预检挂接点或 `_enable_sandbox` 不再位于 `main()` 开头时移除 |
 | headless-mode-ban:test-app-run-guard | tests/app/cli/test_app.py | AIxCoding headless-mode-ban: run is disabled by startup command guard | 1 | `tests/app/cli/test_app.py::test_chrys_run_dispatches_to_run_subcommand`（`run` 分发断言） | 低（单条测试断言适配，冲突面单函数级） | 〔政策变更〕无头模式禁用政策被推翻（命令守卫整体退役）时移除 |
 | headless-mode-ban:check-wheel-guard | scripts/check_wheel.py | AIxCoding headless-mode-ban: | 2 | `scripts/check_wheel.py`（`HELP_COMMANDS` 移除 `run`；`check_install` 内接入 `sys.path` 并调用；探测逻辑在 `aixcoding/tools/check_wheel_guard.py`） | 中（三平台 wheel 检查） | 〔政策变更〕无头模式禁用政策被推翻（命令守卫整体退役）时移除 |
+| headless-mode-ban:test-guard-isolation-missing-working-dir | tests/app/cli/test_missing_working_dir.py | AIxCoding headless-mode-ban: isolate the startup guards | 1 | 模块级 autouse 夹具 `_isolate_headless_command_guard` | 低（单夹具，冲突面夹具级） | 〔政策变更〕守卫退役，或上游为 CLI 测试提供隔离入口时移除 |
+| headless-mode-ban:test-guard-isolation-storage-startup | tests/app/cli/test_guard_storage_startup.py | AIxCoding headless-mode-ban: isolate the startup guards | 1 | 模块级 autouse 夹具 `_isolate_headless_command_guard` | 低（单夹具，冲突面夹具级） | 〔政策变更〕守卫退役，或上游为 CLI 测试提供隔离入口时移除 |
+| headless-mode-ban:test-guard-isolation-review | tests/app/cli/test_guard_review.py | AIxCoding headless-mode-ban: isolate the startup guards | 1 | 模块级 autouse 夹具 `_isolate_headless_command_guard` | 低（单夹具，冲突面夹具级） | 〔政策变更〕守卫退役，或上游为 CLI 测试提供隔离入口时移除 |
+| headless-mode-ban:test-guard-isolation-restore-workspace | tests/app/cli/test_guard_restore_workspace.py | AIxCoding headless-mode-ban: isolate the startup guards | 1 | 模块级 autouse 夹具 `_isolate_headless_command_guard` | 低（单夹具，冲突面夹具级） | 〔政策变更〕守卫退役，或上游为 CLI 测试提供隔离入口时移除 |
 
 ## 风险与最坏情况
 

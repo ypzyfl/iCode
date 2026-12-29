@@ -3,7 +3,7 @@
 - 责任人：施利利
 - 状态：已确认
 - 确认日期：2026-12-29
-- 确认意见：
+- 确认意见：同意（含 ruff 格式化补充的空行）
 
 > 本文为决策时点快照；现行规则以 `DEVELOPMENT.md`（R1/R2/R4/R9/R10/R13）与 `DIRECTORY.md` §3 为准。
 >
@@ -28,6 +28,7 @@ r3 把命令守卫前移到 `_enable_sandbox()` 之前，解决了沙箱初始�
 
   ```python
   _PREFLIGHT_HANDLERS: tuple[Callable[[Sequence[str]], None], ...] = (enforce_command_guard,)
+
 
   def aixcoding_preflight(argv: Sequence[str]) -> None:
       for handler in _PREFLIGHT_HANDLERS:

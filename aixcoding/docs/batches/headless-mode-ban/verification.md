@@ -128,4 +128,21 @@ aixcoding-cli workflow list                                     → exit=0, 放�
 - `check_docs.py`、`gen_customizations.py --strict`（186 登记行 / 274 marker / 0 warning）、`check_r2_diff.py --base HEAD`：全部 OK；
 - `scripts/chrys_test.py --smart --paths <本次改动>`：`819 passed, 4 skipped, 58 failed`；`aixcoding/tests -m "not integration and not gc_calibration"`：`2065 passed, 49 skipped, 7 failed`。
 
-上述失败经 `git archive HEAD src/chrys` 对照组逐类复现确认为既有环境问题，非方案 A 回归：① 本机 macOS Seatbelt 不可用导致沙箱相关测试 `exit=78`；② 上游部分测试真实调用 `icode run`，与既有 headless-mode-ban 政策冲突（`exit=2`）；③ 本机缺 `sha256sum` 导致 `test_binary_cd` 资源包测试失败，以及 caseless volume 路径测试差异。另：本机 WorkBuddy 运行时的 `sitecustomize.py` 替换 `shutil.rmtree` 会导致 `tests/service/state/test_session_migration.py` 收集错误，跑测试时需清空 `PYTHONPATH`。
+上述失败经 `git archive HEAD src/chrys` 对照组逐类复现分类：① 本机 macOS Seatbelt 不可用导致沙箱相关测试 `exit=78`（既有环境问题）；③ 本机缺 `sha256sum` 导致 `test_binary_cd` 资源包测试失败，以及 caseless volume 路径测试差异（既有环境问题）。另：本机 WorkBuddy 运行时的 `sitecustomize.py` 替换 `shutil.rmtree` 会导致 `tests/service/state/test_session_migration.py` 收集错误，跑测试时需清空 `PYTHONPATH`。
+
+> **更正（2026-12-29）**：上文第 ② 项「上游部分测试真实调用 `icode run`，与既有 headless-mode-ban 政策冲突（`exit=2`）」被当时误归为既有环境问题，实际是本批次的回归。经 PR #200 第五轮评审指出后，已在 4 个上游测试文件加隔离夹具修复，见下一节。
+
+## PR #200 第五轮评审整改（2026-12-29）
+
+1. **Blocker-4 上游回归**：`_enable_sandbox()` / `aixcoding_startup()` 之前的入口守卫使 4 个上游 CLI 测试文件的 `run` 路由用例在 `command_guard.enforce_command_guard` 处 `SystemExit(2)`。在 `tests/app/cli/test_missing_working_dir.py`、`test_guard_storage_startup.py`、`test_guard_review.py`、`test_guard_restore_workspace.py` 各加一个模块级 autouse 夹具 `_isolate_headless_command_guard`，局部隔离两处守卫（`startup._PREFLIGHT_HANDLERS = ()`、`startup.enforce_command_guard` 置空），原有业务断言不变，未 skip、未改为断言退出码 2；每处带 R3 marker 并登记 R2。
+2. **Finding-5 格式**：`ruff format` 修正 `ADR-headless-mode-ban--startup-command-gate-r4.md` 内嵌 Python 示例（`_PREFLIGHT_HANDLERS` 与函数定义间补空行）；`ruff format --check` 对该文件通过。
+3. **A/B 对照**（本机 macOS，清空 `PYTHONPATH`，基线副本用 `git archive f1225aa02 src tests pyproject.toml` 解到 `/tmp`，并补入已编译的 `zh-Hans/LC_MESSAGES/chrys.mo`，否则中文用例因缺翻译产物失败）：
+
+   | 版本 | 四个测试文件结果 |
+   |---|---|
+   | 基线 `f1225aa02` | `156 passed` |
+   | 当前分支（含整改） | `156 passed` |
+
+   整改前当前分支为 `129 passed, 27 failed`（16 个 `test_guard_restore_workspace.py`、5 个 `test_guard_storage_startup.py`、4 个 `test_missing_working_dir.py`、2 个 `test_guard_review.py`；与评审在 Windows 上看到的 21 项失败同源，差异来自平台跳过）。
+4. 复跑门禁：`gen_customizations.py --strict`（190 行 / 278 marker）、`check_r3_markers.py --base f1225aa02`（7 个上游文件 7 处 marker）、`check_docs.py --closure`、ruff 检查与格式检查均通过；`aixcoding/tests/headless_mode` 与 `tests/app/cli/test_app.py` 147 passed。
+

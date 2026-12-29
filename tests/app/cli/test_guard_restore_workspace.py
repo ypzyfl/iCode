@@ -19,6 +19,15 @@ from tests.app.cli.test_guard_review import _SESSION, _saved_session, _user_sett
 from tests.support.workspace_engine import mock_headless_workspace_restore
 
 
+@pytest.fixture(autouse=True)
+def _isolate_headless_command_guard(monkeypatch):
+    # AIxCoding headless-mode-ban: isolate the startup guards so these tests can still drive the CLI run route
+    from chrys.app.aixcoding import startup
+
+    monkeypatch.setattr(startup, "_PREFLIGHT_HANDLERS", ())
+    monkeypatch.setattr(startup, "enforce_command_guard", lambda _argv: None)
+
+
 @pytest.mark.parametrize("short_selector", [False, True], ids=["full-id", "short-id"])
 @pytest.mark.parametrize(
     "selection", ["omitted", "same", "relative", "dot", "different", "workspace", "symlink", "missing-reference"]

@@ -33,6 +33,15 @@ def _owned_stdio_environment(monkeypatch):
     monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
 
 
+@pytest.fixture(autouse=True)
+def _isolate_headless_command_guard(monkeypatch):
+    # AIxCoding headless-mode-ban: isolate the startup guards so these tests can still drive the CLI run route
+    from chrys.app.aixcoding import startup
+
+    monkeypatch.setattr(startup, "_PREFLIGHT_HANDLERS", ())
+    monkeypatch.setattr(startup, "enforce_command_guard", lambda _argv: None)
+
+
 def _configured_session(monkeypatch, tmp_path, source):
     # The common fixture exports this variable; retaining it hides the user-file bug.
     monkeypatch.delenv(SESSION_ROOT_DIR_ENV_VAR)
