@@ -24,7 +24,7 @@ Each option corresponds to a kind of built-in tool. Enable the kinds the agent n
 | Shell | Execute terminal commands in a subprocess | Enable when the agent needs to run builds, tests, or other commands |
 | Ask User | Request additional information or ask the user to make a choice during a task | Suitable for TUI sessions |
 | Document Converter (PDF, Office) | Convert PDF, DOCX, PPTX, XLSX, and XLS files to Markdown; if the current model supports image input and the agent has "Filesystem Read" enabled, images can also be extracted from PDF, DOCX, and PPTX files for the agent to view; XLSX and XLS conversion includes only text and tables, and text struck through in an XLSX file is kept and marked as struck through (`~~text~~`) | Enable when the agent needs to read these document formats |
-| Todo List | Track tasks with multiple steps using a live checklist | Suitable for tasks with many steps that need visible progress tracking |
+| Todo List | Track tasks with multiple steps using a live checklist | Suitable for tasks with many steps that need visible progress tracking, on main agents only |
 
 Check the kinds to enable, uncheck those you do not need, then click "Save".
 

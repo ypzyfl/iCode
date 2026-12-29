@@ -51,10 +51,10 @@ HTTP redirects must keep the request method and stay on the same origin (scheme,
 
 1. Set "Transport" to `STDIO`.
 2. In "Command", enter the program name or path used to start the server, along with any required arguments. The TUI splits this line and saves it into the `command` and `args` fields in the agent YAML. When editing YAML by hand, put the executable in `command` and each argument in `args` as a separate item. On Windows, if `command` is `python` or `python3`, AIxCoding-CLI skips the placeholder that only offers Python from the Microsoft Store and runs the next program of that name on `PATH`. python.org's traditional installer adds no `python3`, and puts `python` on `PATH` only if you choose that when installing: otherwise write the full path of its `python.exe`.
-3. Leave "Working Directory" blank to start the server in the [current session's working directory](../daily-use/workspaces.md). If the server needs to start in another folder to find its scripts or configuration, enter that folder here (`cwd` in the agent YAML).
+3. Leave "Working Directory" blank to start the server in the [current session's working directory](../daily-use/workspaces.md) (the primary folder in a named workspace). If the server needs to start in another folder to find its scripts or configuration, enter that folder here (`cwd` in the agent YAML).
 4. Add any environment variables the process needs. Enter values directly or use `{{ENV_VAR}}` to reference environment variables set before starting AIxCoding-CLI.
 
-An STDIO connection starts the specified program on the local machine. If the startup command downloads or runs third-party packages or scripts, confirm that their sources are trustworthy and review the relevant content first.
+An STDIO connection starts the specified program on the local machine. If the startup command downloads or runs third-party packages or scripts, confirm that their sources are trustworthy and review the relevant content first. The process also inherits most of the environment AIxCoding-CLI was started with (such as `PATH`, proxy settings, and terminal tokens). If a server should not see a credential, start AIxCoding-CLI without that variable set.
 
 #### Choose a working directory
 
@@ -112,7 +112,7 @@ For example:
 ## 3. Test and save
 
 1. **Enable or disable the server**: To enable an MCP server, keep "Enabled" checked at the bottom left of its configuration card. To keep the configuration but temporarily disable the server, uncheck it. A disabled server does not provide tools, prompt templates, or usage instructions to the agent.
-2. **Test the server connection**: Click "Test" at the bottom right of the server configuration card. AIxCoding-CLI attempts to connect and displays the server's identity, advertised capabilities, and usage instructions in a connection report, along with the tools and prompt templates available under the current configuration.
+2. **Test the server connection**: Click "Test" at the bottom right of the server configuration card. AIxCoding-CLI attempts to connect and displays the server's identity, advertised capabilities, and usage instructions in a connection report, along with the tools and prompt templates available under the current configuration (and the resolved working directory for STDIO servers).
 3. **Save the configuration**: Click "Save". If you are editing the agent used by the current session, the saved MCP configuration applies to subsequent requests.
 
 If the test fails:

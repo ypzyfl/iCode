@@ -300,7 +300,7 @@ Regular AIxCoding-CLI agent nodes support profile settings as follows (✓ suppo
 | --- | :---: | --- |
 | `instructions` | ✓ | Uses the profile's instructions, with the `instructions_suffix` argument to `agent()` appended |
 | `model` | ✓ | Participates in model selection |
-| `tools.builtins` | ✓ | Loads built-in tools; CLI runs do not provide the user-question tool |
+| `tools.builtins` | ✓ | Loads built-in tools; CLI runs do not provide the user-question tool, and `todo_write` is unavailable |
 | `tools.shell_filter` | ✓ | Applies Shell command filtering configuration |
 | `tools.mcp` | ✓ | Loads MCP tools and applies allowed-tool scope, progressive disclosure, and result limits |
 | `approval` | ✓ | Uses the same [tool approval rules](../guides/configuration/approval.md) as Chat mode |
@@ -924,7 +924,7 @@ JSON mode suppresses node states, `ctx.emit()` progress, and loop iteration mess
 | `reason` | String: outcome reason code, or an empty string if none |
 | `node_id` | String: relevant failed node, or an empty string if none |
 | `error` | String: error description, or an empty string if none |
-| `duration` | Number: elapsed seconds measured by the CLI, including preparation |
+| `duration` | Number: elapsed seconds |
 | `diagnostics` | Object or `null`: run diagnostics; may be `null` if unavailable |
 | `outputs` | Array of objects: final outputs in output declaration order, or an empty array if none |
 

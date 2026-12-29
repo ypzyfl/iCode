@@ -37,7 +37,7 @@ A workspace groups a primary folder and optional reference folders. A session ca
 
 1. Click the workspace label in the bottom status bar to open the picker. From the keyboard, type `/workspace switch`, press Esc if suggestions are open, then press Enter.
 2. Choose **New workspace…**, enter a name, and select the primary folder. Use **Add folder…** to include reference folders.
-3. Click **Create**. AIxCoding-CLI saves the workspace. If the conversation has messages, the confirmation shows how moving will affect the conversation and working directory. You can move the conversation, start a new session in the workspace, or cancel the switch.
+3. Click **Create**. AIxCoding-CLI saves the workspace. If the conversation has messages or saved `/btw` answers, the confirmation shows how moving will affect the conversation and working directory. You can move the conversation, start a new session in the workspace, or cancel the switch.
 
 After you select a folder, you return to the workspace form. AIxCoding-CLI checks the selection before you can save. You can cancel the form while this check is in progress. AIxCoding-CLI adds a reference folder only if it is available and neither matches, contains, nor is contained by the primary folder or another reference folder. When you create or save a workspace, AIxCoding-CLI checks for a duplicate name or an identical set of folders. If it finds a duplicate, the form keeps your draft so you can change the name or folders.
 

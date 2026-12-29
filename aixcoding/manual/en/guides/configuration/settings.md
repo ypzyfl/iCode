@@ -23,8 +23,8 @@ You can also open a tab directly with `/settings <tab>`:
 | General | `general` | Appearance and input |
 | Models & Agents | `models` | Default agent and model roles |
 | Safety | `safety` | Approval and working directory trust |
-| Sessions | `sessions` | Session titles, storage, and rollback snapshots |
-| Tools | `tools` | Images, agent questions, and workspace notices |
+| Sessions | `sessions` | Session titles, storage, rollback snapshots, and backup cleanup |
+| Tools | `tools` | Images, agent questions, and file change notices |
 | Notifications | `notifications` | Notification toggles and events |
 
 For example, enter `/settings safety` to open the **Safety** tab directly.
@@ -59,7 +59,7 @@ The "Takes effect" column in the following tables describes each setting's usual
 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
-| Full-color images | Enabled by default (`ui.chat.image_graphics`). In Ghostty, kitty and iTerm2 3.7.5 or later, images in the conversation, such as attached screenshots and images that tools return, are shown in full color at the terminal's own resolution; in WezTerm, VS Code and Windows Terminal 1.22 or later, at 10 by 20 pixels to a character cell. VS Code shows them only with `terminal.integrated.enableImages` on and GPU acceleration (`terminal.integrated.gpuAcceleration`) not turned off. Over SSH, Ghostty, kitty and iTerm2 show them in full color too when `COLORTERM=truecolor` is set on the remote host, for example in its shell profile. To tell which terminal it runs in, AIxCoding-CLI asks the terminal as it starts; a terminal that never answers delays the start by up to a second and a half. In other terminals, inside tmux, screen or Zellij, or with this setting off, images are drawn with colored blocks, two pixels to a character cell. In WezTerm, VS Code and Windows Terminal, an image shows as colored blocks while the conversation scrolls and sharpens once it stops. If images still show as blocks in Windows Terminal, start AIxCoding-CLI from a Windows Terminal tab rather than from a console window that Windows opened in Windows Terminal. | After restart |
+| Full-color images | Enabled by default (`ui.chat.image_graphics`). In Ghostty, kitty and iTerm2 3.7.5 or later, images in the conversation, such as attached screenshots and images that tools return, are shown in full color at the terminal's own resolution; in WezTerm, VS Code and Windows Terminal 1.22 or later, at 10 by 20 pixels to a character cell. VS Code shows them only with `terminal.integrated.enableImages` on and GPU acceleration (`terminal.integrated.gpuAcceleration`) not turned off. Over SSH, Ghostty, kitty and iTerm2 show them in full color too when `COLORTERM=truecolor` is set on the remote host, for example in its shell profile. To tell which terminal it runs in, AIxCoding-CLI asks the terminal as it starts; a terminal that never answers delays the start by up to a second and a half. In other terminals, inside screen or Zellij, or with this setting off, images are drawn with colored blocks, two pixels to a character cell. In WezTerm, VS Code and Windows Terminal, an image shows as colored blocks while the conversation scrolls and sharpens once it stops. If images still show as blocks in Windows Terminal, start AIxCoding-CLI from a Windows Terminal tab rather than from a console window that Windows opened in Windows Terminal. | After restart |
 
 #### Input
 
@@ -93,6 +93,7 @@ This tab selects existing agent or model profiles; it does not edit them. For th
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
 | Default approval mode | Sets the default approval mode for the next AIxCoding-CLI launch; it does not affect the current session. Only `manual` and `auto` are offered; `/approval bypass` switches the current session to bypass and saves it as the default for the next launch. For switching the current session's mode and the differences between modes, see [Configure approval modes](./approval.md). | Saved immediately; applies at the next launch |
+| Allow file edits in Git repositories | On by default; turn off to route file edits inside Git repositories through your current approval mode. | Immediately |
 | Automatic review strategy | **Direct review** (default) lets the model judge the action as a whole. **Individual risk checks** ask you to confirm detected risks such as file deletion or code publication. Used only in automatic mode. See [Choose how automatic review works](./approval.md#3-choose-how-automatic-review-works). | After closing Settings |
 | Human approval timeout (seconds) | Defaults to `0` (no timeout); positive values set a deadline in seconds. Negative values are adjusted to `0`. Applies to TUI human approvals; a timeout rejects the call. | After restarting AIxCoding-CLI |
 | Show the approval dialog only when Auto-Review flags a call | On by default. In automatic mode, no dialog opens while the approval judge model evaluates a call, and calls it judges safe run without one; the dialog opens only for flagged calls or when evaluation fails. When disabled, the dialog opens at once and shows **Evaluating**, so you can decide before evaluation finishes. Requests already waiting keep the behavior they started with. See [Handle approval requests in the TUI](./approval.md#4-handle-approval-requests-in-the-tui). | Immediately |
@@ -107,7 +108,7 @@ If AIxCoding-CLI cannot save a backup during upgrade, it leaves the older trust 
 | --- | --- | --- |
 | Load working directory settings | Reads `.chrys/settings.yaml` in the current working directory and applies supported settings such as request retries, automatic session titles, and working directory notices. See [Working-directory settings](../../reference/settings.md#5-working-directory-settings) for allowed keys and override restrictions. | On close |
 | Load working directory hooks | Controls whether AIxCoding-CLI loads hooks from `.chrys/hooks` in the current working directory; it does not affect user-level hooks. | On close |
-| Load working directory skills | Controls whether AIxCoding-CLI loads skills from `.agents/skills` in the current working directory; it does not affect your own skills directories. See [Install and use skills](../extensions/skills.md). | On close |
+| Load working directory skills | Controls whether AIxCoding-CLI loads skills from `.agents/skills` in the working directory and workspace reference folders (requires the agent's matching option to be on); it does not affect your own skills directories. See [Install and use skills](../extensions/skills.md). | On close |
 
 ### Sessions
 
@@ -129,6 +130,14 @@ If AIxCoding-CLI cannot save a backup during upgrade, it leaves the older trust 
 | --- | --- | --- |
 | Rollback snapshots to keep | Sets the maximum number of rollback snapshots kept per session. AIxCoding-CLI creates a snapshot before it starts processing each newly submitted prompt; older snapshots are deleted automatically when the limit is exceeded. Snapshots are stored in the session folder's `snapshots` subdirectory. Keeping more snapshots lets `/rollback` return to more earlier session states, but uses more disk space. | On close |
 
+#### File backups
+
+| Setting | Effect and notes | Takes effect |
+| --- | --- | --- |
+| Cleanup after (days) | When set to a positive number of days (default `0` = off), deletes `mutations/` file-change backups for sessions idle longer than that period on startup. Conversation history and `/rollback` snapshots are preserved; only file restoration and diff content previews for those old sessions are removed permanently. | After restart |
+
+Enabling cleanup, shortening retention, or changing the directory while enabled prompts for confirmation.
+
 ### Tools
 
 #### Images
@@ -144,11 +153,11 @@ If AIxCoding-CLI cannot save a backup during upgrade, it leaves the older trust 
 | Show questions in the chat | When enabled, the agent's questions appear directly in the conversation. When disabled, they appear in a popup. | On close |
 | Ask-user timeout (seconds) | Sets how long AIxCoding-CLI waits for an answer. When left blank, it uses the default value shown in the TUI. If no answer arrives before the timeout, AIxCoding-CLI returns a timeout result to the agent. Set to `0` to wait until an answer arrives or the task is interrupted. | On close |
 
-#### Workspace notice
+#### File changes
 
 | Setting | Effect and notes | Takes effect |
 | --- | --- | --- |
-| Workspace change notices | When processing a newly submitted prompt, AIxCoding-CLI gives the agent a summary of working directory file changes since the previous prompt was submitted. This includes changes made by the current session's agent and its sub-agents, as well as changes made manually, by other programs, or by other AIxCoding-CLI sessions. | On close |
+| File change notices | When processing a newly submitted prompt, AIxCoding-CLI gives the agent a summary of working directory file changes since the previous prompt was submitted. This includes changes made by the current session's agent and its sub-agents, as well as changes made manually, by other programs, or by other AIxCoding-CLI sessions. | On close |
 
 ### Notifications
 

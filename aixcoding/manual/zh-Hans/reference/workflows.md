@@ -297,7 +297,7 @@ agent(
 | --- | :---: | --- |
 | `instructions` | ✓ | 使用配置中的指令，并在末尾追加传给 `agent()` 的 `instructions_suffix` 参数内容 |
 | `model` | ✓ | 参与模型选择 |
-| `tools.builtins` | ✓ | 加载内置工具；CLI 运行不提供“询问用户”工具 |
+| `tools.builtins` | ✓ | 加载内置工具；CLI 运行不提供“询问用户”工具，不支持待办跟踪（`todo_write`） |
 | `tools.shell_filter` | ✓ | 应用 Shell 命令过滤配置 |
 | `tools.mcp` | ✓ | 加载 MCP 工具，应用允许工具范围、渐进披露和结果限制 |
 | `approval` | ✓ | 与聊天模式使用相同的工具审批规则 |
@@ -921,7 +921,7 @@ JSON 模式不向 stderr 输出节点状态、`ctx.emit()` 进度或循环迭代
 | `reason` | 字符串：结果原因代码，无原因时为空字符串 |
 | `node_id` | 字符串：相关失败节点，无相关节点时为空字符串 |
 | `error` | 字符串：错误说明，无错误时为空字符串 |
-| `duration` | 数值：CLI 统计的耗时秒数，含准备过程 |
+| `duration` | 数值：总耗时秒数 |
 | `diagnostics` | 对象或 `null`：运行诊断；无可用诊断时可为 `null` |
 | `outputs` | 对象数组：最终输出，按输出声明顺序排列；没有结果时为空数组 |
 

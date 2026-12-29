@@ -45,8 +45,6 @@ When the run ends with a result, click “Result” to the right of “■ Cance
 
 A workflow session can save multiple runs. Click the “Run 1”, “Run 2”, and subsequent run tabs above “Workflow”, “Info”, and the other tabs to browse each run. After quitting and reopening AIxCoding-CLI, first switch to “Workflow” through the app mode selector in the upper left. Press `F1` or click `f1 Sessions` at the bottom of the interface, then select a workflow session to view its historical inputs, outputs, and node records.
 
-Agent nodes use the folders you confirmed for the workflow session. Chat workspace folders are separate.
-
 ## 2. Create your first workflow
 
 Next, write your own workflow. Create a `.chrys/workflows/` directory in your working directory if it does not already exist. Save all the workflow files below in this directory.
@@ -595,7 +593,7 @@ See [Workflow reference: Workflow folders](../../reference/workflows.md#workflow
 
 The CLI is suitable for workflows that need no human interaction. It does not support `ctx.ask()`, and its tool approval mode is fixed to `bypass`, which skips tool approval.
 
-### List and run workflows
+### List, validate, and run workflows
 
 Run this command to list available workflows. It searches the command’s current directory for local workflows:
 

@@ -12,7 +12,7 @@ AIxCoding-CLI looks for shortcut files in these locations.
 | Working directory shortcuts | `.chrys/shortcuts` in the working directory and its parent directories up to the Git repository root | Same |
 | Workspace shortcuts | Each reference folder’s own `.chrys/shortcuts` | Same |
 
-New and changed files show the next time you type `/`, or after `/reload`.
+New and changed files show the next time you type `/`, or after `/reload`. If only partial matches are available during a refresh, **Enter** and **Tab** show a loading notice; check the selection after the refresh and press the key again.
 
 AIxCoding-CLI skips shortcut directories that link outside the Git repository.
 

@@ -75,12 +75,14 @@ llm:
 | YAML 键 | 环境变量 | 默认值 | 类型、取值与效果                                                                                                                                                                        |
 | --- | --- | --- | --- |
 | `approval.default_mode` | `CHRYS_DEFAULT_APPROVAL_MODE` | `manual` | 字符串；`manual` 手动审批、`auto` 自动审批、`bypass` 跳过审批。设置默认模式不会切换当前会话                                                                                                                      |
+| `approval.allow_git_writes` | `CHRYS_APPROVAL_ALLOW_GIT_WRITES` | `true` | 布尔值；关闭后，Git 仓库内的文件写入和编辑也按当前审批模式处理。工作目录不可覆盖 |
 | `approval.auto_review` | `CHRYS_APPROVAL_AUTO_REVIEW` | `direct` | `direct` 为“直接审查”；`formal` 为“逐项风险检查”，发现删除文件、发布代码等风险时会请你确认。用法见[选择自动审查方式](../guides/configuration/approval.md#3-选择自动审查方式)。只在 `auto` 模式下生效。在设置窗口中修改后，关闭窗口即可生效；手动编辑文件后可执行 `/reload` 生效。请写在用户设置中，工作目录不能覆盖；无效值使用 `direct` |
+| `approval.baseline_learning_interval_replies` | `CHRYS_APPROVAL_BASELINE_LEARNING_INTERVAL_REPLIES` | `0` | 仅用户设置。设置自动学习的间隔。例如，设为 `3` 时，主智能体每成功保存 3 条回复，AIxCoding-CLI 就会学习一次，处理撤销并提出建议。新规则须手动启用。`0` 关闭自动学习。手动编辑设置文件后，在空闲时执行 `/reload`。见[开启自动学习](../guides/configuration/approval.md#开启自动学习) |
 | `approval.timeout_seconds` | `CHRYS_APPROVAL_TIMEOUT_SECONDS` | `0` | 整数；TUI 等待人工审批的秒数，`0` 表示不超时，正数表示等待时限，负数调整为 `0`。超时后拒绝本次工具调用。重启 AIxCoding-CLI 后生效                                                                                                  |
 | `ui.approval.defer_while_judging` | 无 | `true` | 布尔值；自动模式下，TUI 是否只在审批裁判模型标记调用或评估失败时才弹出审批对话框。`false` 表示评估期间立即弹出。                                                                                                                  |
 | `workdir.config_enabled` | 无 | `false` | 布尔值；是否加载各会话主工作目录的 `.chrys/settings.yaml`，必须在用户设置中启用                                                                                                                             |
 | `workdir.hooks_enabled` | 无 | `false` | 布尔值；是否加载工作目录 `.chrys/hooks` 中的 Hooks，必须在用户设置中启用，不影响用户级 Hooks                                                                                                                    |
-| `workdir.skills_enabled` | 无 | `false` | 布尔值；是否加载工作目录 `.agents/skills` 中的技能，必须在用户设置中启用；智能体自身的“从工作文件夹加载技能”选项也需保持开启                                                                                                        |
+| `workdir.skills_enabled` | 无 | `false` | 布尔值；是否加载主工作目录及工作区参考文件夹中的 `.agents/skills`，必须在用户设置中启用；智能体自身的“从工作目录和参考文件夹加载技能”选项也需保持开启；工作流节点不加载参考文件夹中的技能 |
 
 使用 `/approval bypass` 可切换到绕过模式并将其保存为默认值。如果设置了 `CHRYS_DEFAULT_APPROVAL_MODE`，启动时优先使用该环境变量的值，设置面板会将其显示为只读。每次 TUI 以绕过模式启动时，都会提醒你工具调用将跳过审批。
 
@@ -90,11 +92,12 @@ llm:
 
 | YAML 键 | 环境变量 | 默认值 | 类型、取值与效果 |
 | --- | --- | --- | --- |
-| `session.title.auto` | `CHRYS_SESSION_TITLE_AUTO` | `true` | 布尔值；通过额外模型请求自动生成会话标题。手动设置标题后，不再自动更新该会话标题 |
+| `session.title.auto` | `CHRYS_SESSION_TITLE_AUTO` | `true` | 布尔值；自动调用模型生成会话标题；手动改名后不再自动更新 |
 | `storage.session_root_dir` | `CHRYS_SESSION_ROOT_DIR` | 未指定 | 路径字符串；默认使用用户配置目录，实际会话位于根目录下的 `sessions` 子目录；支持 `~`，建议使用绝对路径 |
 | `rollback.snapshots_keep` | `CHRYS_ROLLBACK_SNAPSHOTS_KEEP` | `20` | 整数；每个会话保留的回滚快照数，最小 `1`；超出后删除较早快照 |
 | `mutations.snapshot.max_file_mb` | `CHRYS_MUTATION_SNAPSHOT_MAX_FILE_MB` | `50` | 整数；单个文件备份的大小上限，单位 MiB。`0` 或负数取消大小限制；超限文件仍记录为有改动，但不备份内容，无法据此显示差异或恢复文件 |
 | `mutations.snapshot.skip_binary` | `CHRYS_MUTATION_SNAPSHOT_SKIP_BINARY` | `true` | 布尔值；是否跳过二进制文件内容备份。设为 `false` 时仍受单文件大小上限约束 |
+| `mutations.snapshot.max_idle_days` | `CHRYS_MUTATION_SNAPSHOT_MAX_IDLE_DAYS` | `0` | 整数；默认 `0` 关闭。设为正整数后，超过该天数未使用的会话会自动清理其文件变更备份（不影响对话历史和 `/rollback` 快照，但不再支持文件还原和差异预览）。相对路径会话目录不执行清理，已删除备份无法恢复。重启后生效 |
 
 改变会话存储根目录不会自动迁移旧会话；指定目录不可用时会提示并回退到默认位置。迁移步骤见迁移会话存储位置。
 
@@ -145,7 +148,7 @@ AIxCoding-CLI 不读取或迁移工作目录和用户配置目录中的 `.env` �
 - 整数直接写数字。标明上下限的键，超界值会被调整到边界；明确禁止负数的键会拒绝负值。`0` 或负数的特殊含义（禁用、取消限制等）以各键行说明为准。
 - 未填写的键和空字符串通常不提供覆盖。要撤销某个文件中的设置，删除该键；删除后仍可能使用其他来源的值（见[来源优先级](#3-来源优先级)）。
 - 类型列为“整数或 `null`”的键可写 `null`，其含义已在对应键行说明；用户设置与工作目录文件对 `null` 的处理不同，见[工作目录级设置](#5-工作目录级设置)。
-- 未知键会被报告且不生效。多数无效值会被忽略并报告，取值继续向较低优先级查找——例如，环境变量中的值无效而用户设置中已有有效值时，使用用户设置的值。`approval.default_mode`、`approval.auto_review`、`tools.result.ceiling_tokens`、`log.raw_http_capture`、`mutations.trace.fsatrace_path` 五个键不同：一旦在查找中遇到无效值，就直接采用内置默认值并停止查找，不回退到较低优先级。例如，无法识别的审批模式会采用默认值 `manual`。
+- 未知键会被报告且不生效。多数无效值会被忽略并报告，取值继续向较低优先级查找——例如，环境变量中的值无效而用户设置中已有有效值时，使用用户设置的值。`approval.default_mode`、`approval.auto_review`、`tools.result.ceiling_tokens`、`log.raw_http_capture` 四个键不同：一旦在查找中遇到无效值，就直接采用内置默认值并停止查找，不回退到较低优先级。例如，无法识别的审批模式会采用默认值 `manual`。
 
 ## 5. 工作目录级设置
 
