@@ -22,10 +22,9 @@ from tests.support.workspace_engine import mock_headless_workspace_restore
 @pytest.fixture(autouse=True)
 def _isolate_headless_command_guard(monkeypatch):
     # AIxCoding headless-mode-ban: isolate the startup guards so these tests can still drive the CLI run route
-    from chrys.app.aixcoding import startup
+    from aixcoding.tests.headless_mode.guard_isolation import isolate_headless_command_guard
 
-    monkeypatch.setattr(startup, "_PREFLIGHT_HANDLERS", ())
-    monkeypatch.setattr(startup, "enforce_command_guard", lambda _argv: None)
+    isolate_headless_command_guard(monkeypatch)
 
 
 @pytest.mark.parametrize("short_selector", [False, True], ids=["full-id", "short-id"])

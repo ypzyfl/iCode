@@ -21,7 +21,7 @@
 
 ## 挂起与备忘
 
-- 上游改动范围（0.41.0 合并后方案 A）：产品代码 1 文件 `src/chrys/app/cli/app.py`（+4 行含 1 行空行与 marker，`_enable_sandbox()` 之前调用通用预检钩子 `aixcoding_preflight`）；另 2 个 R2 文件（`tests/`、`scripts/` 视同上游）——`tests/app/cli/test_app.py` 1 条测试适配，以及 `scripts/check_wheel.py` 的 wheel 探测适配（守卫拒绝 `run --help`，原帮助探测必然失败，评审 blocker-2）。`design.md` 正文已按方案 A 修订，R3 新增项已由责任人签认（确认意见「同意新增的 R3 项」）；ADR r3 已签认（2026-12-29）。待办：`design.md` 与 ADR r3 签认之后又补充了 `workflow -- run` 拦截规则，需责任人再次确认。
+- 上游改动范围（0.41.0 合并后）：上游文件共 11 个。产品代码 `src/chrys/app/cli/app.py`（+4 行，`_enable_sandbox()` 之前调用通用预检钩子 `aixcoding_preflight`）；工具 `scripts/check_wheel.py`（wheel 探测改为拒绝契约、`_icode_env` 统一 `PYTHONIOENCODING=utf-8`、`run()` UTF-8 解码）；测试/探测适配 9 个文件（`tests/app/cli/test_app.py` 1 条断言适配；5 个 guard 回归测试模块 `test_missing_working_dir.py`、`test_guard_storage_startup.py`、`test_guard_review.py`、`test_guard_restore_workspace.py`、`test_guard_empty_workdir.py` 用公共辅助 `aixcoding/tests/headless_mode/guard_isolation.py` 只隔离无头守卫；`tests/foundation/test_guard.py`、`tests/foundation/sandbox/_storage_startup_child.py`、`tests/foundation/sandbox/test_unified_entry.py` 在子进程脚本内只移除无头守卫处理器）。ADR 链：r1→r2→r3→r4（r4 已签认 2026-12-29，前序均为被取代）；`design.md` 签认日期 2026-12-29，已按最新正文重签。
 - 已确认不做：无终端 TUI 拦截、隐藏 `--help` 中的禁用命令文案、`rsi start` 禁用、管理子命令禁用、直接 Python 模块调用的拦截。
 - 现状环境提示：`~/.chrys/settings.yaml` 的 `model.catalog.base_url` unknown-key warning 为既有噪音，与本批次无关。
 - 无终端（无 TTY）TUI 行为仅作基线观察，不参与验收。

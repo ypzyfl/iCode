@@ -47,10 +47,9 @@ def _pin_locale_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _isolate_headless_command_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     # AIxCoding headless-mode-ban: isolate the startup guards so these tests can still drive the CLI run route
-    from chrys.app.aixcoding import startup
+    from aixcoding.tests.headless_mode.guard_isolation import isolate_headless_command_guard
 
-    monkeypatch.setattr(startup, "_PREFLIGHT_HANDLERS", ())
-    monkeypatch.setattr(startup, "enforce_command_guard", lambda _argv: None)
+    isolate_headless_command_guard(monkeypatch)
 
 
 def _enter_deleted_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

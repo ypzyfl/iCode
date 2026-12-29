@@ -84,3 +84,17 @@ def test_real_main_calls_preflight_before_sandbox(monkeypatch) -> None:
 
     assert exc_info.value.code == 78
     assert order == ["preflight", "sandbox"]
+
+
+def test_guard_isolation_keeps_other_preflight_handlers(monkeypatch) -> None:
+    from aixcoding.tests.headless_mode.guard_isolation import isolate_headless_command_guard
+
+    def other(argv):
+        return None
+
+    monkeypatch.setattr(startup, "_PREFLIGHT_HANDLERS", (command_guard.enforce_command_guard, other))
+
+    isolate_headless_command_guard(monkeypatch)
+
+    assert (other,) == startup._PREFLIGHT_HANDLERS
+    assert startup.enforce_command_guard(["run", "hi"]) is None

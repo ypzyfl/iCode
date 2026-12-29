@@ -256,6 +256,21 @@ def check_archive(wheel: Path, version: str) -> None:
     )
 
 
+def _icode_env(home: Path, tools: dict[str, str]) -> dict[str, str]:
+    """Environment for the installed wheel's CLI: empty home, no inherited CHRYS_/PYTHON settings."""
+    return {
+        # No settings, and no PYTHONPATH/PYTHONHOME that could supply a package the install lacks.
+        **{key: value for key, value in os.environ.items() if not key.startswith(("CHRYS_", "PYTHON"))},
+        **tools,
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "APPDATA": str(home / "AppData" / "Roaming"),
+        "LOCALAPPDATA": str(home / "AppData" / "Local"),
+        # AIxCoding headless-mode-ban: children must emit UTF-8 so run()'s UTF-8 decoder matches on every locale
+        "PYTHONIOENCODING": "utf-8",
+    }
+
+
 def check_install(wheel: Path, version: str, *, all_ripgrep: bool, python: str) -> None:
     """Install the wheel into a fresh uv tool environment and probe it."""
     with tempfile.TemporaryDirectory(prefix="icode-wheel-") as scratch:
@@ -270,15 +285,7 @@ def check_install(wheel: Path, version: str, *, all_ripgrep: bool, python: str) 
         # iCode itself runs with no settings and an empty home.
         home = root / "home"
         home.mkdir()
-        icode_env = {
-            # No settings, and no PYTHONPATH/PYTHONHOME that could supply a package the install lacks.
-            **{key: value for key, value in os.environ.items() if not key.startswith(("CHRYS_", "PYTHON"))},
-            **tools,
-            "HOME": str(home),
-            "USERPROFILE": str(home),
-            "APPDATA": str(home / "AppData" / "Roaming"),
-            "LOCALAPPDATA": str(home / "AppData" / "Local"),
-        }
+        icode_env = _icode_env(home, tools)
 
         def run(*args: str | Path) -> subprocess.CompletedProcess[str]:
             return subprocess.run(

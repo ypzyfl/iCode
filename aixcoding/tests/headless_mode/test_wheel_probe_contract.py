@@ -13,8 +13,10 @@ could not decode (``stderr is None``).
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -52,6 +54,61 @@ def test_disabled_probe_contract_and_prompt() -> None:
         ("rsi", "optimize"),
     )
     assert PROMPT == "无头模式已禁用。"
+
+
+def test_probe_env_clears_python_vars_and_pins_child_output_to_utf8(monkeypatch) -> None:
+    module = _load_check_wheel()
+    monkeypatch.setenv("PYTHONIOENCODING", "cp936")
+    monkeypatch.setenv("PYTHONPATH", "/stale")
+    monkeypatch.setenv("CHRYS_HOME", "/stale")
+    monkeypatch.setenv("AIXCODING_PROBE_KEEP", "kept")
+
+    env = module._icode_env(Path("/home"), {"PATH": "/bin"})
+
+    assert env["PYTHONIOENCODING"] == "utf-8"
+    assert "PYTHONPATH" not in env
+    assert "CHRYS_HOME" not in env
+    assert env["AIXCODING_PROBE_KEEP"] == "kept"
+
+
+def test_real_child_writes_the_refusal_prompt_in_utf8_under_a_legacy_locale(monkeypatch, tmp_path: Path) -> None:
+    module = _load_check_wheel()
+    monkeypatch.setenv("PYTHONIOENCODING", "cp936")
+    env = module._icode_env(
+        tmp_path, {"PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")}
+    )
+
+    child = "import sys; sys.stderr.write('无头模式已禁用。\\n'); sys.exit(2)"
+    done = subprocess.run(
+        [sys.executable, "-c", child],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+    assert done.returncode == 2
+    assert done.stderr == PROMPT + "\n"
+
+
+def test_real_child_reports_utf8_stderr_encoding(monkeypatch, tmp_path: Path) -> None:
+    module = _load_check_wheel()
+    monkeypatch.setenv("PYTHONIOENCODING", "cp936")
+    env = module._icode_env(tmp_path, {})
+
+    done = subprocess.run(
+        [sys.executable, "-c", "import sys; print(sys.stderr.encoding)"],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+
+    assert done.stdout.strip().lower() == "utf-8"
 
 
 def _refused(

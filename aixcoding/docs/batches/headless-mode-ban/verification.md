@@ -160,4 +160,16 @@ CI run 52434878670（提交 `632468e8e`）暴露了上一轮只覆盖 4 个测�
 
 本机（macOS，清空 `PYTHONPATH`）复跑四个测试文件：整改前 `78 项中 19 项失败`（59 passed），整改后 `78 passed`；其中 storage_startup 12 组、test_unified_entry 3 组在本机与 Linux CI 上失败，Windows CI 仅前两组文件共 4 项（另两组带 `needs_kernel` 或平台条件）。门禁：`gen_customizations.py --strict`（194 行 / 283 marker）、`check_r3_markers.py --base f1225aa02`（11 个上游文件 11 处 marker）、`check_docs.py --closure`、ruff 检查与格式检查均通过。Windows wheel 检查的编码修复仅由代码审查确认，本机为 macOS 未实测。
 
+## PR #200 第六轮评审整改（2026-12-29，第三轮）
+
+1. **Blocker-5（Windows wheel 检查编码）**：
+   - 根因确认：上一轮只在父进程加了 `encoding="utf-8"`，而子进程环境由 `icode_env` 清理 `PYTHON*` 后未指定输出编码；中文 Windows 下 Python 3.14 子进程重定向 stderr 默认 CP936，与父进程 UTF-8 解码不一致，中文提示被解成乱码导致 `stderr lacks the disabled-headless prompt` 误判。
+   - 修复（`scripts/check_wheel.py`）：把环境构造抽成顶层 `_icode_env(home, tools)`，在清理 `CHRYS_`/`PYTHON*` 后显式设置 `PYTHONIOENCODING="utf-8"`；`run()` 保留 `encoding="utf-8", errors="replace"`，父子两侧统一 UTF-8。
+   - 回归测试（`aixcoding/tests/headless_mode/test_wheel_probe_contract.py`，+4 项）：`_icode_env` 清掉继承的 `PYTHONIOENCODING=cp936`/`PYTHONPATH` 并固定 `utf-8`；真实子进程在注入 `PYTHONIOENCODING=cp936` 的环境变量下按 `_icode_env` 启动，输出的 `sys.stderr.encoding` 为 `utf-8`，拒禁提示按 UTF-8 解码等于 `无头模式已禁用。`。
+   - 本机为 macOS，无法复现 CP936 默认 locale，测试通过“父环境故意设 cp936、子进程由 `_icode_env` 改写为 utf-8”验证；中文 Windows 的真实 CP936 组合仍需 CI 复核。
+2. **非阻塞 1（隔离收敛）**：新增定制测试辅助 `aixcoding/tests/headless_mode/guard_isolation.py::isolate_headless_command_guard(monkeypatch)`，只从 `_PREFLIGHT_HANDLERS` 移除无头命令守卫并屏蔽 `startup.enforce_command_guard` 兜底，保留其它预检处理器；5 个上游 guard 测试模块的 autouse 夹具改为调用该辅助（上游各减 3 行）；3 个子进程脚本改为等价的“只移除无头守卫”过滤。新增单元测试验证隔离后其它处理器仍在且守卫被屏蔽。
+3. **非阻塞 2（文档同步）**：`requirements.md:49` 改为 10 个上游适配文件；`plan.md:24` 改为 11 个上游文件、ADR r4 已签认（2026-12-29）现状；`design.md` R2 表、登记行（check_wheel marker 计数 4、storage-child anchor）、代码落点、`test-plan.md` 同步。
+4. 验证：`aixcoding/tests/headless_mode` 104 passed；本机 10 个相关测试文件合计 385 passed；`check_docs.py --closure`、`gen_customizations.py --strict`（194 行 / 284 marker）、`check_r2_diff.py --base f1225aa02`、`check_r3_markers.py --base f1225aa02`（11 个上游文件 11 处 marker）、ruff 检查与格式检查通过。
+
+
 

@@ -46,7 +46,7 @@
 - [x] 保留命令全部保持原行为：`agent`/`model` 等管理命令、顶层 `--help`/`--version`、默认 TUI（含 `__tui_subprocess__`）、`serve`、`acp`；
 - [x] `acp` 在无 TTY 管道下 `initialize` 正常返回 JSON-RPC 响应；
 - [x] 无终端（无 TTY）启动 TUI 维持现状，不新增拦截；
-- [x] 上游产品代码仅含经 R2 批准的 1 处接线（`src/chrys/app/cli/app.py::main()` 调用守卫，+4 行含 1 行 marker）；上游测试改动仅限经 R2 批准的条目（`tests/app/cli/test_app.py` 中 `run` 分发用例）及 `scripts/check_wheel.py` 的 wheel 探测适配；
+- [x] 上游产品代码仅含经 R2 批准的 1 处通用预检钩子接线（`src/chrys/app/cli/app.py::main()`，+4 行含 1 行 marker）；上游测试与工具适配共 10 个文件，仅限经 R2 批准的条目：`scripts/check_wheel.py` 的拒绝契约探测与 UTF-8 输出编码统一、`tests/app/cli/test_app.py` 中 `run` 分发用例的断言适配、8 个 guard 回归/沙箱探测文件对无头守卫的局部隔离（使用公共辅助 `aixcoding/tests/headless_mode/guard_isolation.py` 或子进程脚本内等价隔离）；
 - [x] 新增定制测试覆盖上述行为并全部通过；A/B/C 场景（禁用 / 保留 / ACP 与 serve 不受影响）手工/子进程验证通过（记录见 `verification.md`；C-03 `serve` 浏览器端到端未自动化）；
 - [x] 文档管线（design / ADR / test-plan / plan / verification / self-review）按规范闭环。
 

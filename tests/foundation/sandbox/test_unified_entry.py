@@ -143,8 +143,11 @@ async def check(args, holder):
     return 0
 run.run_command = check
 from chrys.app.aixcoding import startup
-# isolate the startup guards so this sandbox probe can run
-startup._PREFLIGHT_HANDLERS = ()
+from chrys.app.aixcoding.startup import command_guard
+# isolate only the headless guard so this sandbox probe can run
+startup._PREFLIGHT_HANDLERS = tuple(
+    handler for handler in startup._PREFLIGHT_HANDLERS if handler is not command_guard.enforce_command_guard
+)
 startup.enforce_command_guard = lambda _argv: None
 sys.exit(app.main())
 """

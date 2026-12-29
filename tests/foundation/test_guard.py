@@ -146,8 +146,11 @@ mock_mod.MockChatClient._call_model = scripted
 
 from chrys.app.cli.app import main
 from chrys.app.aixcoding import startup
-# isolate the startup guards so this real turn can run
-startup._PREFLIGHT_HANDLERS = ()
+from chrys.app.aixcoding.startup import command_guard
+# isolate only the headless guard so this real turn can run
+startup._PREFLIGHT_HANDLERS = tuple(
+    handler for handler in startup._PREFLIGHT_HANDLERS if handler is not command_guard.enforce_command_guard
+)
 startup.enforce_command_guard = lambda _argv: None
 sys.argv = ["icode", "run", "-a", "Code", "-m", "mock", "-q", "go"]
 try:
