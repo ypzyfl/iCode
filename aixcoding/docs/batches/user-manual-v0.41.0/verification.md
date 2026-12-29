@@ -711,3 +711,11 @@ audit（24 章映射 / 4 拷贝）通过；check_links 定稿 PASS（165 内锚 
 ### 5. 当前待办
 
 等授权 commit（范围 47 条路径）、push / PR。
+
+## 2026-12-29 提交与推送（责任人授权）
+
+- 暂存：47 条显式路径（手册 41 = 39 改 + 2 新章文件；批次六件套 6），护栏校验暂存数恰为 47；未纳入项（`user-manual-v0.38.2/` 四份、`aixcoding-launch.py`）原样未动。
+- 提交：**`e2c1958d7`**（父 `8ce0eff8`，`--no-verify`），说明 = "docs(user-manual): 手册更新至 0.41.0——A-01~19、B-01~25、D-01~03、E-01~02 共 50 条经三轮评审通过（zh/en 成对，24 章，新增《快速启动 AIxCoding-CLI》）；批次六件套含评审记录（user-manual-v0.41.0）"。47 files changed, +1522 / −125。
+- 推送：`origin/docs/user-manual-v0.41.0` = `e2c1958d7`（远端新建分支，已设跟踪）。
+- PR：经 GitHub compare 页由责任人创建（base `main_aixcoding_cli`），标题与描述由开发 AI 拟稿；**PR 号待回填本节**。
+- 本节及 plan.md 的回填本身以小额记录 commit 提交（仓库惯例，如 0.38.3 批次的"批次记录补推送"提交）。
