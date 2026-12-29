@@ -58,8 +58,8 @@ def plan_release(metadata: dict, tag: str) -> dict:
     for platform, arch, runner in (
         ("linux", "x86_64", "ubuntu-latest"),
         ("linux", "aarch64", "ubuntu-24.04-arm"),
-        ("macos", "x86_64", "macos-15-intel"),
-        ("macos", "aarch64", "macos-latest"),
+        ("macos", "x86_64", "macos-15-large"),
+        ("macos", "aarch64", "macos-15-xlarge"),
         ("windows", "x86_64", "windows-latest"),
         ("windows", "aarch64", "windows-11-arm"),
     ):
