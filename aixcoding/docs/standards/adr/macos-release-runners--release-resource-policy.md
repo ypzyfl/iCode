@@ -1,7 +1,7 @@
 # ADR-macos-release-runners--release-resource-policy：macOS 发布资源分配
 
-- 责任人：zzz
-- 状态：已确认
+- 责任人：张治洲
+- 状态：被取代（被 ADR-cd-ci-macos-runners--resource-policy 取代）
 - 确认日期：2026-12-28
 - 确认意见：同意方案设计
 

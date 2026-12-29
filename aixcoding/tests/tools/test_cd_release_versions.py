@@ -182,8 +182,30 @@ def test_binary_versions_match_collected_release_assets(tmp_path, mode, version,
     _run("sha256sum -c SHA256SUMS.txt", tmp_path / "release", env)
 
 
-def _workflow():
-    return yaml.load((REPO_ROOT / ".github/workflows/cd.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+def _workflow(name="cd.yml"):
+    return yaml.load((REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
+def test_only_main_cd_requests_large_macos_for_shared_ci():
+    shared = _workflow("ci.yml")
+    assert "pull_request" in shared["on"]
+    option = shared["on"]["workflow_call"]["inputs"]["use_large_macos"]
+    assert option["type"] == "boolean"
+    assert option["default"] == "false"
+    assert option.get("required", "false") == "false"
+
+    cd = _workflow()
+    assert "use_large_macos" not in cd["on"]["workflow_dispatch"]["inputs"]
+    assert cd["jobs"]["ci"]["with"]["use_large_macos"] == "true"
+    for name in ("aixcoding-upstream-ci.yml", "aixcoding-otel-business-telemetry-cd.yml"):
+        caller = _workflow(name)["jobs"]["ci"]
+        assert caller["uses"] == "./.github/workflows/ci.yml"
+        assert "use_large_macos" not in caller.get("with", {})
+
+    jobs = shared["jobs"]
+    for job, labels in (("test_macos", {"macos/1/tui", "macos/2/tui"}), ("test_macos_core", {"macos/core"})):
+        assert {row["label"] for row in jobs[job]["strategy"]["matrix"]["include"]} == labels
+        assert jobs[job]["runs-on"] == "${{ inputs.use_large_macos == true && 'macos-15-xlarge' || 'macos-latest' }}"
 
 
 def test_dispatch_and_build_sources():
