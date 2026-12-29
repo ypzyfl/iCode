@@ -113,6 +113,7 @@ def _cli_env(home: Path) -> dict[str, str]:
     return env
 
 
+# AIxCoding headless-mode-ban: isolate the startup guards in the child script so this sandbox probe can run
 @needs_kernel
 @pytest.mark.parametrize("launch", ["existing", "deleted", "deleted_no_workdir"])
 def test_cli_sandbox_task_outside_workdir(tmp_path: Path, launch: str) -> None:
@@ -141,6 +142,10 @@ async def check(args, holder):
         raise AssertionError("task access outlived prompt loading")
     return 0
 run.run_command = check
+from chrys.app.aixcoding import startup
+# isolate the startup guards so this sandbox probe can run
+startup._PREFLIGHT_HANDLERS = ()
+startup.enforce_command_guard = lambda _argv: None
 sys.exit(app.main())
 """
     done = subprocess.run(

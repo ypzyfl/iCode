@@ -146,3 +146,18 @@ aixcoding-cli workflow list                                     → exit=0, 放�
    整改前当前分支为 `129 passed, 27 failed`（16 个 `test_guard_restore_workspace.py`、5 个 `test_guard_storage_startup.py`、4 个 `test_missing_working_dir.py`、2 个 `test_guard_review.py`；与评审在 Windows 上看到的 21 项失败同源，差异来自平台跳过）。
 4. 复跑门禁：`gen_customizations.py --strict`（190 行 / 278 marker）、`check_r3_markers.py --base f1225aa02`（7 个上游文件 7 处 marker）、`check_docs.py --closure`、ruff 检查与格式检查均通过；`aixcoding/tests/headless_mode` 与 `tests/app/cli/test_app.py` 147 passed。
 
+## PR #200 CI 复查整改（2026-12-29，第二轮）
+
+CI run 52434878670（提交 `632468e8e`）暴露了上一轮只覆盖 4 个测试文件的遗漏：
+
+| 失败项 | 数量 | 原因 | 整改 |
+|---|---|---|---|
+| `tests/app/cli/test_guard_empty_workdir.py::test_empty_workdir_matches_actual_cli_restore[False/True]` | 2 | 进程内 `app.main()` 走 `run` 被守卫拒绝 | 模块级 autouse 夹具 `_isolate_headless_command_guard` |
+| `tests/foundation/test_guard.py::test_a_whole_turn_without_the_sandbox_leaves_the_process_untouched[installed/hidden]` | 2 | `_UNTOUCHED` 子进程脚本调用 `main()` 走 `run` | 脚本内 `main()` 前隔离两处守卫 |
+| `tests/foundation/sandbox/test_storage_startup.py::test_real_cli_storage_survives_confinement_and_another_restore[12 组]` | 12 | `_storage_startup_child.py` 真实 CLI 探测走 `run` | 子进程 `main()` 导入后隔离两处守卫 |
+| `tests/foundation/sandbox/test_unified_entry.py::test_cli_sandbox_task_outside_workdir[existing/deleted/deleted_no_workdir]` | 3 | 子进程脚本调用 `app.main()` 走 `run` | 脚本内 `app.main()` 前隔离两处守卫 |
+| wheel 检查（Windows，Python 3.15.3） | 1 | `check_wheel.py::run()` 未指定编码；Python 3.15 子进程按 UTF-8 输出中文拒禁提示，父进程按 cp1252 解码抛 `UnicodeDecodeError` | `run()` 增加 `encoding="utf-8", errors="replace"`（scripts/check_wheel.py，R2 已登记） |
+
+本机（macOS，清空 `PYTHONPATH`）复跑四个测试文件：整改前 `78 项中 19 项失败`（59 passed），整改后 `78 passed`；其中 storage_startup 12 组、test_unified_entry 3 组在本机与 Linux CI 上失败，Windows CI 仅前两组文件共 4 项（另两组带 `needs_kernel` 或平台条件）。门禁：`gen_customizations.py --strict`（194 行 / 283 marker）、`check_r3_markers.py --base f1225aa02`（11 个上游文件 11 处 marker）、`check_docs.py --closure`、ruff 检查与格式检查均通过。Windows wheel 检查的编码修复仅由代码审查确认，本机为 macOS 未实测。
+
+

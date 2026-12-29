@@ -8,6 +8,15 @@ from functools import partial
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolate_headless_command_guard(monkeypatch):
+    # AIxCoding headless-mode-ban: isolate the startup guards so these tests can still drive the CLI run route
+    from chrys.app.aixcoding import startup
+
+    monkeypatch.setattr(startup, "_PREFLIGHT_HANDLERS", ())
+    monkeypatch.setattr(startup, "enforce_command_guard", lambda _argv: None)
+
+
 @pytest.mark.parametrize("short", [False, True])
 def test_empty_workdir_matches_actual_cli_restore(monkeypatch, tmp_path, capsys, short):
     from chrys.app.cli import app, run

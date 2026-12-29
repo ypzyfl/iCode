@@ -8,7 +8,7 @@
 - **行为锚定层**（同一测试目录）：按 DEVELOPMENT.md §5 行为锚定要求，真实调用上游入口 `chrys.app.cli.app.main()`（即 C004 挂接点 `aixcoding_startup` 的调用方，**不 mock 该符号本身**）：
   - 设定 `sys.argv` 为被禁命令，断言 `main()` 抛出 `SystemExit`、exit code 为 2、stderr 含中文禁用提示、对应子命令模块的 `main` 未被调用（可 monkeypatch 子命令模块作为非锚点协作对象验证未被调用）；
   - 设定 `sys.argv` 为保留命令（`acp`、`serve`、`workflow list`、`rsi list`、`rsi start`、默认 TUI、`--help`、`--version`），断言不被守卫拦截并进入原分发（可用已有测试桩/仅 monkeypatch 下游分派函数作为协作者，不 mock `aixcoding_startup`/`main`）。
-- **回归层**：上游 CLI 相邻测试：`tests/app/cli/test_app.py`（含 R2 批准的单用例适配）、`test_guard_review.py`、`test_guard_storage_startup.py`、`test_guard_restore_workspace.py`、`test_missing_working_dir.py`（后四个文件以模块级 autouse 夹具局部隔离两处入口守卫，保留原有沙箱/恢复/存储业务断言）、`test_run.py`、`test_workflow.py`、`test_workflow_validate.py`、`test_rsi*.py`、`tests/app/acp/test_stdio.py`（ACP 不受影响）。
+- **回归层**：上游 CLI 相邻测试：`tests/app/cli/test_app.py`（含 R2 批准的单用例适配）、`test_guard_review.py`、`test_guard_storage_startup.py`、`test_guard_restore_workspace.py`、`test_missing_working_dir.py`、`test_guard_empty_workdir.py`（以上 5 个 guard 回归文件以模块级 autouse 夹具局部隔离两处入口守卫，保留原有沙箱/恢复/存储业务断言）、`tests/foundation/test_guard.py`、`tests/foundation/sandbox/test_storage_startup.py`（子进程 `_storage_startup_child.py`）、`tests/foundation/sandbox/test_unified_entry.py`（子进程脚本内隔离两处入口守卫）、`test_run.py`、`test_workflow.py`、`test_workflow_validate.py`、`test_rsi*.py`、`tests/app/acp/test_stdio.py`（ACP 不受影响）。
 - **端到端手工层**：A（禁用）/ B（保留）/ C（ACP 与 serve 不受影响）三组子进程/管道验收，命令与结果记入 `verification.md`（2026-12-28）；D 组无终端场景已确认不改造，仅作现状参考、不参与验收。
 - **打包检查层**：`scripts/check_wheel.py` 在 wheel 干净安装后对禁用命令断言退出码 2、stdout 为空、stderr 含禁用提示；`aixcoding/tests/headless_mode/test_wheel_probe_contract.py` 锁定该探测契约。
 

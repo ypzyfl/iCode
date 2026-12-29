@@ -42,6 +42,11 @@ def main() -> None:
     from tests.support.secure_files import plant_owner_only_bytes
 
     _phase("imports complete")
+    # AIxCoding headless-mode-ban: isolate the startup guards so the real CLI probe can reach run
+    from chrys.app.aixcoding import startup
+
+    startup._PREFLIGHT_HANDLERS = ()
+    startup.enforce_command_guard = lambda _argv: None
     prepare, resume, root_arg, phase, sid = sys.argv[1:]
     case = prepare if phase == "prepare" else resume
     root = Path(root_arg).resolve()

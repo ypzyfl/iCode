@@ -289,6 +289,9 @@ def check_install(wheel: Path, version: str, *, all_ripgrep: bool, python: str) 
                 capture_output=True,
                 text=True,
                 stdin=subprocess.DEVNULL,
+                # AIxCoding headless-mode-ban: decode output as UTF-8 (a newer child interpreter may emit UTF-8)
+                encoding="utf-8",
+                errors="replace",
             )
 
         print(f"==> uv tool install {wheel.name} (Python {python}, dependencies from the index)", flush=True)
