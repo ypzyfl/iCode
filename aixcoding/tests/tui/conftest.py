@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -41,6 +42,18 @@ def provide_tui_variable_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(App, "get_theme_variable_defaults", _get_theme_variable_defaults)
     monkeypatch.setattr(App, "get_css_variables", _get_css_variables)
+
+
+@pytest.fixture
+def models_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Point the model catalog at a throwaway models directory."""
+    from chrys.service.aixcoding.models import catalog as catalog_module
+
+    directory = tmp_path / "models"
+    monkeypatch.setattr(catalog_module, "catalog_directory", lambda: directory)
+    monkeypatch.setattr(catalog_module, "catalog_write_directory", lambda: directory)
+    monkeypatch.setattr(catalog_module, "catalog_state_path", lambda: directory / catalog_module.STATE_FILENAME)
+    return directory
 
 
 async def wait_until(

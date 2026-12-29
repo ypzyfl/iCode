@@ -18,6 +18,7 @@ from chrys.app.aixcoding.tui.login_actions import (  # AIxCoding tui: /login /lo
     MAN_LOGIN_BODY,
     MAN_LOGOUT_BODY,
 )
+from chrys.app.aixcoding.tui.think_actions import DESCRIPTION_THINK, MAN_THINK_BODY  # AIxCoding tui: /think
 from chrys.app.tui.screens.dialogs.approval.mode import MODE_AUTO_DESCRIPTION, MODE_BYPASS_DESCRIPTION
 from chrys.app.tui.screens.main.buddy_command import BuddyCommandController
 from chrys.app.tui.widgets.chrome.commands import (
@@ -598,6 +599,9 @@ class SlashCommandActionPort(Protocol):
     ) -> None: ...
     def open_login_dialog(self) -> None: ...  # AIxCoding tui: /login /logout
     def perform_logout(self) -> None: ...
+    def think_options(self) -> list[tuple[str, Content]]: ...  # AIxCoding tui: /think
+    def current_think(self) -> str: ...
+    def set_think(self, arg: str) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -644,6 +648,9 @@ class SlashCommandActions:
     open_login: Callable[[], None]  # AIxCoding tui: /login /logout
     perform_account_logout: Callable[[], None]
     run_plugin_command: Callable[[str], None] = lambda _arg: None
+    list_think_options: Callable[[], list[tuple[str, Content]]] = list  # AIxCoding tui: /think
+    get_think: Callable[[], str] = lambda: ""
+    change_think: Callable[[str], None] = lambda _arg: None
     run_workspace_command: Callable[[str], None] = lambda _arg: None
     is_workspace_assigned: Callable[[], bool] = lambda: False
     list_workspace_choices: Callable[[str], list[tuple[str, str]]] = lambda _action: []
@@ -693,6 +700,15 @@ class SlashCommandActions:
 
     def perform_logout(self) -> None:
         self.perform_account_logout()
+
+    def think_options(self) -> list[tuple[str, Content]]:  # AIxCoding tui: /think
+        return self.list_think_options()
+
+    def current_think(self) -> str:
+        return self.get_think()
+
+    def set_think(self, arg: str) -> None:
+        self.change_think(arg)
 
     def clear_current_session(self) -> None:
         self.clear_session()
@@ -1096,6 +1112,15 @@ class MainSlashCommandRegistry:
                 action=lambda _arg: actions.perform_logout(),
                 allow_while_running=True,
                 man_page=MAN_LOGOUT_BODY.bind(),
+            ),
+            SlashCommandDef(  # AIxCoding tui: /think
+                "think",
+                DESCRIPTION_THINK.bind(),
+                action=actions.set_think,
+                subcommands=actions.think_options,
+                initial=actions.current_think,
+                allow_while_running=False,
+                man_page=MAN_THINK_BODY.bind(),
             ),
             SlashCommandDef(
                 "theme",

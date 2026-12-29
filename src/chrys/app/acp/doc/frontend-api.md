@@ -239,6 +239,24 @@ without colliding. `on_settings_reload` preserves the per-session override.
 Persisting a *default* model for future sessions is a separate concern handled by
 the config surface (`session/set_config_option`).
 
+<!-- AIxCoding acp: model reasoning passthrough -->
+**Per-model reasoning state (Chrys extension).** Each `availableModels[i]` row
+carries `_meta.chrys.reasoning` for server-declared thinking models:
+`{ efforts: string[], defaultEffort?: string, think: boolean,
+reasoningEffort: string | null, state: string }` — the model's declared levels, its
+default level (omitted when none), whether thinking is on, the level applied while
+on (`null` when off or unknown), and the user's choice (`off`, `default` or a
+declared level; `default` also while nothing was chosen yet). Non-thinking models
+carry no such key.
+`session/set_model_reasoning` sets one model's state (see *Session control*; on
+the wire it is `_session/set_model_reasoning`, as the SDK routes every
+`ext_method` request under a leading underscore):
+`{ sessionId, modelId?, think, reasoningEffort? }`. The reply is
+`{ sessionId, modelId, reasoning: {...} }` in the same shape as
+`_meta.chrys.reasoning`. The choice lives in the model's profile file and is
+shared with the TUI; it takes effect on the next turn once the session running
+that model has been reloaded.
+
 ### Turn identity (`turnId`, `turnNumber`, `messageId`)
 
 A **logical turn** is one user question and everything it runs, including the
@@ -389,6 +407,7 @@ All routed through `ext_method`.
 | `session/skip_sleep` | `sessionId`, `callId` | Finish an active `sleep` tool call early. |
 | `session/retry` | `sessionId`, `text?` | Retry the session's last failed or interrupted turn. Resumes the **same** turn (the response `_meta.chrys.turnId` is the one the original prompt reported, and `chrys/turn_started` carries `isRetry: true`; `chrys/messages_retracted` then withdraws the cut-off answer the retry drops — see *Streamed text*), opens no new user message, so the response carries no `userMessageId`. `text` is optional guidance persisted as user input inside the resumed turn, not metadata: it goes through the same approval gate and `user_prompt_submit` hooks as a prompt and can be rejected. Refused with `invalid_params` when the session has no retryable turn, and when a turn is running — cancel it first (`session/cancel`), the retry is never queued behind a live turn. |
 | `session/set_config_option` | `sessionId`, `key`, `value` | Persist a supported config key to the user settings document + awaited reload, then push `chrys/runtime_update` (global default; see below). `key` accepts the logical name or its legacy `CHRYS_*` spelling; the response carries all three names (`key` echoed, `envKey`, `settingKey`). The session must be active — it is validated *before* the document write, so an inactive or unknown session changes nothing. If the save is rejected, the error names the setting that prevented the write and no runtime update is sent. A reload that fails after the write leaves the new value in the document; `sessionValue` in `settings/options` is what the session uses. |
+| `session/set_model_reasoning` | `sessionId`, `modelId?`, `think`, `reasoningEffort?` | Set one model's reasoning state (see *Session models*): `think` is the on/off switch and `reasoningEffort` an optional declared level (`null`/omitted keeps the model's default). `modelId` defaults to the session's current model. The state is written to that model's profile file (shared with the TUI) and, when `modelId` is the session's current model, the session is reloaded before the reply; `chrys/runtime_update` is pushed either way. An unknown level, an effort with `think=false`, or a non-thinking model is `invalid_params`. |
 
 `session/set_config_option` accepts `key="approval_allow_git_writes"` (environment alias `CHRYS_APPROVAL_ALLOW_GIT_WRITES`), a boolean defaulting to `true`. Turning it off removes the Git file-write exemption; the current approval mode then applies. The session that set it reloads once its turn ends; other open sessions follow when they reload. The returned `value` is the one written, as text (`"1"` on, `"0"` off, `""` once removed). In `settings/options`, `value` is the text the settings file holds, which a hand edit can spell another way, and `sessionValue` is the one in effect (`"1"` or `"0"`), where the environment variable still wins.
 

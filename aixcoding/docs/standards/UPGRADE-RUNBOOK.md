@@ -53,6 +53,7 @@ git merge <目标ref>   # release tag（如 v0.32.2）或镜像头 origin/main_i
   |---|---|
   | `AGENTS.md` 的 AIxCoding 入口段 | 上游重写 AGENTS.md 时入口段冲突——保留我们的段，合入上游正文 |
   | `src/chrys/app/tui/screens/logs/screen.py` 的 `MODULE_ORDER` 行 | 保留 `"aixcoding"` 项，合入上游新增模块项 |
+  | `src/chrys/service/aixcoding/models/catalog.py`（`_apply_catalog_locked` 暂存循环、`_publish` 安装段、`_server_fingerprint` / `_read_profile_mapping_file` / `_probe_server_marker` 助手区） | 定制模块，不与上游文本冲突；风险在两处。① fork 内目录类批次（catalog-sync、catalog-auth-gating、model-reasoning-effort 等）与主线互相合并时在这里文本冲突——把含 iCode 0.41.0 的主线合入 model-reasoning-effort 时 7 处冲突全部在此，且自动合并会留下**无冲突标记**的重复定义（两个 `_apply_catalog_locked`、两个 `_probe_server_marker`，运行时 `TypeError`）。② 上游改动它依赖的 `service/profiles/file_scan.py`、`models/loader.py`、`models/registry.py`、`foundation/util/lock.py` 时属结构 / 语义冲突。解完标记后核对：`_publish` 两个分支都安装写盘的 composed 快照、锁序 `_profile_write_lock → model_directory_lock`、非思考模型走两参 `_write_profile`、每个助手只剩一个定义；跑 `aixcoding/tests/catalog` 与 `aixcoding/tests/reasoning` |
 - （历史注记：`tests/architecture/test_layering.py` 曾是高发区，其定制登记已随 ADR-0013 移除、
   现无定制登记残留，上游重构该文件时直接以上游为准。）
 - 坑：git 冲突输出对中文文件名默认八进制转义，人工核对用 `git -c core.quotepath=off ...`；

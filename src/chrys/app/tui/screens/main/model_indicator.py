@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from typing import Literal
 
@@ -121,9 +122,17 @@ def compute_model_indicator_state(
         return _action_state_if_agent_ready(True, agent_label, localizer)
 
     tooltip = _details_tooltip(details, localizer)
+    suffix = ""
+    # AIxCoding tui: /think label suffix (src/chrys/app/aixcoding/tui/think_actions)
+    with contextlib.suppress(Exception):
+        from chrys.app.aixcoding.tui.think_actions import model_label_suffix, model_reasoning_tooltip_line
+
+        suffix = model_label_suffix(details.profile_id)
+        if reasoning_line := model_reasoning_tooltip_line(details.profile_id):
+            tooltip = f"{tooltip}\n{reasoning_line}"
     if source == "active":
         return ModelIndicatorState(
-            label=details.name,
+            label=f"{details.name}{suffix}",
             tooltip=tooltip,
             mode="select",
             profile_id=details.profile_id,
@@ -137,7 +146,7 @@ def compute_model_indicator_state(
     else:
         reason = _render(localizer, _GENERIC_LOCKED_TOOLTIP.bind())
     return ModelIndicatorState(
-        label=details.name,
+        label=f"{details.name}{suffix}",
         tooltip=f"{tooltip}\n{reason}",
         mode="locked",
         profile_id=details.profile_id,
