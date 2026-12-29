@@ -35,6 +35,9 @@ def test_platform_shards_cover_every_test_module_once(platform: str) -> None:
         expected.remove(Path("tests/foundation/sandbox/test_syscall_filter.py"))
     shards = _shards(jobs, platform)
     runner = "ubuntu-latest" if platform == "linux" else f"{platform}-latest"
+    # AIxCoding CD macOS: verify the shared runner policy.
+    if platform == "macos":
+        runner = "${{ inputs.use_large_macos == true && 'macos-15-xlarge' || 'macos-latest' }}"
     assert all(job["runs-on"] == runner for job in shards)
     rows = [row for job in shards for row in job["strategy"]["matrix"]["include"]]
     suites = [row["pytest_args"] for row in rows]

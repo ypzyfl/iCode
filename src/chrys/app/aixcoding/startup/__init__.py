@@ -12,14 +12,27 @@ aggregate startup tasks from every lower tier without a ceiling.
 ``_TASKS`` instead of re-wiring upstream.
 
 Each task is idempotent and fail-safe on its own. This entry adds per-task
-containment so adding a task cannot break CLI startup.
+containment so adding a task cannot break CLI startup. Before the tasks run,
+the headless command guard (``command_guard.enforce_command_guard``) sits
+outside that containment as a fallback (batches/headless-mode-ban).
+
+The package also exposes the generic pre-sandbox startup hook
+``aixcoding_preflight(argv)``. Upstream calls it from
+``chrys.app.cli.app:main()`` before ``_enable_sandbox()``, so checks that must
+run before the sandbox are registered in ``_PREFLIGHT_HANDLERS`` instead of
+wiring new upstream edits. Handlers receive ``sys.argv[1:]``, must stay pure
+(no threads, files, or environment changes, because the sandbox still has to
+confine a clean process), and stop startup by raising ``SystemExit`` through
+a handler; unexpected exceptions propagate rather than being swallowed.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import Callable, Sequence
 
+from .command_guard import enforce_command_guard
 from .tasks import _configure_environment, _ensure_file_sink, _install_gateway_outband_observer
 
 # AIxCoding logging (batches/logging-coverage): a failed startup task is a
@@ -35,9 +48,25 @@ _DETAIL_LEVEL = 5  # mirrors diagnostics.logging_support (session.py precedent)
 # Startup tasks in order; each must stay idempotent + individually fail-safe.
 _TASKS = (_configure_environment, _ensure_file_sink, _install_gateway_outband_observer)
 
+# Pre-sandbox startup checks, called with sys.argv[1:] in order before
+# _enable_sandbox(); each must be pure (no threads, files, or environment
+# changes) and signal a refusal by raising SystemExit.
+_PREFLIGHT_HANDLERS: tuple[Callable[[Sequence[str]], None], ...] = (enforce_command_guard,)
+
+
+def aixcoding_preflight(argv: Sequence[str]) -> None:
+    """Run every pre-sandbox startup check in order.
+
+    Exceptions are not swallowed: a failing check must not silently let a
+    rejected command through (handlers stop startup with ``SystemExit``).
+    """
+    for handler in _PREFLIGHT_HANDLERS:
+        handler(argv)
+
 
 def aixcoding_startup() -> None:
-    """Run every customization startup task; per-task fail-safe, idempotent."""
+    """Enforce the command guard, then run every customization startup task."""
+    enforce_command_guard(sys.argv[1:])
     for task in _TASKS:
         try:
             task()
