@@ -10,7 +10,7 @@ After installation you can start AIxCoding-CLI from a menu or from a terminal on
 - **Kylin OS / UnionTech OS (Linux)**: click AIxCoding-CLI in the Start menu; a terminal opens and the interface appears automatically. Or open a terminal, enter `aixcoding-cli` and press Enter.
 - **macOS**: open Applications and click AIxCoding-CLI; or open Terminal (in Applications → Utilities, or find it with search), enter `aixcoding-cli` and press Enter.
 
-The screen first shows `Starting AIxCoding-CLI...` and then the loading screen. When you see the input field and the top bar, AIxCoding-CLI has started.
+When it starts, the terminal may briefly show `Starting AIxCoding...`. When you see the input field and the top bar, AIxCoding-CLI has started.
 
 When you are done, enter `/exit` or press `Ctrl+Q` to quit; you can also close the terminal window. If the agent is still working on a task, wait for it to finish or interrupt it first, then close.
 
