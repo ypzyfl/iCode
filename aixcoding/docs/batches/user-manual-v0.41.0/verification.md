@@ -719,3 +719,38 @@ audit（24 章映射 / 4 拷贝）通过；check_links 定稿 PASS（165 内锚 
 - 推送：`origin/docs/user-manual-v0.41.0` = `e2c1958d7`（远端新建分支，已设跟踪）。
 - PR：经 GitHub compare 页由责任人创建（base `main_aixcoding_cli`），标题与描述由开发 AI 拟稿；**PR 号待回填本节**。
 - 本节及 plan.md 的回填本身以小额记录 commit 提交（仓库惯例，如 0.38.3 批次的"批次记录补推送"提交）。
+
+## 2026-12-29 B-26：会话用量统计删去示例模型配置名（`glm-4.6 · 工作` / `glm-4.6 · 个人`）
+
+### 1. 责任人指示与登记
+
+- 责任人 2026-12-29 对话直接指示（“文档中包含这个内容了：，例如 `glm-4.6 · 工作` 和 `glm-4.6 · 个人` 请帮我删掉”）。原句自 0.35 轮起即在手册（0.38.3 基线 zh/en `guides/daily-use/sessions.md` L136），非上游 0.39–0.41 新增，属我方口径。
+- 清单：先备份 `_工作底稿\change-list.before-B-26（责任人填写版快照8）.md`；在 B-25 之后、D 类之前原位插入 B-26 块（处理说明留空，与 B-25 同口径——批准依据是责任人对话直接指示）。
+- 条目数据：`items.py` / `items_en.py` 追加 B-26（zh/en 各 1 落点：基线 L136 整行 `replace`；当前文件该行位于 L145）。
+
+### 2. 落盘与对账
+
+```
+apply_items.py --ids B-26 --dry-run（zh-Hans / en）→ 各 1 落点 OK replace
+apply_items.py --ids B-26 --apply（zh-Hans / en）→ 各写入 guides/daily-use/sessions.md 1 行
+git diff --stat -- aixcoding/manual/ → 2 files changed, 2 insertions(+), 2 deletions(-)
+grep -c 'glm-4\.6' aixcoding/manual/{zh-Hans,en}/guides/daily-use/sessions.md → 0 / 0
+verify_items.py（全量重放）→ zh-Hans: ids=50 files=21 identical=21 different=0；en: ids=47 files=20 identical=20 different=0；unexplained: none
+（zh ID = A-01~19 + B-01~26 + D-01~03 + E-01~02；en 无 B-04 / B-22，含 B-26）
+```
+
+### 3. 重出（备份 `_工作底稿\backup-before-B-26（删 glm-4.6 示例）\`：定稿 md/html/pdf + 两个无超链接版）
+
+- `build_manual_final.py`：先以 `--source e64b50cb --version 0.41.0 --prev <备份> --check <备份>` 复现逐字节一致（CHECK OK）；再以 `--source worktree --version 0.41.0 --prev <备份> --out <定稿>` 生成：`groups=7 chapters=24 revision rows=8 lines=4598 bytes=370097`；与备份 `diff` 仅 L435 一行（sessions 章“模型配置”行），其余零差异。
+- `build_nolink_variants.py --out-dir <0.41.0更新后>`：无超链接版 4527 行 / 363361 字节；粘贴用版 4589 行 / 364171 字节；两份 `glm-4.6` 0 命中。
+- `make_pdf.py`：md2html → HTML 243315 字节；**Edge 无头打印在脚本进程退出后才异步落盘**，脚本即时 `exists()` 检查报“PDF 未生成”，稍候文件实际出现且稳定（4,876,188 字节、96 页、尚无书签）——这是 `make_pdf.py` 的竞态（未改脚本，按文件稳定后补书签处理；可作后续脚本改进点）。`add_bookmarks.py` 补书签并自校验通过：**96 页、36 条书签（7 部 / 24 章 / 5 节）、`/PageMode /UseOutlines`**；文本层 `glm-4.6` 0、`tmux` 0、`/think` 4、`快速启动 AIxCoding-CLI` 2。
+
+### 4. 门禁
+
+- `audit_manual.py`（新定稿为基准）：基准章数 24 / 映射 24、4 份 skill 拷贝已核对一致、审计通过。
+- `check_links.py`（定稿）：内锚引用 165 / 失效 0 / 第三方外链 0 / 裸 URL 5，PASS。
+- `check_docs.py --closure`：OK（44 ADR / 71 design / 70 self-review）。
+
+### 5. 提交
+
+- 显式路径提交：`aixcoding/manual/zh-Hans/guides/daily-use/sessions.md`、`aixcoding/manual/en/guides/daily-use/sessions.md`、本批次 `plan.md`、`verification.md`；未纳入 `user-manual-v0.38.2/` 四份与 `aixcoding-launch.py`；**未 push**（等责任人授权）。
