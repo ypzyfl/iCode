@@ -619,7 +619,11 @@ def test_released_wheels_are_installed_and_run_as_pypi_users_get_them() -> None:
 
     for platform in ("macos", "windows"):
         core = ci_jobs[f"test_{platform}_core"]
-        assert core["runs-on"] == f"{platform}-latest"
+        # AIxCoding CD macOS: verify the wheel runner policy for both callers.
+        runner = f"{platform}-latest"
+        if platform == "macos":
+            runner = "${{ inputs.use_large_macos == true && 'macos-15-xlarge' || 'macos-latest' }}"
+        assert core["runs-on"] == runner
         assert core["needs"] == "build"
         [row] = core["strategy"]["matrix"]["include"]
         assert row["label"] == f"{platform}/core"
@@ -653,7 +657,13 @@ def test_releases_upload_the_checked_wheel_to_pypi_without_a_stored_secret() -> 
     names = [step.get("name") or step.get("run") or step["uses"] for step in build]
     check = names.index("Check the release tag names the wheel's version")
     # The tag is checked on every run that releases, after the build and before the wheel is handed on.
-    assert build[check]["if"] == release_runs
+    # AIxCoding CD release: publishing also requires successful builds and no cancellation.
+    assert build[check]["if"] == "needs.resolve-build.outputs.tag != ''"
+    assert release_runs == (
+        "${{ !cancelled() && needs.resolve-build.outputs.tag != '' "
+        "&& needs.resolve-build.result == 'success' && needs.build-wheel.result == 'success' "
+        "&& needs.build-binaries.result == 'success' }}"
+    )
     # A run on a tag builds that very tag: the environment admits the run's ref, not the `ref` input.
     assert '"$TAG" != "$GITHUB_REF_NAME"' in build[check]["run"]
     handed_on = next(i for i, name in enumerate(names) if "upload-artifact" in name)

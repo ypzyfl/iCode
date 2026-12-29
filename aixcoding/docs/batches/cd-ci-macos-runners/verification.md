@@ -28,3 +28,33 @@ gen_customizations: check OK — 208 registration row(s) / 295 marker(s) across 
 ```
 
 本地验证覆盖工作流输入、调用方、调度表达式、跳过 CI 的依赖条件、测试分区及安装器矩阵。未触发远端 Actions，尚未实测 runner 调度、排队时间或费用。
+
+## CLI 发布用例补充复现
+
+在 2d99f71f 上执行以下定向命令，未重跑全量套件。
+
+```text
+uv run pytest tests/app/cli/test_app.py::test_released_wheels_are_installed_and_run_as_pypi_users_get_them tests/app/cli/test_app.py::test_releases_upload_the_checked_wheel_to_pypi_without_a_stored_secret -n0 -q --tb=short
+2 failed in 0.79s
+```
+
+第 622 行期望固定 macOS 标签，第 656 行要求 wheel 版本检查条件与整个发布任务条件完全相同。原定向套件未包含这个文件。
+
+## 第二次补签后复测
+
+将整个 CLI 测试文件纳入原定向套件。两个失败用例均通过，未重复运行全量测试。
+
+```text
+uv run pytest tests/app/cli/test_app.py aixcoding/tests/tools/test_cd_release_versions.py aixcoding/tests/packaging/test_release_installers.py tests/architecture/test_ci_test_partitions.py tests/architecture/test_workflow_action_pins.py -n0 -q --tb=short
+187 passed in 25.51s
+uv run ruff check --no-fix tests/app/cli/test_app.py
+All checks passed!
+uv run ruff format --check tests/app/cli/test_app.py
+1 file already formatted
+uv run python aixcoding/tools/check_r2_diff.py --base 2d99f71f
+check_r2_diff: OK
+uv run python aixcoding/tools/check_r3_markers.py --base 2d99f71f
+check_r3_markers: OK
+uv run python aixcoding/tools/gen_customizations.py --strict
+gen_customizations: check OK — 210 registration row(s) / 297 marker(s) across 35 design(s), 31 retired id(s), 0 warning(s)
+```

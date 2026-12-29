@@ -3,7 +3,7 @@
 - 责任人：张治洲
 - 状态：已确认
 - 确认日期：2026-12-29
-- 确认意见：同意 R2 补充申请，批准同步修改 macOS 架构测试断言
+- 确认意见：同意第二次 R2 补充申请，批准同步修改 CLI 发布测试的两处断言
 
 ## 方案概述
 
@@ -37,10 +37,12 @@ runs-on: ${{ inputs.use_large_macos == true && 'macos-15-xlarge' || 'macos-lates
 | `.github/workflows/ci.yml` | test_macos_core 的 runs-on 采用相同表达式并加标记 | +2/−1，独立 core 任务需要单独调度 |
 | `.github/workflows/cd.yml` | 在 jobs.ci.with 传入 use_large_macos 为 true 并加标记 | +2/−0，只有主 CD 调用方知道此次调度意图 |
 | `tests/architecture/test_ci_test_partitions.py` | 在 test_platform_shards_cover_every_test_module_once 的 runner 赋值后增加 R3 标记、macOS 条件及完整调度表达式的期望值 | +3/−0，期望值须在读取工作流的原架构断言处更新 |
+| `tests/app/cli/test_app.py` | test_released_wheels_are_installed_and_run_as_pypi_users_get_them，macOS 严格匹配完整的动态调度表达式，Windows 仍严格匹配 windows-latest | +5/−1，含 R3 标记，保留原位的跨平台 wheel 安装检查 |
+| `tests/app/cli/test_app.py` | test_releases_upload_the_checked_wheel_to_pypi_without_a_stored_secret，分别严格核对 wheel 标签检查及 release 完整条件，包括未取消、非空标签和三个直接依赖成功 | +8/−1，含 R3 标记，保留原位的发布顺序、标签一致性和 PyPI 权限检查 |
 
-合计上游三个文件，最多 +14/−2。工作流字段先于产品代码执行，不能移入定制 Python 包。无新增依赖。
+合计上游 4 个文件，最多 +27/−4。工作流字段先于产品代码执行，不能移入定制 Python 包。无新增依赖。
 
-2026-12-29 补充签认覆盖架构测试。原测试在检查分片完整性前直接比较固定的 runner 字符串，仅增加定制目录测试无法修复该断言。保留逐任务严格相等断言、Linux 和 Windows 期望值及分片完整性检查，不新增跳过或豁免。
+第一次补充签认覆盖架构测试。保留逐任务严格相等断言、Linux 和 Windows 期望值及分片完整性检查。第二次补充签认覆盖在 `2d99f71f` 复现的两条 CLI 断言。它们直接读取工作流，无法通过定制目录测试替换。本次补充仅调整测试，不修改 CI、CD 或产品代码，不增加跳过或豁免。
 
 ## 定制文件与改动清单
 
@@ -57,6 +59,8 @@ runs-on: ${{ inputs.use_large_macos == true && 'macos-15-xlarge' || 'macos-lates
 | cd-ci-macos-runners:core | .github/workflows/ci.yml | AIxCoding CD macOS: select core | 1 | test_macos_core.runs-on | 高（测试资源） | 〔随点迁移〕随 input |
 | cd-ci-macos-runners:caller | .github/workflows/cd.yml | AIxCoding CD macOS: request | 1 | ci.with.use_large_macos | 高（付费资源） | 〔随点迁移〕随 input |
 | cd-ci-macos-runners:partition-test | tests/architecture/test_ci_test_partitions.py | AIxCoding CD macOS: verify the shared runner policy. | 1 | test_platform_shards_cover_every_test_module_once | 高（架构测试） | 〔随点迁移〕随 input |
+| cd-ci-macos-runners:wheel-runner | tests/app/cli/test_app.py | AIxCoding CD macOS: verify the wheel runner policy | 1 | test_released_wheels_are_installed_and_run_as_pypi_users_get_them | 高（安装测试） | 〔随点迁移〕随 input |
+| cd-ci-macos-runners:release-gate | tests/app/cli/test_app.py | AIxCoding CD release: publishing also requires | 1 | test_releases_upload_the_checked_wheel_to_pypi_without_a_stored_secret | 高（发布条件） | 〔机制退役〕分支发布校验退役 |
 
 ## 上游假设、验证与回退
 

@@ -10,4 +10,6 @@
 
 通过 uv run 执行定向 pytest，覆盖 aixcoding/tests/tools/test_cd_release_versions.py、aixcoding/tests/packaging/test_release_installers.py、tests/architecture/test_ci_test_partitions.py 和 tests/architecture/test_workflow_action_pins.py。执行 Ruff 只读检查、格式检查、R2/R3、定制点登记及文档检查。沿用不重复全量回归的要求。
 
+补充 CLI 发布回归：运行 `tests/app/cli/test_app.py`，覆盖平台 runner、wheel 校验顺序、发布条件和 PyPI 权限。确认 release 条件仍包含 wheel 校验所需的非空标签条件，并额外要求未取消及解析、wheel、二进制任务全部成功。
+
 远端验收时以新提交为准，主 CD 选择 test，ref 留空，skip_ci 关闭。查看三个测试分片的 Requested labels，另核对普通 PR 分片的默认标签。选择 macos 只能缩小二进制构建范围。真实调度、排队时间和费用须以 Actions 记录为准，未运行时明确标注。
