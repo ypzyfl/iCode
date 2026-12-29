@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import re
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from pathlib import Path
 
 import pytest
@@ -381,6 +381,9 @@ class _IdleEngine:
 
     def execution_busy(self) -> bool:
         return False
+
+    def reserve_slash_names(self, _names: Iterable[str]) -> None:
+        return
 
     async def shutdown(self) -> None:
         return

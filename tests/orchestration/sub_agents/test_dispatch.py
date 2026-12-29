@@ -30,8 +30,10 @@ from chrys.foundation.errors import ErrorKind
 from chrys.foundation.events.bus import EventBus
 from chrys.foundation.events.types import (
     ApprovalAutoFulfillBlocked,
+    CompactionSample,
     InvocationCompactionCommitted,
     InvocationCompactionFinished,
+    InvocationCompactionProgress,
     InvocationCompactionStarted,
     InvocationRetryAttempt,
     InvocationStarted,
@@ -252,8 +254,10 @@ async def test_parallel_sub_agent_invocations_prepare_independent_runtime_snapsh
 
         reminder: _RecordingReminder
 
-        def create_session(self) -> AgentSession:
-            return AgentSession()
+        def create_session(
+            self, *, session_id: str | None = None, scope_fingerprint: str | None = None
+        ) -> AgentSession:
+            return AgentSession(session_id=session_id, scope_fingerprint=scope_fingerprint)
 
     reminder = _RecordingReminder()
     ready = asyncio.Event()
@@ -344,8 +348,10 @@ async def test_sub_agent_concurrency_limit_rejects_excess_and_releases_slot(
     class _Agent:
         client = MockChatClient()
 
-        def create_session(self) -> AgentSession:
-            return AgentSession()
+        def create_session(
+            self, *, session_id: str | None = None, scope_fingerprint: str | None = None
+        ) -> AgentSession:
+            return AgentSession(session_id=session_id, scope_fingerprint=scope_fingerprint)
 
     tool = tools._make_tool(
         "Explore",
@@ -384,8 +390,10 @@ async def test_local_sub_agent_missing_limit_uses_shared_default() -> None:
     class _Agent:
         client = MockChatClient()
 
-        def create_session(self) -> AgentSession:
-            return AgentSession()
+        def create_session(
+            self, *, session_id: str | None = None, scope_fingerprint: str | None = None
+        ) -> AgentSession:
+            return AgentSession(session_id=session_id, scope_fingerprint=scope_fingerprint)
 
     tool = tools._make_tool(
         "Explore",
@@ -419,10 +427,19 @@ async def test_acp_sub_agent_missing_limit_uses_shared_default() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sub_agent_invocation_closes_approval_middleware(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Per-invocation approval middleware should not leave bus handlers behind."""
-    import chrys.orchestration.sub_agents.tools as sub_agent_module
+async def test_sub_agent_registers_current_approval_mode_and_closes_middleware(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mode change while resolving roots reaches the child before its first call."""
+    from chrys.service.agent_middleware.control.approval import ApprovalRoots
+    from tests.support.threads import HeldWorkspaceRead
 
+    held = HeldWorkspaceRead()
+    resolve = ApprovalRoots.resolve
+
+    def read_roots(workspace, archive):
+        held()
+        return resolve(workspace, archive)
+
+    monkeypatch.setattr(ApprovalRoots, "resolve", staticmethod(read_roots))
     bus = EventBus()
     controller_kwargs: dict[str, object] = {}
 
@@ -434,6 +451,7 @@ async def test_sub_agent_invocation_closes_approval_middleware(monkeypatch: pyte
 
         async def execute(self) -> str:
             approval_mw = next(m for m in self.run_kwargs["middleware"] if isinstance(m, ApprovalMiddleware))
+            assert approval_mw.approval_mode is ApprovalMode.MANUAL
             await approval_mw._ensure_auto_fulfill_block_subscription()
             assert approval_mw._on_auto_fulfill_blocked in bus._handlers[ApprovalAutoFulfillBlocked]
             return "done"
@@ -462,8 +480,10 @@ async def test_sub_agent_invocation_closes_approval_middleware(monkeypatch: pyte
     class _Agent:
         client = MockChatClient()
 
-        def create_session(self) -> AgentSession:
-            return AgentSession()
+        def create_session(
+            self, *, session_id: str | None = None, scope_fingerprint: str | None = None
+        ) -> AgentSession:
+            return AgentSession(session_id=session_id, scope_fingerprint=scope_fingerprint)
 
     reminder = _Reminder()
     tool = tools._make_tool(
@@ -475,7 +495,14 @@ async def test_sub_agent_invocation_closes_approval_middleware(monkeypatch: pyte
         stream_attempt_timeout=1.0,
     )
 
-    assert await tool.func(prompt="hi") == "done"
+    child = asyncio.create_task(tool.func(prompt="hi"))
+    try:
+        await held.wait_for_heartbeat()
+        tools.set_approval_mode(ApprovalMode.MANUAL)
+    finally:
+        held.release.set()
+        await asyncio.gather(child, return_exceptions=True)
+    assert child.result() == "done"
     assert controller_kwargs["max_retries"] == 9
     assert bus._handlers[ApprovalAutoFulfillBlocked] == []
 
@@ -521,8 +548,10 @@ async def test_sub_agent_cleanup_continues_when_usage_drain_is_cancelled(
     class _Agent:
         client = MockChatClient()
 
-        def create_session(self) -> AgentSession:
-            return AgentSession()
+        def create_session(
+            self, *, session_id: str | None = None, scope_fingerprint: str | None = None
+        ) -> AgentSession:
+            return AgentSession(session_id=session_id, scope_fingerprint=scope_fingerprint)
 
     tool = tools._make_tool(
         "Explore",
@@ -619,6 +648,8 @@ async def test_pre_controller_hook_cancellation_keeps_terminal_audit_discoverabl
 
     envelope = json.loads((sessions_dir(tmp_path) / starts[0].sub_agent_log_file).read_text(encoding="utf-8"))
     assert envelope["meta"]["status"] == "cancelled"
+    assert envelope["meta"]["last_error"] == "cancelled"
+    assert envelope["meta"]["result_preview"] == ""
     assert envelope["meta"]["ended_at"]
 
 
@@ -661,8 +692,10 @@ async def test_sub_agent_cleanup_handles_failure_before_event_middleware_assignm
     class _Agent:
         client = MockChatClient()
 
-        def create_session(self) -> AgentSession:
-            return AgentSession()
+        def create_session(
+            self, *, session_id: str | None = None, scope_fingerprint: str | None = None
+        ) -> AgentSession:
+            return AgentSession(session_id=session_id, scope_fingerprint=scope_fingerprint)
 
     tool = tools._make_tool(
         "Explore",
@@ -718,8 +751,10 @@ async def test_sub_agent_last_words_retry_callback_publishes_current_invocation(
         async def __aexit__(self, *_exc: object) -> None:
             return None
 
-        def create_session(self) -> AgentSession:
-            return AgentSession()
+        def create_session(
+            self, *, session_id: str | None = None, scope_fingerprint: str | None = None
+        ) -> AgentSession:
+            return AgentSession(session_id=session_id, scope_fingerprint=scope_fingerprint)
 
     class _LastWordsGenerator:
         def __init__(self, *, publish_retry, **_kwargs: object) -> None:  # type: ignore[no-untyped-def]
@@ -786,6 +821,12 @@ async def test_sub_agent_compaction_status_callback_publishes_current_invocation
     bus = EventBus()
     starts: list[InvocationStarted] = []
     compaction_started: list[InvocationCompactionStarted] = []
+    progress: list[InvocationCompactionProgress] = []
+
+    async def capture(event: InvocationCompactionProgress) -> None:
+        progress.append(event)
+
+    await bus.subscribe(InvocationCompactionProgress, capture)
     compaction_finished: list[InvocationCompactionFinished] = []
     compaction_committed: list[InvocationCompactionCommitted] = []
     captured_publish_status = None
@@ -823,8 +864,10 @@ async def test_sub_agent_compaction_status_callback_publishes_current_invocation
         async def __aexit__(self, *_exc: object) -> None:
             return None
 
-        def create_session(self) -> AgentSession:
-            return AgentSession()
+        def create_session(
+            self, *, session_id: str | None = None, scope_fingerprint: str | None = None
+        ) -> AgentSession:
+            return AgentSession(session_id=session_id, scope_fingerprint=scope_fingerprint)
 
     class _LastWordsGenerator:
         def __init__(self, *, publish_status=None, **kwargs: object) -> None:  # type: ignore[no-untyped-def]
@@ -843,6 +886,7 @@ async def test_sub_agent_compaction_status_callback_publishes_current_invocation
         async def execute(self) -> str:
             assert captured_publish_status is not None
             await captured_publish_status(CompactionStatus(compaction_id="c-1", stage="started"))
+            await captured_publish_status(CompactionStatus("c-1", "progress", sample=CompactionSample(125, 1)))
             await captured_publish_status(
                 CompactionStatus(
                     compaction_id="c-1",
@@ -895,7 +939,14 @@ async def test_sub_agent_compaction_status_callback_publishes_current_invocation
     assert compaction_started[0].agent_name == "Explore Agent"
     assert compaction_started[0].origin.invocation_id == starts[0].origin.invocation_id
     assert compaction_started[0].compaction_id == "c-1"
-    assert compaction_started[0].session_id == "s-1"
+    assert starts[0].origin.session_id == "s-1"
+    assert all(
+        event.session_id == starts[0].origin.session_id
+        for event in [*compaction_started, *progress, *compaction_finished, *compaction_committed]
+    )
+    assert [(event.origin, event.compaction_id, event.sample) for event in progress] == [
+        (starts[0].origin, "c-1", CompactionSample(125, 1))
+    ]
     assert len(compaction_finished) == 1
     assert compaction_finished[0].origin.invocation_id == starts[0].origin.invocation_id
     assert compaction_finished[0].compaction_id == "c-1"
@@ -936,8 +987,10 @@ async def test_registered_parallel_invocations_get_independent_compaction_state(
         async def __aexit__(self, *_exc: object) -> None:
             return None
 
-        def create_session(self) -> AgentSession:
-            return AgentSession()
+        def create_session(
+            self, *, session_id: str | None = None, scope_fingerprint: str | None = None
+        ) -> AgentSession:
+            return AgentSession(session_id=session_id, scope_fingerprint=scope_fingerprint)
 
     seen: list[tuple[object, object, object]] = []
     usage_reports: list[tuple[object, ...]] = []

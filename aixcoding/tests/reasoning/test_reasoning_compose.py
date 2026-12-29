@@ -328,3 +328,24 @@ def test_directory_failure_degrades_with_a_detail_record(
     messages = [record.getMessage() for record in detail_capture]
     assert sum("models directory unavailable" in message for message in messages) == 1
     assert sum("模型目录不可用" in message for message in messages) == 1
+
+
+def test_rewrite_fails_fast_while_a_publication_holds_the_directory_lock(
+    catalog_disk: Path,
+) -> None:
+    """A busy models directory rejects the rewrite instead of racing the writer.
+
+    Holding the very cross-process lock a concurrent catalog publication or
+    profile deletion takes stands in for that other process: the rewrite must
+    fail fast with the busy-directory error and leave the file untouched.
+    """
+    catalog_disk.mkdir()
+    catalog = catalog_module.parse_catalog(_payload(efforts=["low", "high"], default="high"))
+    catalog_module.apply_catalog(catalog)
+    path = catalog_disk / "deepseek-v4.yaml"
+    before = path.read_bytes()
+
+    with catalog_module.model_directory_lock(catalog_disk), pytest.raises(ModelCatalogError, match="模型目录暂不可写"):
+        catalog_module.rewrite_profile_reasoning("deepseek-v4", "high")
+    assert path.read_bytes() == before, "a busy directory must not touch the file"
+    assert not list(catalog_disk.glob(f"*{catalog_module.PROFILE_TMP_SUFFIX}")), "no staging file is left behind"

@@ -8,7 +8,7 @@ import asyncio
 import contextlib
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -35,7 +35,7 @@ from chrys.orchestration.startup import RuntimeBootstrap
 from tests.support.platform_fakes import platform_with_config_dir
 from tests.support.symlinks import junction_or_skip, symlink_or_skip
 from tests.support.toasts import shown_toasts
-from tests.support.tui_app_harness import await_engine_startup
+from tests.support.tui_app_harness import ShutdownOnlyEngine, await_engine_startup, make_chrys_app
 from tests.support.tui_helpers import main_screen_parts
 from tests.support.workspace_registry import default_workspace_registry as default_workspace_registry
 from tests.support.workspace_registry import move_profile_to_legacy_path, retarget_workdir_alias, save_chat_session
@@ -44,8 +44,42 @@ TARGET_SESSION = "0f1e2d3c-4b5a-4968-8776-655443322110"
 MISSING_SESSION = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 
 
+def test_managed_startup_model_does_not_change_the_process_pointer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import argparse
+
+    from chrys.app.tui.app import _apply_startup_active_model_selection
+    from chrys.service.profiles.models.registry import ModelProfileRegistry
+    from chrys.service.profiles.models.schema import ModelProfile
+
+    monkeypatch.setenv("CHRYS_MODEL_PROFILE", "native")
+    models = ModelProfileRegistry()
+    profile = ModelProfile(id="acme/check:model/local@origin", name="acme/check:model/local")
+    models.managed[profile.id] = profile
+    base = LoadedSettings(settings=Settings(), provenance={})
+    loaded = _apply_startup_active_model_selection(argparse.ArgumentParser(), base, models, profile.name)
+    assert (
+        loaded.session_default_model
+        and loaded.session_default_model.value == loaded.settings.model_profile == profile.id
+    )
+    assert os.environ["CHRYS_MODEL_PROFILE"] == "native"
+
+    models.managed.clear()
+    models.register(ModelProfile(id="shadow", name=profile.name))
+    with pytest.raises(SystemExit):
+        _apply_startup_active_model_selection(argparse.ArgumentParser(), base, models, profile.name)
+    assert os.environ["CHRYS_MODEL_PROFILE"] == "native"
+
+    stale = profile.id.upper()
+    models.register(ModelProfile(id="other", name=stale))
+    with pytest.raises(SystemExit):
+        _apply_startup_active_model_selection(argparse.ArgumentParser(), base, models, stale)
+    assert os.environ["CHRYS_MODEL_PROFILE"] == "native"
+
+
 @pytest.mark.parametrize("show_startup_loading", [False, True])
-async def test_main_screen_paints_before_engine_construction(tmp_path: Path, show_startup_loading: bool) -> None:
+async def test_main_screen_paints_before_engine_construction(
+    tmp_path: Path, show_startup_loading: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from chrys.app.tui import app as tui_module
     from chrys.service.profiles.agents.registry import AgentProfileRegistry
     from chrys.service.profiles.agents.schema import AgentProfile
@@ -53,6 +87,10 @@ async def test_main_screen_paints_before_engine_construction(tmp_path: Path, sho
     from tests.support.tui_app_harness import ShutdownOnlyEngine
     from tests.support.waiting import DEFAULT_WAIT_TIMEOUT, MAIN_SCREEN_BUILD_TIMEOUT, wait_for
 
+    # This checks startup painting; native branch watching has dedicated coverage.
+    monkeypatch.setattr(
+        "chrys.app.tui.util.git_branch.GitBranchMonitor._start_observer", lambda _monitor, _target: None
+    )
     started = asyncio.Event()
     frames: list[object] = []
 
@@ -69,9 +107,10 @@ async def test_main_screen_paints_before_engine_construction(tmp_path: Path, sho
                 assert frames[0].id == "_default"
             return super()._build_main_screen()
 
-        async def _start_engine(self, profile, screen) -> None:
+        async def _start_engine(self, profile, screen) -> bool:
             assert screen in frames
             started.set()
+            return True
 
     registry = AgentProfileRegistry()
     registry.register(AgentProfile(name="Code"))
@@ -122,8 +161,9 @@ async def test_cancelled_startup_ignores_late_refresh_callback() -> None:
             callback_ready.set_result(callback)
             return True
 
-        async def _start_engine(self, profile: object, screen: object) -> None:
+        async def _start_engine(self, profile: object, screen: object) -> bool:
             starts.append(profile)
+            return True
 
     task = asyncio.create_task(
         ChrysApp._start_engine_after_refresh(RefreshGate(), object(), object())  # type: ignore[arg-type]
@@ -170,6 +210,97 @@ def test_tui_startup_profile_accepts_id_and_display_name() -> None:
 
     assert resolve_launch_profile(registry, "qa-id") is qa
     assert resolve_launch_profile(registry, "quality agent") is qa
+
+
+@pytest.mark.parametrize("name", ["acme/check:agent/missing", "ACME/CHECK:AGENT/MISSING", "agent_" + "a" * 24])
+async def test_missing_plugin_agent_reports_a_startup_error(tmp_path: Path, name: str, capsys) -> None:
+    from chrys.service.profiles.agents.registry import AgentProfileRegistry
+    from chrys.service.profiles.agents.schema import AgentProfile
+
+    registry = AgentProfileRegistry()
+    registry.register(AgentProfile(name="Code"))
+    registry.register(AgentProfile(name="Other", display_name=name))
+    app = make_chrys_app(tmp_path, agent_registry=registry, profile_name=name, show_startup_loading=True)
+    async with app.run_test() as pilot:
+        await await_engine_startup(app, pilot)
+    assert app.return_code == 1
+    assert name in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("reload_first", [True, False])
+async def test_restore_uses_saved_agent_when_default_plugin_is_unavailable(
+    tmp_path: Path, agent_engine, reload_first: bool
+) -> None:
+    from chrys.foundation.config.user_settings import user_settings_path
+    from chrys.foundation.events.types import SessionClear, SessionNew, SessionOnlySwitch, SettingsReload
+    from chrys.foundation.models.session_surface import SessionSurface
+    from chrys.service.plugins.plan import apply_plan, plan_install
+    from chrys.service.profiles.agents.registry import AgentProfileRegistry
+    from chrys.service.profiles.agents.schema import AgentProfile
+    from chrys.service.profiles.models.registry import ModelProfileRegistry
+    from chrys.service.profiles.models.schema import ModelProfile
+    from chrys.service.state.store import JsonFileStateStore
+
+    store = JsonFileStateStore(tmp_path / "sessions")
+    await store.save_session(TARGET_SESSION, {"messages": []}, primary_cwd=str(tmp_path), agent_profile="Code")
+    agents = AgentProfileRegistry()
+    agents.register(AgentProfile(name="Code"))
+    agents.register(AgentProfile(name="QA"))
+    models = ModelProfileRegistry()
+    models.register(ModelProfile(id="test", name="Test", provider="mock", model_id="mock"))
+    bus = EventBus()
+    settings = Settings(default_agent="acme/check:agent/missing", model_profile="test")
+    engine = agent_engine(
+        bus,
+        settings=settings,
+        agent_registry=agents,
+        model_registry=models,
+        state_store=store,
+        surface=SessionSurface.TUI,
+    )
+    app = make_chrys_app(
+        tmp_path,
+        settings=settings,
+        engine=engine,
+        event_bus=bus,
+        state_store=store,
+        agent_registry=agents,
+        model_registry=models,
+        startup_session_id=TARGET_SESSION,
+        show_startup_loading=True,
+    )
+    async with app.run_test() as pilot:
+        await await_engine_startup(app, pilot)
+        assert engine.session_id == TARGET_SESSION
+        assert engine.session.agent_profile.name == "Code"
+        assert engine.current.loaded is not None
+
+        await bus.publish(SessionOnlySwitch(agent="QA"), raise_handler_errors=True)
+        assert engine.session.agent_profile.name == "QA"
+        clear = SessionClear(session_id=TARGET_SESSION)
+        await bus.publish(clear, raise_handler_errors=True)
+        assert not clear.result.committed and clear.result.error is not None
+        assert engine.session_id == TARGET_SESSION
+
+        directory = user_settings_path().parent
+        package = tmp_path / "check"
+        package.mkdir()
+        (package / "icode.plugin.yaml").write_text(
+            "plugin_api: 1\nid: acme/check\nversion: 1.0.0\ncomponents:\n  agent/missing: {path: agent.yaml}\n",
+            encoding="utf-8",
+        )
+        (package / "agent.yaml").write_text("name: Reviewer\ninstructions: Review.\n", encoding="utf-8")
+        plan, source = plan_install(directory, str(package), scope="user")
+        apply_plan(directory, plan, fetched_source=source, confirm_digest=plan.plan_digest)
+        if reload_first:
+            await bus.publish(SettingsReload(manual=True, session_id=TARGET_SESSION), raise_handler_errors=True)
+            assert engine.session.agent_profile.name == "QA"
+            assert engine.session.launch_agent.id == agents.get(settings.default_agent).id
+        new = SessionNew()
+        await bus.publish(new, raise_handler_errors=True)
+        assert new.result.committed and new.result.error is None
+        assert engine.session.agent_profile.name == settings.default_agent
+        assert engine.session.launch_agent.id == engine.session.agent_profile.id
 
 
 def test_tui_startup_profile_falls_back_to_code_when_preferred_missing() -> None:
@@ -247,9 +378,12 @@ def test_main_restores_terminal_when_app_run_raises(
 
     calls: list[str] = []
 
-    class _App:
+    class _App(tui_app.ChrysApp):
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             self._return_code = 1
+
+        def enable_session_takeover(self) -> None:
+            return
 
         def run(self) -> None:
             calls.append("run")
@@ -276,6 +410,7 @@ def test_main_restores_terminal_when_app_run_raises(
     monkeypatch.setattr(tui_app, "stop_debug_logging", lambda _runtime: calls.append("stop-debug"))
     monkeypatch.setattr(tui_app, "_restore_terminal_after_run", lambda _app: calls.append("restore-terminal"))
     monkeypatch.setattr(tui_app, "_reset_terminal_title_after_run", lambda: calls.append("reset-title"))
+    monkeypatch.setattr(tui_app, "_print_settings_save_failure", lambda _app: calls.append("tell-unsaved"))
     monkeypatch.setattr(tui_app, "ask_terminal", lambda _env, *, enabled: None)
     monkeypatch.setattr(tui_app, "EventBus", object)
     monkeypatch.setattr(tui_app, "AgentProfileRegistry", _Registry)
@@ -286,7 +421,7 @@ def test_main_restores_terminal_when_app_run_raises(
     with pytest.raises(RuntimeError, match="boom"):
         tui_app.main(app_cls=_App)  # type: ignore[arg-type]
 
-    assert calls == ["run", "restore-terminal", "reset-title", "stop-debug"]
+    assert calls == ["run", "restore-terminal", "reset-title", "tell-unsaved", "stop-debug"]
 
 
 @pytest.mark.parametrize("entry", ["workdir", "alias", "junction"])
@@ -767,7 +902,7 @@ async def test_start_engine_surfaces_early_startup_failure() -> None:
     app._deferred_settings_warnings = []
     screen = _attach_startup_facade(_Screen())
 
-    await app._start_engine(object(), screen)  # type: ignore[arg-type]
+    assert await app._start_engine(object(), screen) is False  # type: ignore[arg-type]
 
     assert loading_states == [False]
     assert flashes == [("Agent startup failed: startup exploded", True)]
@@ -940,10 +1075,10 @@ async def test_explicit_startup_restore_waits_for_choice_and_retries(outcome: st
     app._engine.start.assert_not_awaited()
 
 
-async def test_main_screen_startup_restore_requires_matching_success_event() -> None:
+async def test_main_screen_startup_restore_requires_the_request_result() -> None:
     from chrys.app.tui.screens.main.screen import MainScreen
     from chrys.app.tui.screens.main.state import MainScreenServices
-    from chrys.foundation.events.types import SessionRestored
+    from chrys.foundation.events.types import SessionRestored, SessionTransitionResult
 
     bus = EventBus()
 
@@ -957,7 +1092,11 @@ async def test_main_screen_startup_restore_requires_matching_success_event() -> 
         ) -> RestoreRequest:
             assert allow_while_loading is True
             if self.publish_success:
-                await bus.publish(SessionRestored(session_id=session_id))
+                await bus.publish(SessionRestored(session_id="another-session"))
+                return SessionTransitionResult(
+                    request_id="restore", session_id=session_id, committed=True, runtime_session_id=session_id
+                )
+            await bus.publish(SessionRestored(session_id=session_id))
             return self.request
 
     screen = object.__new__(MainScreen)
@@ -1049,7 +1188,8 @@ async def test_startup_sidebar_waits_for_reset_and_choice_without_changing_loadi
     )
     app._choose_new_startup_session = choose
     async with WidgetApp(lambda: panel).run_test():
-        await app._start_engine(object(), main)
+        # Starting a new session instead leaves the one the launch asked for unopened.
+        assert await app._start_engine(object(), main) is not start_new
         assert calls.index("cancel") < calls.index("reset") < calls.index("choice")
         assert loading is not start_fails
         assert str(panel.query_one(".workspace-empty").render()) == (
@@ -1253,7 +1393,7 @@ async def test_start_engine_drops_deferred_settings_warnings_after_a_successful_
 
 
 async def test_start_engine_flushes_deferred_settings_warnings_when_falling_back() -> None:
-    """A failed restore leaves the bootstrap settings in force, so their warnings are due."""
+    """A failed restore reports the fallback directory's warnings."""
     calls: list[object] = []
 
     class _Engine:
@@ -1315,14 +1455,17 @@ async def test_start_engine_flushes_deferred_settings_warnings_when_falling_back
     app._startup_session_id = "session-1"
     app._startup_workspace_id = None
     app._bus = bus
-    app._deferred_settings_warnings = [Warning(code="settings_layer_warning", message="From the launch cwd.")]
+    app._deferred_settings_warnings = [Warning(code="stale", message="From the saved workspace.")]
+    app._settings_handle = SettingsHandle(
+        LoadedSettings(settings=Settings(), provenance={}, unknown_keys=("unknown.key",))
+    )
 
     from unittest.mock import AsyncMock
 
     app._choose_new_startup_session = AsyncMock(return_value=True)
     await app._start_engine(object(), _Screen())  # type: ignore[arg-type]
 
-    assert calls == ["prepare", "reset_restore", ("flushed", "settings_layer_warning"), "start"]
+    assert calls == ["prepare", "reset_restore", ("flushed", "setting_unknown_keys"), "start"]
     assert app._deferred_settings_warnings == []
 
 
@@ -1334,6 +1477,7 @@ async def test_start_engine_flushes_deferred_settings_warnings_when_falling_back
         ("zh-Hans", "failed", "重新启动"),
         ("zh-Hans", "declined", "重新启动"),
         ("zh-Hans", "no-success", ""),
+        ("zh-Hans", "workspace-changed", "请重新打开会话"),
         ("zh-Hans", "fresh", ""),
         ("zh-Hans", "fresh-missing", "重新启动"),
     ],
@@ -1364,13 +1508,20 @@ async def test_workspace_startup_error_is_localized(tmp_path, locale, outcome, r
     screen = create_autospec(MainScreen, instance=True)
     if outcome == "declined":
         screen.restore_startup_session.return_value = "declined"
+    elif outcome == "workspace-changed":
+        from chrys.foundation.events.types import Error
+        from chrys.orchestration.engine.session_lifecycle import _RESTORE_WORKSPACE_CHANGED
+
+        screen.restore_startup_session.return_value = Error(
+            code="session_workspace_changed", display_message=_RESTORE_WORKSPACE_CHANGED.bind()
+        )
     elif outcome == "no-success":
         screen.restore_startup_session.return_value = "failed"
     else:
         screen.restore_startup_session.side_effect = MissingWorkspacePrimary(str(tmp_path / "missing"))
 
     profile = object()
-    await app._start_engine(profile, screen)
+    assert await app._start_engine(profile, screen) is False
 
     app.exit.assert_called_once()
     assert app.exit.call_args.kwargs["return_code"] == 1
@@ -1385,6 +1536,9 @@ async def test_workspace_startup_error_is_localized(tmp_path, locale, outcome, r
         app._engine.start.assert_awaited_once()
         assert message.splitlines()[0] == tui_i18n.render_str(app.localizer, failure.display_message)
         assert restart_text in message
+    elif outcome == "workspace-changed":
+        assert restart_text in message
+        app._engine.start.assert_not_awaited()
     elif outcome == "no-success":
         assert "无法恢复会话" in message
         app._engine.start.assert_not_awaited()
@@ -1488,6 +1642,10 @@ def test_tui_argv_restore_ignores_workdir_until_replacement_is_chosen(
     from tests.support.tui_helpers import click_when_settled
     from tests.support.workspace_registry import make_workdirs, write_launch_settings
 
+    # This checks restore ownership; native branch watching has dedicated coverage.
+    monkeypatch.setattr(
+        "chrys.app.tui.util.git_branch.GitBranchMonitor._start_observer", lambda _monitor, _target: None
+    )
     store, launch, _ = workspace_argv
     primary, override, replacement = make_workdirs(tmp_path, "primary", "override", "replacement")
     workspace_primary = primary
@@ -1534,7 +1692,7 @@ def test_tui_argv_restore_ignores_workdir_until_replacement_is_chosen(
                 await click_when_settled(pilot, "#confirm-yes")
             else:
                 await _choose_folder(pilot, dialog, tmp_path, replacement)
-        await await_engine_startup(app)
+        await await_engine_startup(app, pilot)
         assert registry.snapshot().workspace_id_for_session(TARGET_SESSION) == (
             None if entry == "choose-replacement" else workspace.id
         )
@@ -1553,7 +1711,8 @@ def test_tui_argv_restore_ignores_workdir_until_replacement_is_chosen(
 
 
 @pytest.mark.parametrize(
-    "outcome", ["new", "missing", "move", "refused", "saved-open-failed", "installed-restore-failed"]
+    "outcome",
+    ["new", "missing", "move", "refused", "selected-folder-gone", "saved-open-failed", "installed-restore-failed"],
 )
 def test_tui_workspace_argv(registry, workspace_argv, monkeypatch, tmp_path, outcome):
     from chrys.foundation.config.spec import Source
@@ -1612,7 +1771,19 @@ def test_tui_workspace_argv(registry, workspace_argv, monkeypatch, tmp_path, out
 
         monkeypatch.setattr(SessionLifecycle, "_restore_terminal_fsm_from_history", fail_after_install)
 
-    failing = outcome in {"refused", "saved-open-failed", "installed-restore-failed"}
+    if outcome == "selected-folder-gone":
+        from chrys.service.state.locks import ActiveSessionGuard
+
+        acquire = ActiveSessionGuard.acquire_for_restore
+
+        def move_then_lock(guard, session_id, *, timeout):
+            os.chdir(tmp_path)
+            primary.rename(tmp_path / "moved")
+            return acquire(guard, session_id, timeout=timeout)
+
+        monkeypatch.setattr(ActiveSessionGuard, "acquire_for_restore", move_then_lock)
+
+    failing = outcome in {"missing", "refused", "selected-folder-gone", "saved-open-failed", "installed-restore-failed"}
 
     async def examine(app, pilot):
         if failing:
@@ -1628,7 +1799,7 @@ def test_tui_workspace_argv(registry, workspace_argv, monkeypatch, tmp_path, out
             dialog = await _top_screen(pilot, StartupSessionChoiceDialog)
             assert "was not found" in str(dialog.query_one("#confirm-message", Static).content)
             await click_when_settled(pilot, "#confirm-yes")
-        await await_engine_startup(app)
+        await await_engine_startup(app, pilot)
         engine = app._engine
         assert Path.cwd().samefile(primary)
         assert engine.workspace.primary_cwd == str(primary)
@@ -1658,9 +1829,16 @@ def test_tui_workspace_argv(registry, workspace_argv, monkeypatch, tmp_path, out
         with pytest.raises(SystemExit) as failed:
             launch(args, examine)
         assert failed.value.code == 1
+        if outcome == "missing":
+            assert any("was not found" in message for message in messages)
+            assert not report.exists()
+            return
         assert (store.session_dir(TARGET_SESSION) / "session.json").read_bytes() == before
         assert not report.exists()
-        if outcome == "refused":
+        if outcome == "selected-folder-gone":
+            assert any(str(primary) in message and "does not exist" in message for message in messages)
+            assert registry.snapshot().workspace_id_for_session(TARGET_SESSION) == previous.id
+        elif outcome == "refused":
             assert any("membership disk full" in message for message in messages)
             assert registry.snapshot().workspace_id_for_session(TARGET_SESSION) == previous.id
             assert original_path.read_bytes() == profile_bytes
@@ -1706,7 +1884,7 @@ async def test_failed_startup_build_settles_workspace_sidebar_after_dismissal(tm
             pilot=pilot,
             timeout=MAIN_SCREEN_BUILD_TIMEOUT,
         )
-        await await_engine_startup(app)
+        await await_engine_startup(app, pilot)
         main = next(screen for screen in app.screen_stack if isinstance(screen, MainScreen))
         assert main.is_startup_agent_loading() is False
         await click_when_settled(pilot, "#agent-load-ok")
@@ -1720,3 +1898,87 @@ async def test_failed_startup_build_settles_workspace_sidebar_after_dismissal(tm
             pilot=pilot,
         )
         assert not any(notice.title == "Agent startup failed" for notice in app._notifications)
+
+
+async def test_main_screen_reserves_its_slash_command_names_on_the_engine(tmp_path: Path) -> None:
+    """A message the TUI sends never invokes a skill its own command shadows, aliases included."""
+
+    class _Engine(ShutdownOnlyEngine):
+        reserved: frozenset[str] = frozenset()
+
+        def reserve_slash_names(self, names: Iterable[str]) -> None:
+            self.reserved = frozenset(names)
+
+    engine = _Engine()
+    app = make_chrys_app(tmp_path, engine=engine)
+    async with app.run_test():
+        assert {"help", "btw", "exit", "quit"} <= engine.reserved
+
+
+@pytest.mark.parametrize("strict", [False, True])
+async def test_startup_restore_keeps_the_original_build_hint(tmp_path, strict):
+    from chrys.app.tui.screens.main.screen import MainScreen
+    from chrys.foundation.events.types import Error
+    from chrys.orchestration.engine.session_lifecycle import SESSION_RESTART_FAILED
+    from chrys.service.state.store import JsonFileStateStore
+
+    store = JsonFileStateStore(tmp_path / "sessions")
+    await store.save_session("target", {"messages": []}, primary_cwd=str(tmp_path))
+    app = object.__new__(ChrysApp)
+    app._state_store = store
+    app._startup_workspace_id = "team" if strict else None
+    app._startup_workspace_snapshot = None
+    app._startup_workspace_cwd = ""
+    app._locale_controller = tui_i18n.LocaleController(Settings(locale="en"))
+    screen = create_autospec(MainScreen, instance=True)
+    screen.restore_startup_session.return_value = Error(
+        code="workspace_membership_saved_open_failed" if strict else "session_restore_failed",
+        display_message=SESSION_RESTART_FAILED.bind(detail="build failed"),
+        display_hint=SESSION_RESTART_FAILED.bind(detail="fix configuration"),
+    )
+    if strict:
+        with pytest.raises(RuntimeError, match="fix configuration"):
+            await app._restore_startup_session(screen, "target")
+    else:
+        message = await app._restore_startup_session(screen, "target")
+        assert message is not None
+        assert "fix configuration" in tui_i18n.render_str(app.localizer, message)
+    screen.restore_startup_session.assert_awaited_once()
+
+
+async def test_main_screen_startup_restore_refuses_readable_history_without_runtime(tmp_path, monkeypatch):
+    from chrys.app.tui.screens.main.screen import MainScreen
+    from chrys.foundation.events.types import Error, SessionRestore, SessionTransitionResult
+    from chrys.service.state.store import JsonFileStateStore
+    from tests.support.event_capture import capture_events, collect_events
+
+    monkeypatch.setattr(
+        "chrys.app.tui.util.git_branch.GitBranchMonitor._start_observer", lambda _monitor, _target: None
+    )
+    bus = EventBus()
+    store = JsonFileStateStore(tmp_path / "sessions")
+    await store.save_session("archived", {"messages": []}, primary_cwd=str(tmp_path))
+    commands = []
+
+    async def restore_history_only(command: SessionRestore) -> None:
+        commands.append(command)
+        command.result = SessionTransitionResult(
+            request_id=command.event_id, session_id=command.session_id, committed=True
+        )
+
+    await bus.subscribe(SessionRestore, restore_history_only)
+    errors = await capture_events(bus, Error)
+    terminals = []
+    await bus.subscribe(SessionTransitionResult, lambda event: collect_events(terminals, event))
+    app = make_chrys_app(tmp_path / "sessions", event_bus=bus, state_store=store)
+    async with app.run_test():
+        main = app.screen
+        assert isinstance(main, MainScreen)
+        outcome = await main.restore_startup_session("archived", saved_cwd=str(tmp_path))
+        assert isinstance(outcome, Error)
+        assert outcome.code == "session_restore_failed"
+        assert outcome.session_id == "archived"
+        assert "no live runtime" in outcome.message
+        assert len(commands) == 1 and commands[0].result.error is None
+        assert errors == [] and terminals == []
+        main.cancel_startup_session_restore()

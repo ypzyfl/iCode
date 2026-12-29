@@ -80,3 +80,20 @@
   - TUI 标签后缀缓存以 `str(path)` 为键，同一文件以不同大小写请求会留两个条目（仅内存冗余）。
 - 待责任人拍板：R2 表签认后的变更是否重签 `design.md`（行数实测回填、`server.py` import 标记带来的登记计数 2→3、`frontend-api.md` 行数）；ADR 正文两处措辞订正是否一并重签。
 - 2026-12-28 补记：责任人已重签 `design.md` 与 ADR（确认日期均为 2026-12-28），上一项关闭；重签后 `check_docs.py` / `--closure`、`gen_customizations.py --strict`、R2/R3 复跑通过（见 `verification.md` 同日“提交前预检”一节）。
+
+## 2026-12-29 第三轮：合并 main_aixcoding_cli 的冲突解决评审
+
+> 记录档追加，不触发重签。评审对象为合并 `main_aixcoding_cli`（iCode 0.41.0）的冲突解决与语义修复；验证证据见 `verification.md` 同日一节。
+
+- 评审执行者与方式：协调者派发的独立只读子智能体（**独立上下文**；子智能体的模型由其定义决定、未单独核实，按与两名开发子智能体同源对待，因此不计为异构模型评审——如实记录，是否补异构评审由责任人定）。手段：三方逐行 diff、AST 级重复定义检查、全仓锁点扫描、新用例红性实证（去掉目录锁后 rewrite 成功且文件字节变化，即修复前必红）、`gen_customizations.py --strict`、目标测试 179 条全绿。
+- 方案与实现评估：冲突处置统一取两侧并集，主线新增的跨进程目录锁、新鲜度复核与服务器指纹结构和本批的 reasoning 合成、进程内写锁串行化正确叠加；自动合并造成的 4 处语义破损（重复 `_apply_catalog_locked` 定义、`_publish` 未安装合成快照、暂存循环两参兼容、`rewrite_profile_reasoning` 缺目录锁）均有对应修复，其中目录锁修复由新增用例的红性实证支撑；`server.py` 相对 main 仅本批已签认的 4 处带标记 hunk，无新增上游改动，R2 清单未变。结论：无 blocker，可交付签认；3 条 suggestion、3 条 nit。
+- suggestion 处置：
+  - S1 → 已修复（责任人 2026-12-29 指示）：`_publish` 指纹复核处补注释，说明 apply_catalog 返回后、复核前发生的一次合法思考状态改写同样会让本次发布被丢弃——内存保留上一份快照，文件保留用户选择，下一轮同步安装文件当前状态。该注释本身未再送评审，由门禁与定制清单对账覆盖（marker 计数仍 284）。
+  - S2 → 已记录并订正归属：核对后确认 `aixcoding/tests/catalog/test_catalog_sync.py` 两个 `_write_profile` 替身（`_fail_on_second_write` / `_fail_first_write`）的 `*args, **kwargs` 形参不是本次合并引入——本分支原提交（HEAD `6bbe624d`）已是该形态，main 与祖先 `f93ddc2d` 都是两参；订正记录见 `verification.md` 同日一节。
+  - S3（流程）→ 已处置：两个测试文件当时未暂存，已暂存。
+- nit（未修）：
+  - N1：`rewrite_profile_reasoning` 外层 detail 日志文案与抛给用户的文案同文（`apply_catalog` 用的是 poll 语境的“下次同步将重试”）→ 不修。
+  - N2：`_apply_catalog_locked` 内 `state` 名在循环体与 `CatalogState` 之间复用（两侧并集的痕迹，功能正确）→ 不修。
+  - N3：busy 语义三方一致（目录锁 `timeout=0`，`FileLock` 抛 `TimeoutError` 属 `OSError`，转 `ModelCatalogError`；`deletion.py` 文案带 /reload 指引属面向 ACP 的措辞差异）→ 无需改动。
+- 其它确认项：`_publish` 两分支与 `install_snapshot(..., sources=...)` 语义一致；指纹取自暂存文件字节，与安装进内存的 composed 快照对应；全仓 4 处锁点，无“先目录锁后写锁”路径，无锁内 await；`composed_items or catalog.items` 兜底只在主线测试助手手搓结果时触发，生产不可达（空目录先被拒）。
+- 责任人裁决（2026-12-29 指示，事实记录）：① 批准合并并更新文档；② 合并后用户手册的全命令表没有 `/think`，本批不处理（用户手册由其他同事整理），但必须保证 `/think` 功能正常、命令可用；③ 修复 S1；④ 已关闭占用 `.venv` 的 `aixcoding-cli` 会话。

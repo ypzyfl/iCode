@@ -112,6 +112,10 @@ _MODEL_SETTINGS_TITLE = msg("tui.model_config.title.settings", fallback="Model S
 _VALIDATION_ERROR_TITLE = msg("tui.model_config.title.validation_error", fallback="Validation Error")
 _SAVE_ERROR_TITLE = msg("tui.model_config.title.save_error", fallback="Save Error")
 _MODEL_PROFILE_SAVED = msg("tui.model_config.saved", fallback="Model profile saved")
+_MODEL_PROFILE_FILE_MISSING = msg(
+    "tui.model_config.delete.file_missing",
+    fallback="Model profile file was not found on disk; removed the stale entry.",
+)
 _CONFIGURATION_TITLE = msg("tui.model_config.title.configuration", fallback="Model Configuration")
 _PROFILE_NAME = msg("tui.model_config.profile_name", fallback="Profile Name")
 _PROFILE_NAME_PLACEHOLDER = msg(
@@ -369,7 +373,7 @@ _HTTP_READ_TIMEOUT_LABEL = msg(
 )
 _FIELD_POSITIVE_NUMBER = msg(
     "tui.model_config.validation.field_positive_number",
-    fallback="{label} must be a positive number.",
+    fallback="{label} must be a finite positive number.",
 )
 _FIELD_VALID_NUMBER = msg(
     "tui.model_config.validation.field_valid_number",
@@ -664,9 +668,11 @@ def _validate_chat_option_string(
         return [render_message(_CHAT_OPTION_STRING.bind(row=index, key=DisplayBlock(key)))]
     if key == "model":
         # A model override replaces the profile's model id on the wire —
-        # including the ``Chrys-Model-Id`` header — so it carries the
-        # same charset constraint.  ``{{ENV_VAR}}`` templates are ASCII
-        # and pass; resolved values are re-checked at request time.
+        # including the ``Chrys-Model-Id`` header, which carries the
+        # percent-encoded form.  Only the control-character and outer-space
+        # rules remain, the same gate the profile's own model id passes.
+        # ``{{ENV_VAR}}`` templates are ASCII and pass; resolved values are
+        # re-checked at request time.
         charset_error = model_id_charset_error(value)
         if charset_error:
             return [
@@ -1084,8 +1090,9 @@ class ModelConfigScreen(BaseDialog[str]):
         from chrys.service.aixcoding.models.catalog import server_owned_profile_ids
 
         server_ids = server_owned_profile_ids()
+        profiles = self._registry.list_profiles(include_managed=False)
         return sorted(
-            (profile for profile in self._registry.list_profiles() if profile.id not in server_ids),
+            (profile for profile in profiles if profile.id not in server_ids),
             key=lambda profile: reading_order(profile.name),
         )
 
@@ -1108,7 +1115,7 @@ class ModelConfigScreen(BaseDialog[str]):
 
     def _update_delete_button(self) -> None:
         """Disable Delete when there is only one profile (or none selected)."""
-        count = len(self._registry.list_profiles())
+        count = len(self._registry.list_profiles(include_managed=False))
         button = self.query_one("#mc-delete", Button)
         button.disabled = self._read_only or count <= 1 or not self._selected_profile_id
         if self._read_only:
@@ -1938,7 +1945,7 @@ class ModelConfigScreen(BaseDialog[str]):
 
         # Case-insensitive collision check: "Profile 1" / "profile 1" are
         # treated as duplicates to match the uniqueness rule used elsewhere.
-        existing_names = {p.name.casefold() for p in self._registry.list_profiles()}
+        existing_names = {p.name.casefold() for p in self._registry.list_profiles(include_managed=False)}
         base = "Profile"
         counter = 1
         name = f"{base} {counter}"
@@ -1977,7 +1984,7 @@ class ModelConfigScreen(BaseDialog[str]):
     def _clone_name_indices(self, root_name: str) -> list[int]:
         """Return existing generated clone suffixes for the given root."""
         indices: list[int] = []
-        for profile in self._registry.list_profiles():
+        for profile in self._registry.list_profiles(include_managed=False):
             parts = self._clone_name_parts(profile.name)
             if parts is not None and parts[0].casefold() == root_name.casefold():
                 indices.append(parts[1])
@@ -1985,7 +1992,7 @@ class ModelConfigScreen(BaseDialog[str]):
 
     def _next_clone_name(self, source_name: str) -> str:
         """Generate a unique display name for a cloned model profile."""
-        existing_names = {p.name.casefold() for p in self._registry.list_profiles()}
+        existing_names = {p.name.casefold() for p in self._registry.list_profiles(include_managed=False)}
         source_parts = self._clone_name_parts(source_name)
         if source_parts is None:
             root_name = source_name
@@ -2072,8 +2079,8 @@ class ModelConfigScreen(BaseDialog[str]):
     async def _do_delete(self, profile_id: str) -> None:
         """Actually delete the profile after confirmation.
 
-        Deleting the global default promotes, in the user settings document,
-        the first remaining profile as the sidebar lists them. Deleting the process pointer's profile also
+        Deleting the global default promotes a selectable native profile,
+        preferring the sidebar order. Deleting the process pointer's profile also
         resynchronizes the pointer to a selectable profile — the file
         default when it resolves, else the first selectable one. Any
         deletion requests a backend reload, which drops whatever the session
@@ -2086,6 +2093,7 @@ class ModelConfigScreen(BaseDialog[str]):
         # stale sidebar must not delete a catalog-owned file
         # (model-config-restore/design.md).
         from chrys.service.aixcoding.models.catalog import is_server_owned_profile_id
+        from chrys.service.aixcoding.models.deletion import delete_user_model
 
         if is_server_owned_profile_id(profile_id):
             # The sidebar may be stale: a sync can land while the screen is
@@ -2093,7 +2101,6 @@ class ModelConfigScreen(BaseDialog[str]):
             raise ConfigError(_SERVER_MANAGED_NOTICE.bind())
         from chrys.service.profiles.models.env_bridge import get_active_profile_id, get_global_default_profile_id
         from chrys.service.profiles.models.resolver import resolve_profile_selector, resolve_selectable_profile
-        from chrys.service.profiles.models.schema import is_model_profile_selectable
         from chrys.service.profiles.models.serializer import delete_profile
 
         was_global_default = profile_id == self._global_default_profile_id
@@ -2104,8 +2111,16 @@ class ModelConfigScreen(BaseDialog[str]):
         active_profile = resolve_profile_selector(self._registry, get_active_profile_id())
         was_runtime_effective = active_profile is not None and active_profile.id == profile_id
 
-        await asyncio.to_thread(delete_profile, profile_id)
-        self._registry.remove(profile_id)
+        deleted = await asyncio.to_thread(delete_user_model, profile_id, self._registry, delete_profile)
+        if not deleted:
+            # The file was truly absent on disk — the registry row was stale.
+            self.notify(
+                self._render_toast(_MODEL_PROFILE_FILE_MISSING.bind()),
+                title=self._render_toast(_MODEL_SETTINGS_TITLE.bind()),
+                severity="warning",
+                timeout=5,
+                markup=False,
+            )
 
         profiles = self._listed_profiles()
         seeded_default = not profiles
@@ -2113,14 +2128,11 @@ class ModelConfigScreen(BaseDialog[str]):
             await self._create_new_profile()
             profiles = self._listed_profiles()
 
+        # AIxCoding catalog: choose a selectable native default (service/aixcoding/models/selection)
+        from chrys.service.aixcoding.models.selection import replacement_default
+
         if was_global_default:
-            # Prefer a selectable replacement — the listed order can put a
-            # hollow auto-seeded profile first, and promoting it would point
-            # both pointers at an unusable model while real ones exist.
-            new_global_default = next(
-                (candidate for candidate in profiles if is_model_profile_selectable(candidate)),
-                profiles[0],
-            )
+            new_global_default = replacement_default(profiles, self._registry.list_profiles(include_managed=False))
             try:
                 await self._persist_active_profile(new_global_default)
             except (OSError, ValueError) as exc:
@@ -2131,7 +2143,7 @@ class ModelConfigScreen(BaseDialog[str]):
                     markup=False,
                 )
             else:
-                self._global_default_profile_id = new_global_default.id
+                self._global_default_profile_id = new_global_default.id if new_global_default is not None else ""
 
         if was_runtime_effective:
             # The file default may itself be dangling or hollow (deleting a
@@ -2142,10 +2154,7 @@ class ModelConfigScreen(BaseDialog[str]):
             global_default_profile_id = await asyncio.to_thread(get_global_default_profile_id)
             replacement = resolve_selectable_profile(self._registry, global_default_profile_id)
             if replacement is None:
-                replacement = next(
-                    (candidate for candidate in profiles if is_model_profile_selectable(candidate)),
-                    None,
-                )
+                replacement = replacement_default(profiles, self._registry.list_profiles(include_managed=False))
             if replacement is not None:
                 set_model_pointer(replacement.id, origin=SettingOrigin(layer=Source.PROCESS_RUNTIME))
             else:
@@ -2310,7 +2319,7 @@ class ModelConfigScreen(BaseDialog[str]):
             # insensitive — "Default" and "default" collide).  Compare by
             # id so the currently-edited profile is excluded.
             lowered = name.casefold()
-            for other in self._registry.list_profiles():
+            for other in self._registry.list_profiles(include_managed=False):
                 if other.id != self._selected_profile_id and other.name.casefold() == lowered:
                     errors.append(self._render_toast(_PROFILE_EXISTS.bind(name=DisplayBlock(other.name))))
                     break
@@ -2381,7 +2390,9 @@ class ModelConfigScreen(BaseDialog[str]):
             if val:
                 try:
                     f = float(val)
-                    if f <= 0:
+                    # ``nan`` and ``inf`` compare false against every bound, so
+                    # they need an explicit finiteness test before the range one.
+                    if not math.isfinite(f) or f <= 0:
                         errors.append(self._render_toast(_FIELD_POSITIVE_NUMBER.bind(label=label)))
                 except ValueError:
                     errors.append(self._render_toast(_FIELD_VALID_NUMBER.bind(label=label)))

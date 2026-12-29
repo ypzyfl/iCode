@@ -162,6 +162,8 @@ class _History:
 
 
 class _Reminder:
+    memory_for_review = None
+
     def __init__(self) -> None:
         self.queued: list[tuple[list[str], bool]] = []
         self._next_scope_id = 1
@@ -208,7 +210,7 @@ class _Host:
         )
         self._current = self.current
         self.permits = _HostPermits()
-        self.session = SimpleNamespace()
+        self.session = SimpleNamespace(reserved_slash_names=frozenset())
         self.permits.agent_loading = False
         self._bus = EventBus()
         self.session.session_id = "s1"

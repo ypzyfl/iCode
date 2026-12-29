@@ -166,3 +166,85 @@ uv run python aixcoding/tools/check_r3_markers.py --base main_aixcoding_cli
 | 重签之后：R2 / R3（同一基线） | 结果不变 |
 
 未执行：上游全量套件（`chrys_test.py --full`，规范规定仅在要求时运行）；上游测试的证据仍是上一节的两轮 Smart Test。本轮未执行任何 git 写操作。
+
+## 2026-12-29 合并 main_aixcoding_cli（iCode 0.41.0）：冲突处置与复验
+
+执行者：合并与冲突处置由协调者派发的两名开发子智能体执行；第三轮独立评审由另一个独立只读子智能体完成（独立上下文；子智能体的模型由其定义决定、未单独核实，按与开发子智能体同源对待，不计为异构模型评审，见 `self-review.md` 同日一节）。合并执行于 2026-12-28；S1 修复、`/think` 实机冒烟与下列门禁为 2026-12-29 在主 `.venv` 的复跑（S1 之后）。
+
+**合并事实**：2026-12-28 执行 `git merge --no-commit --no-ff main_aixcoding_cli`。`main_aixcoding_cli` 位于 `f1225aa0`，与本分支（`6bbe624d`）的共同祖先为 `f93ddc2d`，main 侧多 658 个提交（iCode 0.40.1 / 0.40.2 / 0.41.0 升级及主线定制批次）。文本冲突 3 个文件；另有 git 自动合并后“无冲突标记但语义已坏”的问题（见下文修复清单）。
+
+### 冲突处置（均取两侧并集）
+
+1. `src/chrys/service/aixcoding/models/catalog.py`（定制代码，7 处冲突）：import 并集（保留 reasoning 导入块，并入 `selection.preferred_profiles`；`file_scan` 合为 `read_profile_bytes, read_profile_mapping`；`loader` 合为 `load_profile_from_yaml, parse_model_mapping`）；`CatalogSyncResult` 同时保留本批 `composed_items` 与主线的 `preserved_sources` / `source_directory` / `server_state` / `server_fingerprints`；重建 `_server_fingerprint` / `_read_profile_mapping_file` / `_probe_server_marker` 三个助手（各留一个定义，`_read_profile_mapping_file` 改用主线的 `read_profile_bytes` 读取）；`apply_catalog` 合成；`_apply_catalog_locked` 局部变量两侧都留；结果构造参数两侧都留。
+2. `src/chrys/app/tui/screens/main/commands.py`（上游文件，纯并集）：主线的 `run_plugin_command` 字段与本批 `/think` 三个字段并存，`# AIxCoding tui: /think` 标记仍在 `list_think_options` 行。
+3. `src/chrys/app/acp/doc/frontend-api.md`（上游文件，纯并集）：`session/set_config_option` 行取主线新版，本批 `session/set_model_reasoning` 行保留。
+
+无新增上游改动（独立评审核对：`server.py` 相对 main 只有本批已签认的 4 处带标记 hunk）→ R2 清单未变，不触发 `design.md` 重签。
+
+### 自动合并造成的语义破损与修复（无冲突标记）
+
+- A｜两个 `_apply_catalog_locked` 定义，使 `apply_catalog` 运行时 `TypeError` → 合成：空目录检查 → `_profile_write_lock` → 主线的 `model_directory_lock` → 三参 `_apply_catalog_locked(catalog, directory, source)`（保留主线的 `OSError` → `ModelCatalogError`）。
+- B｜`_publish` 安装的是原始 `catalog.items`，内存会丢掉 reasoning 合成 → 两个分支都改安装写盘的 composed 快照（`server_items = result.composed_items or catalog.items`），主线的新鲜度复核结构保留。
+- C｜暂存循环对非思考模型（`spec is None`）走两参 `_write_profile`，兼容主线新增测试 `test_delete_cannot_enter_during_catalog_publication` 的两参替身（行为等价）。
+- D｜`rewrite_profile_reasoning` 原先只持进程内写锁；合并后主线新增跨进程目录锁（同步与删除都取），TUI 与 ACP 服务分进程时改写可能撞车 → 补 `model_directory_lock`（与 `apply_catalog` 同序），目录被占用时快速失败为 `ModelCatalogError("模型目录暂不可写，请稍后重试。")`。新增用例 `test_rewrite_fails_fast_while_a_publication_holds_the_directory_lock`（`aixcoding/tests/reasoning/test_reasoning_compose.py`）。
+- E（评审 S1，责任人 2026-12-29 指示修复）｜`_publish` 指纹复核处补注释：apply_catalog 返回后、复核前发生的一次合法思考状态改写同样会让本次发布被丢弃——内存保留上一份快照，文件保留用户选择，下一轮同步安装文件当前状态。
+
+### 测试对齐与归属订正
+
+- `aixcoding/tests/acp/test_set_model_reasoning.py`：合并后 3 条用例失败（`test_set_rewrites_and_reloads_the_session`、`test_other_model_rewrites_without_rebuild`、`test_rewrite_runs_off_the_event_loop`）。原因：主线把 `_send_runtime_update` / `_runtime_payload` 改为接受 `str | ManagedSession` 并用 `isinstance` 短路，本批测试里的鸭子类型替身会话不是 `ManagedSession` 实例，被当作 id 再次传给替身的 `get()`。修复：替身 `_Manager.get` 对非字符串入参（已解析的会话对象）直接返回。生产路径不受影响（`server.py` 三处 `_manager.get` 都在 `isinstance` 短路之后）。修复后该文件 5 passed。
+- 事实订正（第三轮评审 S2 的归属）：`aixcoding/tests/catalog/test_catalog_sync.py` 里 `_fail_on_second_write` / `_fail_first_write` 两个替身的 `*args, **kwargs` 形参**不是本次合并引入的**——本分支原提交（HEAD `6bbe624d`）已是该形态，main 与祖先 `f93ddc2d` 都是两参。记录于此，便于以后再合并时识别这是本侧内容而非 main 漂移。
+
+### 环境说明
+
+2026-12-28：责任人正在运行的 `aixcoding-cli` 会话锁住主 `.venv` 的入口程序，`uv sync` 无法完成（依赖停在 0.38.0）。当日验证在独立环境 `.venv-verify`（`UV_PROJECT_ENVIRONMENT=.venv-verify uv sync`，117 包，`icode-tui==0.41.0`）完成，结果与次日主环境一致。2026-12-29 责任人关闭会话后主 `.venv` 执行 `uv sync`（exit 0，`icode-tui 0.41.0`、`opentelemetry-sdk 1.46.1`）；下列证据为 S1 修复之后在主环境的复跑。
+
+### 门禁与测试（2026-12-29，主 `.venv`，S1 之后）
+
+| 命令 / 检查 | 结果 |
+|---|---|
+| `uv run ruff check src/ tests/ scripts/chrys_test.py scripts/check_wheel.py scripts/calibrate_gc_freeze.py scripts/gc_freeze_calibration_math.py scripts/chat_panel_workloads.py hatch_build.py scripts/i18n_mo.py` | exit 0，`All checks passed!` |
+| `uv run ruff format --check`（同一路径集） | exit 0，`3329 files already formatted` |
+| `uv run ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` | 三平台均 exit 0，`All checks passed!` |
+| `uv run python aixcoding/tools/gen_customizations.py --strict` | exit 0，`191 registration row(s) / 284 marker(s) across 33 design(s), 31 retired id(s), 0 warning(s)`（合并前为 183 / 276，增量来自主线登记） |
+| `uv run python aixcoding/tools/check_docs.py --closure` | exit 0，`OK`（scanned 44 ADR / 70 design / 69 self-review） |
+| `uv run python aixcoding/tools/check_import_boundaries.py` | exit 0，`OK` |
+| `uv run python scripts/i18n.py check` | exit 0 |
+| `uv lock --check` | exit 0（`Resolved 117 packages`，无漂移） |
+| `git diff --check`（本次解决的 5 个文件） | exit 0 |
+| `uv run --no-sync pytest aixcoding/tests -m "not integration and not gc_calibration" -q -p no:cacheprovider` | `49 failed, 1998 passed, 58 skipped, 3 warnings in 65.81s`；49 条 = `internal_installer` 21（无 pwsh）+ `packaging` 22（`WinError 1314` 符号链接无权限）+ `telemetry` 6（缺便携 Git Bash），与 2026-12-28 基线逐类数量一致，三类之外零失败；通过数较基线 1918 的增量来自主线新增用例与本轮新增的 1 条用例 |
+| `uv run --no-sync pytest tests/app/acp/test_server_capabilities.py tests/app/acp/test_server_extensions.py tests/app/tui/i18n/test_command_suggestions_i18n.py -q -p no:cacheprovider` | `67 passed` |
+| R2 / R3：`check_r2_diff.py` / `check_r3_markers.py --base 03f6e411fcf38feb717f436b73a47abad077c04c` | 各 exit 1，各仅 1 条 ERROR：未跟踪的根目录文件 `SKILL名称校验与来源优先级梳理.md`（合并前就在工作区的他人杂物，不入库）；本批上游文件全部通过；R3 统计行 `upstream_changed=129 marker_checked=126 exempt=3`（基线说明见下节） |
+| 2026-12-28（`.venv-verify`，S1 之前）同一组命令 | 定制全量同为 `49 failed, 1998 passed, 58 skipped`；上游定向 `67 passed`；ruff / ty×3 / gen_customizations / check_docs / import boundaries / i18n / lock 均通过 |
+| `uv run python scripts/chrys_test.py --smart --paths <catalog.py、commands.py、frontend-api.md 与两个测试文件，共 5 个>` | `Summary: FAILED (exit 1)`：`tests 1 failed, 19127 passed, 182 skipped, 20 subtests passed in 1951.33s (0:32:31)`；`architecture not run: the suite above failed`（Smart Test 因上述失败未接着跑架构套件，下一行为单独补跑）。唯一失败 `tests/foundation/sandbox/test_rollback_entry_points.py::test_the_scan_finds_the_known_entry_points`：上游的全仓扫描用例，带 `@CI_LINUX_ONLY`（Windows 下 `relative_to` 产生反斜杠路径，与源码中的正斜杠字面量必然不等）；该测试与被扫描的源码同 main 完全一致（`git diff main_aixcoding_cli -- <相关路径>` 为空）——与本次合并无关的环境问题 |
+| `uv run --no-sync pytest tests/architecture -m "not integration and not gc_calibration" -q -p no:cacheprovider`（全量；CI 仅 Linux 运行） | exit 0，`1400 passed, 3 skipped in 88.93s` |
+| `uv build` → `uv run --no-sync python scripts/check_wheel.py dist/icode_tui-0.41.0-py3-none-any.whl` | 均 exit 0（`aixcoding-cli reports 0.41.0; 14 help screens render; installed package probes pass`）；`app/aixcoding/acp/reasoning.py`、`app/aixcoding/tui/think_actions.py`、`service/aixcoding/models/reasoning.py` 与 `models/catalog.py` 均在 wheel 内 |
+
+### R2 / R3 基线说明
+
+CI 用 `git merge-base origin/main_iCode HEAD` 选基线：合并提交入库之后该表达式即为新分叉点 `03f6e411`；提交之前 HEAD 仍是合并前的提交，该表达式得到旧分叉点 `1fe4b1cd`，会把 main 带入的上游内容误报为未批准——非真实违规，故本地核对显式传 `--base 03f6e411fcf38feb717f436b73a47abad077c04c`。本地第一次 `git fetch origin main_iCode` 因 TLS 握手瞬时失败，重试成功（镜像 `origin/main_iCode` = `7b89078e`）。
+
+### `/think` 实机冒烟（2026-12-29，9 项全过）
+
+责任人要求合并后必须保证 `/think` 可用。由子智能体在仓库之外的临时目录（`%TEMP%\mre_think_smoke\`）用真实 `ChrysApp` + 真实引擎（`tests/support/tui_app_harness.py` 的 `make_chrys_app` / `await_engine_startup`）驱动 `app.run_test()`，9 项检查全过，脚本退出码 0。隔离：`APPDATA` / `HOME` / `USERPROFILE` / `LOCALAPPDATA` 指向临时目录，`AIXCODING_ENVIRONMENT=local`，隔离配置内 `auto_sync=false`；脚本断言配置目录与模型目录落在临时目录内；运行前后对真实 `%APPDATA%\chrys\models` 的清单与 mtime 快照一致；全程未发送 prompt，模型 `base_url` 为不可达回环地址，应用日志中外联请求 0 行。模型文件由真实的 `catalog._write_profile` 生成（`deepseek-v4`，档位 low/medium/high，默认 medium，`synced_from_server: true`）。
+
+1. 启动：`await_engine_startup` 完成，`app.is_running=True`，`details_confirmed=True`，当前模型 `deepseek-v4`；状态栏初值 `DeepSeek V4 ·medium`。
+2. 建议列表：键入 `/think` 出现命令行，描述「设置当前模型的思考模式与强度」；子命令行序 `off / default / low / medium / high`，当前值带 `● `。
+3. `/think off`：toast「已切换思考状态：关闭」；YAML `reasoning_state: off`、`chat_options: '{"extra_body":{"think":false}}'`；状态栏 `DeepSeek V4 ·关闭`；捕获到 `SettingsReload` 事件、手动重载计数归零、引擎重建完成，应用仍在运行。
+4. `/think high`：`reasoning_state: high`、`chat_options` 含 `"reasoning_effort":"high"`；后缀 ` ·high`。
+5. `/think default`：`reasoning_state: default`、`chat_options` 回到 `'{"extra_body":{"think":true}}'`；后缀显示服务端默认档 ` ·medium`。
+6. `/think bogus`：toast「用法：/think <off|default|low|medium|high>」，文件字节不变。
+7. 无参 `/think`：展开子命令列表，无写副作用。
+8. `/man` 索引含 `/think` 行；`/man think` 正文完整渲染。
+9. stderr 为空、stdout 无 Traceback；日志仅 8 条同类 WARNING（`security-tool-guard` 钩子的常规提示，每次 agent 构建一条），无 ERROR / CRITICAL。
+
+冒烟过程记下的两个环境事实（供以后写同类冒烟参考）：Textual `run_test()` 默认 `notifications=False` 会整体关闭 toast，必须传 `notifications=True` 才会真实渲染，且 `RecordingNotificationDriver` 只记录桌面通知、捕获不到应用内 toast；Textual 8.2.7 的 `Static` 读内容用 `.content`。
+
+**独立评审（第三轮）**：由协调者派发的独立只读子智能体完成（独立上下文；子智能体的模型未单独核实，按与开发子智能体同源对待，不计为异构评审），结论无 blocker、可交付签认（3 条 suggestion、3 条 nit；S1 已修复，S2 归属已订正），记录见 `self-review.md` 同日一节。
+
+**责任人裁决（2026-12-29）**：① 批准合并并更新文档；② 合并后用户手册的全命令表没有 `/think`——本批不处理，用户手册由其他同事整理，但必须保证 `/think` 功能正常、命令可用（即上方实机冒烟）；③ 修复 S1；④ 已关闭占用 `.venv` 的 `aixcoding-cli` 会话。
+
+**行为知悉项（合并带来的行为变化）**：① `_publish` 新增新鲜度校验（见修复 E）；② `rewrite_profile_reasoning` 现在在目录被另一进程占用时快速失败并提示稍后重试（见修复 D）。
+
+**存量观察（非本次引入）**：`fetch_catalog` 里两行相近的 GET 日志在祖先提交即存在（`f4dbf024` 引入），其中第二行带完整 endpoint，与上方“日志只留路径”的注释意图相悖；本次未动，如需清理另开微改动。
+
+**未执行项**：上游全量套件（`chrys_test.py --full`，规范规定仅在要求时运行）；提交后的 CI 结果以 PR checks 为准。

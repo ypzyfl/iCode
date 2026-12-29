@@ -73,7 +73,12 @@ class _Manager:
         self.reload_error: Exception | None = None
         self.pause_failed_sub_agents = False
 
-    def get(self, session_id: str) -> Any:
+    def get(self, session_id: Any) -> Any:
+        if not isinstance(session_id, str):
+            # The server hands already-resolved sessions back to get when the
+            # isinstance(…, ManagedSession) shortcut applies; a real manager
+            # never sees one, and this duck-typed stand-in mirrors that.
+            return session_id
         if session_id != "s1":
             raise AcpSessionError(f"ACP session is not active: {session_id}")
         details = AgentRuntimeDetails(model=RuntimeModelDetails(profile_id=self.current, name=self.current))

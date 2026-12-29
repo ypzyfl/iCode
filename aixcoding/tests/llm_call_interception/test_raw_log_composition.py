@@ -60,9 +60,19 @@ async def test_raw_log_sees_mutated_request_and_original_response(
 
 
 async def test_raw_log_records_credential_rewritten_token(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    """H4: the credential hook runs before raw_http_log, so the log holds the final token."""
+    """H4: the log hook receives the rewritten credential and redacts it before writing."""
     from chrys.service.aixcoding.llm_call_interception import credential_policy
+    from chrys.service.llm import raw_http_log
 
+    tokens_before_redaction: list[str] = []
+    redact = raw_http_log.redact_http_headers
+
+    def observe_headers(headers):
+        pairs = list(headers)
+        tokens_before_redaction.extend(value for name, value in pairs if name == "token")
+        return redact(pairs)
+
+    monkeypatch.setattr(raw_http_log, "redact_http_headers", observe_headers)
     monkeypatch.setattr(credential_policy, "_internal_hosts", lambda: frozenset({"gateway.internal"}))
     original = clients._build_profile_http_client
     monkeypatch.setattr(clients, "_build_profile_http_client", original)
@@ -96,6 +106,9 @@ async def test_raw_log_records_credential_rewritten_token(monkeypatch: pytest.Mo
         await http.aclose()
 
     assert seen[0]["token"] == "custom-key"
-    records = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
-    assert ["token", "custom-key"] in records[0]["request"]["headers"]
-    assert ["token", "login-token"] not in records[0]["request"]["headers"]
+    assert tokens_before_redaction == ["custom-key"]
+    raw = log_path.read_text(encoding="utf-8")
+    assert "custom-key" not in raw
+    assert "login-token" not in raw
+    request = json.loads(raw.splitlines()[0])["request"]
+    assert ["token", "<redacted>"] in request["headers"]

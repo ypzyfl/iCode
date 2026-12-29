@@ -21,7 +21,7 @@ request building and default routing metadata for the per-attempt HTTP hook.
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self, final, override
 
@@ -40,8 +40,12 @@ from chrys.foundation.util.header_charset import (
     header_name_charset_error,
     header_value_charset_error,
     model_id_charset_error,
+    model_id_header_value,
 )
 from chrys.kernel import BaseChatClient, ChatTelemetryLayer
+from chrys.kernel.context_delivery import ContextMessages
+from chrys.service.llm.context_projection import finalize_context
+from chrys.service.llm.request_fields import body_model, final_body_field, reportable_model, validated_model
 from chrys.service.llm.route_sessions import llm_parent_session_id, llm_route_session_id
 
 if TYPE_CHECKING:
@@ -101,6 +105,8 @@ class RequestHeaders:
     use_route_session_context: bool = False
     request_role: RequestRole | None = None
     request_scope: RequestScope | None = None
+    # AIxCoding auth: bind gateway access to the client, never to a model name or hostname.
+    allow_gateway_login: bool = True
 
     def route_session_id(self) -> str | None:
         """The session the request being built belongs to, as the session headers name it."""
@@ -115,7 +121,12 @@ class RequestHeaders:
         headers that collide with a Chrys-managed name are dropped, and the
         remaining ones must be sendable over HTTP.
         """
-        model_id = request.get("model")
+        model_id, overridden = final_body_field(request, "model")
+        if overridden and (not isinstance(model_id, str) or not model_id):
+            raise ValueError("extra_body.model must be a non-empty string.")
+        if model_id is not None and not isinstance(model_id, str):
+            raise ValueError("Model ID must be a non-empty string.")
+
         # AIxCoding auth: send-time login ``token`` header for the LLM
         # gateway (auth migration design). Resolved per request —
         # login/logout takes effect on the next request, and the login
@@ -127,7 +138,7 @@ class RequestHeaders:
         try:
             from chrys.kernel.aixcoding.auth import login_token_header_value
 
-            login_token = login_token_header_value()
+            login_token = login_token_header_value() if self.allow_gateway_login else ""
         except Exception:
             login_token = ""
         session_id = self.route_session_id()
@@ -151,7 +162,7 @@ class RequestHeaders:
         # reaches the wire) and before Chrys' own metadata joins the dict.
         _reject_wire_unsafe_request_values(model_id, headers)
         if model_id:
-            headers[MODEL_ID_HEADER] = str(model_id)
+            headers[MODEL_ID_HEADER] = model_id_header_value(model_id)
         if session_id:
             headers[X_SESSION_ID_HEADER] = session_id
             headers[SESSION_ID_HEADER] = session_id
@@ -177,6 +188,7 @@ class WireClient(ChatTelemetryLayer, BaseChatClient):
     them is the bare codec, which the codec tests drive directly.
     """
 
+    SUPPORTS_CONTEXT_DELIVERY = True
     model: str = ""
 
     def __init__(
@@ -208,6 +220,11 @@ class WireClient(ChatTelemetryLayer, BaseChatClient):
         """Build this client over a configured provider SDK client."""
         raise NotImplementedError(f"{cls.__name__} does not take a provider SDK client")
 
+    @override
+    def _request_model(self, options: Mapping[str, Any], client_kwargs: Mapping[str, Any]) -> str | None:
+        """Mirror the codec's model fallback without raising before the observer starts."""
+        return reportable_model(body_model(options, self.model))
+
     @final
     @override
     def _inner_get_response(
@@ -223,8 +240,7 @@ class WireClient(ChatTelemetryLayer, BaseChatClient):
         role_override = kwargs.pop("_chrys_request_role", None)
         from chrys.service.llm.observer import WireCall
 
-        # Options name a model only to override the client's, so the client's goes on the record otherwise.
-        reported_options = {**options, "model": options.get("model") or self.model}
+        reported_options = {**options, "model": self._request_model(options, kwargs)}
         call = (
             self._observer.begin(messages, reported_options, stream=stream, forwarded_trace=forwarded_trace)
             if self._observer is not None
@@ -283,6 +299,19 @@ class WireClient(ChatTelemetryLayer, BaseChatClient):
     ) -> ResponseStream[ChatResponseUpdate, ChatResponse[Any]]:
         """Return the stream of one request; nothing is sent until it is consumed."""
 
+    def _finalize_projection(
+        self,
+        request: dict[str, Any],
+        messages: Sequence[Message],
+        render: Callable[[str], dict[str, Any]],
+        *,
+        field: str = "messages",
+    ) -> None:
+        if isinstance(messages, ContextMessages):
+            finalize_context(request, messages, self._finalize_request, render, field=field)
+        else:
+            self._finalize_request(request)
+
     def _finalize_request(self, request: dict[str, Any]) -> None:
         """Last step of building a request: add the Chrys metadata headers, then make the body encodable.
 
@@ -309,6 +338,10 @@ class WireClient(ChatTelemetryLayer, BaseChatClient):
         """
         if self._request_headers is not None:
             self._request_headers.stamp(request)
+        else:
+            model, overridden = final_body_field(request, "model")
+            if overridden or model not in (None, ""):
+                validated_model(model)
         safe = surrogate_safe_value(request)
         if safe is not request:
             request.clear()

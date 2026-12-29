@@ -23,6 +23,7 @@ from tests.architecture import (
     test_hygiene_tui_bindings,
     test_hygiene_tui_locale_controller,
     test_hygiene_tui_prose,
+    test_hygiene_tui_tab_strips,
     test_hygiene_user_turn_events,
     test_hygiene_workspace_plans,
     test_hygiene_workspace_reads,
@@ -33,6 +34,7 @@ from tests.architecture._hygiene_core import (
     _architecture_definitions,
     _definition_sites,
     _meta_guard_problem,
+    _module_nodes,
     _rule_module_paths,
     _src_sources,
     _test_sources,
@@ -73,6 +75,7 @@ from tests.architecture.test_hygiene_tui_prose import (
     _assert_tui_placeholder_tooltip_prose_is_localized,
     _assert_tui_widget_label_prose_is_localized,
 )
+from tests.architecture.test_hygiene_tui_tab_strips import _assert_tui_tab_strips_carry_overflow_marks
 from tests.architecture.test_hygiene_user_turn_events import _assert_user_turn_events_are_built_only_by_the_input_flow
 from tests.support.ci import CI_LINUX_ONLY
 from tests.support.paths import REPO_ROOT, SRC_ROOT, TESTS_ROOT
@@ -101,6 +104,7 @@ _RULE_MODULES = (
     test_hygiene_tui_bindings,
     test_hygiene_tui_locale_controller,
     test_hygiene_tui_prose,
+    test_hygiene_tui_tab_strips,
     test_hygiene_user_turn_events,
     test_hygiene_workspace_plans,
     test_hygiene_workspace_reads,
@@ -133,6 +137,7 @@ _SRC_HYGIENE_RULES = (
     _assert_tui_placeholder_tooltip_prose_is_localized,
     _assert_tui_content_markup_prose_is_localized,
     _assert_tui_content_from_text_disables_markup,
+    _assert_tui_tab_strips_carry_overflow_marks,
     _assert_i18n_message_construction_is_canonical,
     _assert_llm_clients_have_reviewed_owners,
     _assert_launches_state_their_surface,
@@ -172,6 +177,7 @@ def test_hygiene_rules_hold_across_test_sources(shard: int) -> None:
                 rule(single_source)
             except AssertionError as exc:
                 failures.append(str(exc))
+        _module_nodes.cache_clear()
         _tree.cache_clear()
     assert not failures, "\n\n".join(failures)
 
@@ -191,6 +197,7 @@ def test_exchange_walker_guard_holds_across_src_sources(shard: int) -> None:
                 rule(single_source)
             except AssertionError as exc:
                 failures.append(str(exc))
+        _module_nodes.cache_clear()
         _tree.cache_clear()
     assert not failures, "\n\n".join(failures)
 
@@ -282,6 +289,7 @@ def test_global_src_hygiene_rules_hold_across_all_sources() -> None:
             rule(sources)
         except AssertionError as exc:
             failures.append(str(exc))
+    _module_nodes.cache_clear()
     _tree.cache_clear()
     assert not failures, "\n\n".join(failures)
 
