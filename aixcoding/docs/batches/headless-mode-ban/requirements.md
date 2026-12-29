@@ -20,7 +20,7 @@
   - CLI 入口拒绝 `run`、`workflow run`（含复数别名 `workflows run`）、`rsi eval`、`rsi optimize`，返回非 0 并在 stderr 给出明确中文提示；
   - 拦截发生在任何命令逻辑、参数解析、配置加载和 Agent 启动之前；
   - 其它所有命令、TUI、`serve`、`acp` 的行为与现状一致；
-  - 尽量不改上游代码；确需改动时只保留最小接线，上游产品代码与测试改动均走 R2 审批（当前为 `src/chrys/app/cli/app.py::main()` 1 处守卫接线）。
+  - 尽量不改上游代码；确需改动时只保留最小接线，上游产品代码与测试改动均走 R2 审批（当前为 `src/chrys/app/cli/app.py::main()` 1 处通用预检钩子接线）。
 - 非目标：
   - 不禁用 `workflow list`、`workflow validate`、无子命令 `workflow`（默认 list）；
   - 不禁用 `rsi start` 及 `rsi create/list/get/tree/delete/dataset validate/install`；

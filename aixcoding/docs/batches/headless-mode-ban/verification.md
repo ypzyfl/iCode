@@ -97,6 +97,8 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 
 ## 0.41.0 合并后方案 A 补验（守卫前移至沙箱启动之前）
 
+> 2026-12-29 后续：沙箱前接线已改为通用预检钩子 `aixcoding_preflight`，上游 marker 改为通用语义，登记 ID 改为 `headless-mode-ban:pre-sandbox-preflight`；行为不变。测试数从 95 增至 147（`aixcoding/tests/headless_mode` 加 `tests/app/cli/test_app.py`，含新增 `test_preflight_hook.py`）。详见 ADR r4。
+
 背景：`_enable_sandbox()` 合并后先于 `aixcoding_startup()`；`design.md` 修订为方案 A（守卫单独前移、`_TASKS` 留原位、守卫剥离前置沙箱开关，R2 新增 `src/chrys/app/cli/app.py` +4 行含 1 行空行），ADR r3 已签认（2026-12-29）。
 
 真实 CLI 端到端（本机 `process` 后端 Seatbelt `sandbox_init failed: Operation not permitted`，即 r2 下会 `exit=78` 且无禁用提示的场景）：

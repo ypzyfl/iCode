@@ -1,7 +1,7 @@
 # ADR-headless-mode-ban--startup-command-gate-r3：命令守卫前移至沙箱启动之前，上游入口新增一处接线
 
 - 责任人：施利利
-- 状态：已确认
+- 状态：被取代（被 ADR-headless-mode-ban--startup-command-gate-r4 取代）
 - 确认日期：2026-12-29
 - 确认意见：按当前策略执行（含 workflow -- run 拦截规则）
 

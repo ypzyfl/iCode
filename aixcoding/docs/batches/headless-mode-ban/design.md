@@ -8,7 +8,7 @@
 - 责任人：施利利
 - 状态：已确认
 - 确认日期：2026-12-29
-- 确认意见：同意新增的 R3 项及 workflow -- run 拦截规则
+- 确认意见：同意新增的 R3 项、workflow -- run 拦截规则及沙箱前接线改为通用预检钩子
 
 ## 方案概述
 
@@ -19,18 +19,20 @@
 - `rsi eval`
 - `rsi optimize`
 
-合并 0.41.0 后，上游 `src/chrys/app/cli/app.py::main()` 最先调用 `_enable_sandbox(sys.argv[1:])`，其后才调用定制挂接 `aixcoding_startup()`（C004）。沙箱初始化失败会以 `SystemExit(78)` 抢在守卫之前终止进程（例如本机 `process` 后端 Seatbelt 不可用时 `--sandbox run hi` 只报沙箱错误、不输出禁用提示），且沙箱开关置于命令名前时守卫读到的 `argv[0]` 是 `--sandbox` 而漏拦。因此采用**方案 A（拆分守卫前移）**：把纯命令守卫单独提到 `_enable_sandbox()` 之前，`_TASKS` 仍留在 `_enable_sandbox()` 之后，保住上游「sandbox confines only threads started after it」的不变量。
+合并 0.41.0 后，上游 `src/chrys/app/cli/app.py::main()` 最先调用 `_enable_sandbox(sys.argv[1:])`，其后才调用定制挂接 `aixcoding_startup()`（C004）。沙箱初始化失败会以 `SystemExit(78)` 抢在守卫之前终止进程（例如本机 `process` 后端 Seatbelt 不可用时 `--sandbox run hi` 只报沙箱错误、不输出禁用提示），且沙箱开关置于命令名前时守卫读到的 `argv[0]` 是 `--sandbox` 而漏拦。因此采用**方案 A（拆分守卫前移）**，并把上游接线做成**通用预检钩子**：`_enable_sandbox()` 之前新增一个通用入口 `aixcoding_preflight(argv)`，按序执行 `_PREFLIGHT_HANDLERS` 中的纯检查（无头命令守卫是其中一项）；`_TASKS` 仍留在 `_enable_sandbox()` 之后，保住上游「sandbox confines only threads started after it」的不变量。后续新增沙箱前检查只改定制包，不再改上游文件。
 
 命中禁用命令时向 stderr 输出中文提示并抛出 `SystemExit(2)`；不导入/不执行对应子命令、不解析其参数、不加载配置与引擎，不启动沙箱 broker，不做任何其它启动任务。
 
 ```text
 icode …（任意调用）
   └─ main()
-       ├─ command_guard.enforce_command_guard(sys.argv[1:])   ← 方案 A：沙箱启动之前
-       │    ├─ 跳过前置 --sandbox / --no-sandbox / --sandbox-on-unavailable[=...]
-       │    ├─ 命中 run / workflow(s) run / rsi eval|optimize
-       │    │    → stderr: 无头模式已禁用。 + SystemExit(2)
-       │    └─ 其它 → 放行
+       ├─ aixcoding_preflight(sys.argv[1:])   ← 通用预检钩子（方案 A：沙箱启动之前）
+       │    └─ _PREFLIGHT_HANDLERS 按序执行（均为纯检查，可 raise SystemExit 终止）
+       │         └─ command_guard.enforce_command_guard
+       │              ├─ 跳过前置 --sandbox / --no-sandbox / --sandbox-on-unavailable[=...]
+       │              ├─ 命中 run / workflow(s) run / rsi eval|optimize
+       │              │    → stderr: 无头模式已禁用。 + SystemExit(2)
+       │              └─ 其它 → 放行
        ├─ _enable_sandbox(sys.argv[1:])   ← 上游，沙箱 before any thread exists
        ├─ aixcoding_startup()  → 兜底守卫 + _TASKS（环境变量 / 文件日志 / 网关观察者）
        ├─ acp / serve / 管理命令 / …
@@ -63,8 +65,9 @@ icode …（任意调用）
   - `enforce_command_guard(argv: Sequence[str]) -> None`：命中时打印 stderr 并 `raise SystemExit(2)`；
   - 不依赖任何上游模块、不读环境变量/配置、无 I/O 副作用（除 stderr），异常路径仅 `SystemExit`。
 - 新增定制开发工具：`aixcoding/tools/check_wheel_guard.py`（wheel 检查对禁用命令的拒绝契约探测，stdlib-only，不进 wheel；供 `scripts/check_wheel.py` 导入）。
-- 修改上游文件（R2）：`src/chrys/app/cli/app.py::main()` 在 `_enable_sandbox(sys.argv[1:])` 之前新增 2 行调用 + 1 行 marker，导入并执行 `command_guard.enforce_command_guard(sys.argv[1:])`。父包 `chrys.app.aixcoding.startup` 顶层除 `logging.getLogger()` 外无副作用（`tasks.py` 的上游 import 全在函数体内），因此该导入不会在沙箱 confine 前产生线程、文件或环境副作用。
+- 修改上游文件（R2）：`src/chrys/app/cli/app.py::main()` 在 `_enable_sandbox(sys.argv[1:])` 之前新增 2 行调用 + 1 行 marker，导入并执行通用预检钩子 `aixcoding_preflight(sys.argv[1:])`（不出现具体政策名）。父包 `chrys.app.aixcoding.startup` 顶层除 `logging.getLogger()` 外无副作用（`tasks.py` 的上游 import 全在函数体内），因此该导入不会在沙箱 confine 前产生线程、文件或环境副作用。
 - 修改定制文件：`src/chrys/app/aixcoding/startup/__init__.py`
+  - 新增通用预检入口 `aixcoding_preflight(argv: Sequence[str]) -> None`：按序调用 `_PREFLIGHT_HANDLERS` 中的处理器，传入 `argv`；处理器以 `raise SystemExit` 终止启动，意外异常不吞（由调用方崩溃而不是静默放行）；当前处理器为 `(enforce_command_guard,)`；
   - 保留 `aixcoding_startup()` 开头、`_TASKS` 循环之前的 `enforce_command_guard(sys.argv[1:])` 作兜底（防上游将来移动挂接点）；
   - 仍在循环之外，不加入 `_TASKS`，不进入 per-task `except Exception` 吞错路径（`SystemExit` 继承自 `BaseException`）；既有任务顺序与幂等语义不变。
 - 不改动：各子命令模块、TUI、ACP、serve、parser/帮助文案、沙箱实现。
@@ -88,7 +91,7 @@ icode …（任意调用）
 | 在 `run.py`/`workflow.py`/`rsi.py` 内部各自拦截 | 直接调用模块也会被禁 | 3 个上游文件，拦截发生在参数解析/入口之后；上方面积大 | 3 文件 | 否 |
 | 扩大禁用范围（连同 workflow list/validate、rsi start 等） | 口径更“彻底” | 误伤管理与调试能力，与责任人确认的范围冲突 | 同方案 A | 否（已确认保留） |
 
-R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcoding/startup/command_guard.py`；上游产品侧仅 `src/chrys/app/cli/app.py::main()` 新增 1 处对定制守卫的无参数接线（+4 行含 marker，无业务判断逻辑）；另有 2 处上游工具/测试适配（`tests/app/cli/test_app.py`、`scripts/check_wheel.py`），均列入 R2 表并带 marker。
+R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcoding/startup/command_guard.py`；上游产品侧仅 `src/chrys/app/cli/app.py::main()` 新增 1 处通用预检钩子接线（+4 行含 marker，无业务判断逻辑、不出现具体政策名）；另有 2 处上游工具/测试适配（`tests/app/cli/test_app.py`、`scripts/check_wheel.py`），均列入 R2 表并带 marker。
 
 ## 上游改动清单（R2）
 
@@ -96,7 +99,7 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 
 | 文件 | 改什么 | 预估行数 | 标记注释位置 |
 |---|---|---|---|
-| `src/chrys/app/cli/app.py` | `main()` 在 `argv = _enable_sandbox(sys.argv[1:])` 之前导入并调用 `chrys.app.aixcoding.startup.command_guard.enforce_command_guard(sys.argv[1:])`；被禁命令在沙箱初始化之前以 `SystemExit(2)` 退出，不启动 broker；`_TASKS` 与其它启动顺序不变 | 4 行（2 行代码 + 1 行空行 + 1 行 marker） | 调用块上一行加单行英文 marker `# AIxCoding headless-mode-ban: reject disabled headless commands before sandbox startup` |
+| `src/chrys/app/cli/app.py` | `main()` 在 `argv = _enable_sandbox(sys.argv[1:])` 之前导入并调用通用预检钩子 `chrys.app.aixcoding.startup.aixcoding_preflight(sys.argv[1:])`；被禁命令在沙箱初始化之前以 `SystemExit(2)` 退出，不启动 broker；`_TASKS` 与其它启动顺序不变 | 4 行（2 行代码 + 1 行空行 + 1 行 marker） | 调用块上一行加单行英文 marker `# AIxCoding customizations: generic pre-sandbox startup hook (checks live in chrys.app.aixcoding.startup)` |
 | `tests/app/cli/test_app.py` | `test_chrys_run_dispatches_to_run_subcommand`：`cli_app.main()` 在 `["chrys","run",...]` 下被守卫拒绝，旧断言（返回 fake run_main 的 7）不再成立；改为断言被拒（`SystemExit` 退出码 2、未调用 `run_module.main`、stderr 含禁用提示）。其余 `rsi list`、ACP、serve、TUI、help 用例保留不动（均已实测/确认与改造兼容）。 | ~10 行（净改 1 个测试函数） | 改动处上一行加单行英文 marker `# AIxCoding headless-mode-ban: run is disabled by startup command guard (src/chrys/app/aixcoding/startup)` |
 | `scripts/check_wheel.py` | `HELP_COMMANDS` 移除 `("run",)`；在 `check_install` 内接入仓库根 `sys.path` 并调用 fork 侧 `aixcoding/tools/check_wheel_guard.py::probe_disabled_headless`（复用现有 `run()`，由 helper 把非 0 退出当作待校验结果）探测禁用契约：退出码 2、stdout 为空、stderr 含禁用提示；该定制模块在 `aixcoding/tools/`，stdlib-only。其余命令的 help 检查不变。原因：守卫拒绝 `run --help`，原 wheel 检查执行到该命令必然失败（PR #200 评审 blocker-2）。 | ~8 行 | `HELP_COMMANDS` 上一行与 `check_install` 调用块上一行各加 `# AIxCoding headless-mode-ban: ...` marker（共 2 处） |
 
@@ -106,7 +109,7 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 
 | 假设（上游行为） | 我方依赖方式 | 假设失效时的表现 |
 |---|---|---|
-| `src/chrys/app/cli/app.py::main()` 在 `_enable_sandbox(sys.argv[1:])` 之后调用 `aixcoding_startup()`（0.41.0 合并后的顺序；C004 挂接点不再位于第一行；原「`aixcoding_startup()` 是 `main()` 第一行调用」假设已失效） | 守卫改为 `main()` 内在 `_enable_sandbox()` 之前单独调用；`aixcoding_startup()` 内保留兜底调用，`_TASKS` 顺序不变 | 若上游把 `_enable_sandbox()` 移到守卫之后或新增更早的退出路径，守卫可能被抢先；由行为锚定测试（真实调用 `cli_app.main()` 触发带 `SystemExit(78)` 的沙箱失败场景）报警 |
+| `src/chrys/app/cli/app.py::main()` 在 `_enable_sandbox(sys.argv[1:])` 之后调用 `aixcoding_startup()`（0.41.0 合并后的顺序；C004 挂接点不再位于第一行；原「`aixcoding_startup()` 是 `main()` 第一行调用」假设已失效） | `main()` 内在 `_enable_sandbox()` 之前调用通用预检钩子 `aixcoding_preflight`（守卫注册在其中）；`aixcoding_startup()` 内保留兜底调用，`_TASKS` 顺序不变 | 若上游把 `_enable_sandbox()` 移到守卫之后或新增更早的退出路径，守卫可能被抢先；由行为锚定测试（真实调用 `cli_app.main()` 触发带 `SystemExit(78)` 的沙箱失败场景）报警 |
 | 沙箱仅在进程启动时 confine「之后启动的线程」（`app.py:288`、`guard.py:467`、`bootstrap.py:113-118`），且开启失败先于守卫 `SystemExit(78)` | 只前移纯函数守卫（导入父包顶层无线程/文件/环境副作用），`_TASKS` 留在 `_enable_sandbox()` 之后；守卫在沙箱之前拦禁用命令 | 若守卫模块或其父包顶层新增线程/文件/环境副作用，Linux 沙箱会因 `thread_count() > 1` 失败；由沙箱启动与守卫顺序用例报警 |
 | CLI 分发按 `sys.argv[1:]` 的 `argv[0]` 与 `argv[1]` 字面匹配子命令；`_PLURAL_ALIASES` 目前只有 `workflows -> workflow` 影响禁用集合；`startup.py::parse_flags` 可在命令名前剥离 `--sandbox`/`--no-sandbox`/`--sandbox-on-unavailable[=...]` | 守卫按剥离前置沙箱开关后的字面规则匹配 `run` / `workflow(s) run` / `rsi eval|optimize` | 上游新增禁用命令的别名或其它全局前置参数时，守卫可能漏拦；测试包含 `workflows` 与沙箱开关前置用例，规范要求新增别名/开关时同步更新 |
 | `main()` 无参数、从 `sys.argv` 读取参数（`pyapp_main` 与 `python -m` 同路径） | 守卫读取 `sys.argv[1:]` | 若上游改为显式 `main(argv)` 或入口改换，需同步调整守卫入参 |
@@ -115,13 +118,13 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 
 ## 定制点登记预告
 
-上游定制挂接 C004 仍在 `src/chrys/app/cli/app.py::main()`（`AIxCoding customizations: startup hooks on every icode invocation`，登记于 `batches/auth-logging/design.md`），本次在其之前新增 1 处守卫接线；本批次对 `src/chrys/app/aixcoding/startup/__init__.py` 的修改与 `command_guard.py` 均在定制包内。
+上游定制挂接 C004 仍在 `src/chrys/app/cli/app.py::main()`（`AIxCoding customizations: startup hooks on every icode invocation`，登记于 `batches/auth-logging/design.md`），本次在其之前新增 1 处通用预检钩子接线（不按功能命名，后续沙箱前检查追加到 `_PREFLIGHT_HANDLERS` 即可，不再改上游）；本批次对 `src/chrys/app/aixcoding/startup/__init__.py` 的修改与 `command_guard.py` 均在定制包内。
 
 上游 marker 三处，均为 R2 表批准的适配（产品入口 `src/chrys/app/cli/app.py`、测试 `tests/app/cli/test_app.py` 与打包检查脚本 `scripts/check_wheel.py`）：
 
 | id | 落点 | marker 锚 | 预期计数 | anchor | risk | removal_condition |
 |---|---|---|---|---|---|---|
-| headless-mode-ban:app-early-guard | src/chrys/app/cli/app.py | AIxCoding headless-mode-ban: reject disabled headless commands before sandbox startup | 1 | `src/chrys/app/cli/app.py::main()`（`_enable_sandbox` 之前调用定制守卫） | 中（上游产品入口，合并 0.41.x 时需保留该行） | 〔政策变更〕无头模式禁用政策被推翻（命令守卫整体退役）时移除 |
+| headless-mode-ban:pre-sandbox-preflight | src/chrys/app/cli/app.py | AIxCoding customizations: generic pre-sandbox startup hook | 1 | `src/chrys/app/cli/app.py::main()`（`_enable_sandbox` 之前调用通用预检钩子 `aixcoding_preflight`） | 中（上游产品入口，合并 0.41.x 时需保留该行） | 〔上游并入同类钩子 / 启动顺序可承载定制〕上游提供通用预检挂接点或 `_enable_sandbox` 不再位于 `main()` 开头时移除 |
 | headless-mode-ban:test-app-run-guard | tests/app/cli/test_app.py | AIxCoding headless-mode-ban: run is disabled by startup command guard | 1 | `tests/app/cli/test_app.py::test_chrys_run_dispatches_to_run_subcommand`（`run` 分发断言） | 低（单条测试断言适配，冲突面单函数级） | 〔政策变更〕无头模式禁用政策被推翻（命令守卫整体退役）时移除 |
 | headless-mode-ban:check-wheel-guard | scripts/check_wheel.py | AIxCoding headless-mode-ban: | 2 | `scripts/check_wheel.py`（`HELP_COMMANDS` 移除 `run`；`check_install` 内接入 `sys.path` 并调用；探测逻辑在 `aixcoding/tools/check_wheel_guard.py`） | 中（三平台 wheel 检查） | 〔政策变更〕无头模式禁用政策被推翻（命令守卫整体退役）时移除 |
 
@@ -130,11 +133,11 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 - **误伤保留命令**：守卫只匹配 4 个精确模式；测试计划覆盖全部边界（`workflow list/validate/default/--help`、`rsi start/list/dataset/--help`、`acp`、`serve`、TUI、`--help`/`--version`、未知子命令回退）。命中误伤的修复是改匹配表后覆盖测试；回滚 `git revert` 定制提交即可恢复。
 - **绕过**：`python -c "from chrys.app.cli.run import main; main(...)"` 等直接导入调用可绕过。行为属于产品策略而非安全边界，已在非目标中确认。
 - **帮助文案不一致**：`--help` 仍列出被禁命令；因不改上游 parser，这是已知取舍（用户已知悉“尽量不改上游代码”）；若后续要求隐藏，需另批 R2 修改上游 parser。
-- **上游产品入口改动**：`src/chrys/app/cli/app.py::main()` 新增 1 处守卫接线（+4 行含 marker），冲突面为该行；若上游重排 `main()` 的启动顺序，需确保守卫仍在 `_enable_sandbox()` 之前，且 `aixcoding_startup()` 的兜底调用仍在 `_TASKS` 循环之外。
+- **上游产品入口改动**：`src/chrys/app/cli/app.py::main()` 新增 1 处通用预检钩子接线（+4 行含 marker），冲突面为该行；若上游重排 `main()` 的启动顺序，需确保 `aixcoding_preflight()` 仍在 `_enable_sandbox()` 之前，且 `aixcoding_startup()` 的兜底调用仍在 `_TASKS` 循环之外。预检处理器必须是纯检查，不得在沙箱 confine 前启动线程、写文件或修改环境。
 - **沙箱开关口径同步**：守卫前置剥离规则与 `startup.py::parse_flags` 对齐但不导入上游模块；若上游新增全局前置参数，需同步更新剥离表，否则可能被漏拦（安全降级为上游参数报错）。
 - **上游测试与打包检查脚本改动**：仅 1 条分发测试断言更新与 `scripts/check_wheel.py` 的 1 处探测适配，经签认本文档的 R2 表批准；若上游重构，合并冲突面为单函数/单探测块级。
 - **无日志副作用**：守卫在 `_configure_environment`/`_ensure_file_sink` 之前退出，被拒调用不写文件日志（仅 stderr）；这是“快速无副作用拒绝”的有意设计；如未来要求落日志可调整顺序，但当前不需要。
-- **最坏情况**：守卫逻辑写错导致某保留命令被误拦或某禁用命令漏拦——上述映射表与 A/B/C 手工场景 + 自动化测试可检出；最坏只需删除 `app.py` 的守卫接线并回滚测试改动，无数据/状态迁移。
+- **最坏情况**：预检处理器逻辑写错导致某保留命令被误拦或某禁用命令漏拦——上述映射表与 A/B/C 手工场景 + 自动化测试可检出；最坏只需从 `_PREFLIGHT_HANDLERS` 移除该处理器并回滚测试改动，无数据/状态迁移。
 
 ## ADR 判定
 
@@ -145,7 +148,7 @@ R1 自查：是。全部业务逻辑外置到定制模块 `src/chrys/app/aixcodi
 - ③ 约束未来工作模式，后来者会问“为什么 fork 禁用了无头命令、如何恢复、为何改上游测试”——**是**；
 - ④ 依赖上游非公开接口或行为（依赖 `main()` 的 `_enable_sandbox()` 与 C004 调用顺序、沙箱「before any thread exists」不变量、`sys.argv` 分发字面匹配与沙箱开关口径）——**是**。
 
-触发 ADR → 全局池 ADR：`aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate.md`（责任人已签认，2026-12-28）。落地后决策有两处实质变更（拒绝提示改为固定短句；上游适配范围新增 `scripts/check_wheel.py`），由 `aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate-r2.md` 取代；合并 0.41.0 后守卫改为方案 A（命令守卫前移至 `_enable_sandbox()` 之前、上游产品代码新增 `app.py` 接线、守卫剥离前置沙箱开关），按 DEVELOPMENT.md「决策更新的处理」再由 `aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate-r3.md` 取代 r2，旧 ADR 正文不动、状态改为被取代。
+触发 ADR → 全局池 ADR：`aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate.md`（责任人已签认，2026-12-28）。落地后决策有两处实质变更（拒绝提示改为固定短句；上游适配范围新增 `scripts/check_wheel.py`），由 `aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate-r2.md` 取代；合并 0.41.0 后守卫改为方案 A（命令守卫前移至 `_enable_sandbox()` 之前、上游产品代码新增 `app.py` 接线、守卫剥离前置沙箱开关），按 DEVELOPMENT.md「决策更新的处理」再由 `aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate-r3.md` 取代 r2；随后上游接线改为通用预检钩子 `aixcoding_preflight`（不按功能命名），由 `aixcoding/docs/standards/adr/headless-mode-ban--startup-command-gate-r4.md` 取代 r3，旧 ADR 正文不动、状态改为被取代。
 
 ## 验证方式
 

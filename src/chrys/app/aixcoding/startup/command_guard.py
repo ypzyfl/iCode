@@ -2,10 +2,10 @@
 
 """Reject disabled headless execution commands at CLI startup.
 
-Design: ``aixcoding/docs/batches/headless-mode-ban/design.md`` (r3 signed off
-2026-12-29). Run before sandbox startup, any startup task or CLI dispatch so
-blocked commands never reach argument parsing, config loading, or an Agent
-session.
+Design: ``aixcoding/docs/batches/headless-mode-ban/design.md`` (ADR r4).
+Registered as a handler in ``aixcoding_preflight`` so it runs
+before sandbox startup, any startup task or CLI dispatch: blocked commands
+never reach argument parsing, config loading, or an Agent session.
 """
 
 from __future__ import annotations
