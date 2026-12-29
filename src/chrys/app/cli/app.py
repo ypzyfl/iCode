@@ -321,6 +321,10 @@ def _enable_sandbox(argv: list[str]) -> list[str]:
 
 def main() -> int:
     """Dispatch ``chrys`` entrypoint modes."""
+    # AIxCoding customizations: generic pre-sandbox startup hook (checks live in chrys.app.aixcoding.startup)
+    from chrys.app.aixcoding.startup import aixcoding_preflight
+
+    aixcoding_preflight(sys.argv[1:])
     argv = _enable_sandbox(sys.argv[1:])
 
     from chrys.app.aixcoding.startup import aixcoding_startup
