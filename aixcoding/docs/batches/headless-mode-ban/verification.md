@@ -94,3 +94,36 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 ```
 
 结果：`serve --help` `exit=0`（usage 正常）；ACP 无 TTY 管道握手输出 `PASS ACP initialize`（initialize 响应含 `protocolVersion` 与 `agentCapabilities`）。未执行项：`serve` 浏览器端到端（需人工交互）；无终端 TUI 已确认不改造，未作观察。
+
+## 0.41.0 合并后方案 A 补验（守卫前移至沙箱启动之前）
+
+背景：`_enable_sandbox()` 合并后先于 `aixcoding_startup()`；`design.md` 修订为方案 A（守卫单独前移、`_TASKS` 留原位、守卫剥离前置沙箱开关，R2 新增 `src/chrys/app/cli/app.py` +4 行含 1 行空行），ADR r3 已签认（2026-12-29）。
+
+真实 CLI 端到端（本机 `process` 后端 Seatbelt `sandbox_init failed: Operation not permitted`，即 r2 下会 `exit=78` 且无禁用提示的场景）：
+
+```text
+aixcoding-cli --sandbox run hi                                  → exit=2, stderr 无头模式已禁用。
+aixcoding-cli --no-sandbox workflow run demo                    → exit=2, stderr 无头模式已禁用。
+aixcoding-cli --sandbox rsi eval --agent Code                    → exit=2, stderr 无头模式已禁用。
+aixcoding-cli --sandbox-on-unavailable=refuse --sandbox run hi   → exit=2, stderr 无头模式已禁用。
+aixcoding-cli --sandbox workflow list                            → exit=0, workflow 列表正常
+```
+
+`workflow -- run` 漏口补验（2026-12-29，macOS，工作目录 `/tmp`）：
+
+```text
+aixcoding-cli workflow -- run x                                  → exit=2, stderr 无头模式已禁用。, 约 0.2s
+aixcoding-cli --sandbox workflows -- run x                       → exit=2, stderr 无头模式已禁用。, 约 0.2s
+aixcoding-cli workflow -- validate nope.py                      → exit=1, 进入 validate（文件不存在）
+aixcoding-cli workflow list                                     → exit=0, 放行
+```
+
+自动化与门禁：
+
+- `aixcoding/tests/headless_mode`：`95 passed`（新增前置沙箱开关剥离、「`_enable_sandbox` 抛 `SystemExit(78)` 时守卫仍先拒绝」行为锚定用例，以及 `workflow -- run` 的单元与行为锚定用例）；
+- `tests/app/cli/test_app.py`：`47 passed`；
+- `ruff check` / `ruff format --check` / `ty check`（linux、darwin、win32）：全部通过；
+- `check_docs.py`、`gen_customizations.py --strict`（186 登记行 / 274 marker / 0 warning）、`check_r2_diff.py --base HEAD`：全部 OK；
+- `scripts/chrys_test.py --smart --paths <本次改动>`：`819 passed, 4 skipped, 58 failed`；`aixcoding/tests -m "not integration and not gc_calibration"`：`2065 passed, 49 skipped, 7 failed`。
+
+上述失败经 `git archive HEAD src/chrys` 对照组逐类复现确认为既有环境问题，非方案 A 回归：① 本机 macOS Seatbelt 不可用导致沙箱相关测试 `exit=78`；② 上游部分测试真实调用 `icode run`，与既有 headless-mode-ban 政策冲突（`exit=2`）；③ 本机缺 `sha256sum` 导致 `test_binary_cd` 资源包测试失败，以及 caseless volume 路径测试差异。另：本机 WorkBuddy 运行时的 `sitecustomize.py` 替换 `shutil.rmtree` 会导致 `tests/service/state/test_session_migration.py` 收集错误，跑测试时需清空 `PYTHONPATH`。

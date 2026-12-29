@@ -19,12 +19,14 @@
 | `run` 任意参数被拒、非 0、stderr 中文提示、不进入 run 逻辑 | `aixcoding/tests/headless_mode/test_command_guard.py`（参数化 `run`/`run hello -a Code`/`run --help`）；`test_entry_guard.py::test_real_main_blocks_headless_command_before_tasks_and_dispatch`（参数化） | 单元 + 行为锚定 |
 | `workflow run` / `workflows run` 被拒；`workflow list/validate/default/--help` 保留 | `test_command_guard.py`（边界矩阵）；`test_entry_guard.py::test_real_main_blocks_headless_command_before_tasks_and_dispatch`（参数化）、`test_real_main_allows_preserved_commands` | 单元 + 行为锚定 |
 | `rsi eval` / `rsi optimize` 被拒；`rsi start` 等 rsi 子命令保留 | `test_command_guard.py`（子命令矩阵）；`test_entry_guard.py::test_real_main_blocks_headless_command_before_tasks_and_dispatch`（参数化）、`test_real_main_allows_preserved_commands` | 单元 + 行为锚定 |
+| 沙箱开关置于命令名前（`--sandbox run hi` 等）仍被拒，且在 `_enable_sandbox()` 之前拒绝 | `test_command_guard.py`（前置开关矩阵）；`test_entry_guard.py::test_real_main_blocks_headless_command_before_sandbox_startup`（断言 `_enable_sandbox` 未被调用） | 单元 + 行为锚定 |
+| `workflow -- run` / `workflows -- run` 被拒；`workflow -- validate`、`workflow -- list`、`workflow --` 保留 | `test_command_guard.py`（`--` 分隔符矩阵）；`test_entry_guard.py::test_real_main_blocks_headless_command_before_sandbox_startup`（参数化） | 单元 + 行为锚定 |
 | 保留管理命令、顶层 `--help`/`--version`、默认 TUI、`__tui_subprocess__` | `test_command_guard.py`（allow 矩阵）；`test_entry_guard.py::test_real_main_allows_preserved_commands`、`test_real_main_allows_tui_routes`、`test_real_main_allows_tui_subprocess_route`、`test_real_main_allows_top_level_help_and_version`；上游现有 `tests/app/cli/test_app.py` 分发用例 | 单元 + 行为锚定 + 回归 |
 | `serve` 不被拦截 | `test_command_guard.py`；`tests/app/cli/test_app.py` 现有 serve 分发用例；手工/子进程验收（verification.md：`serve --help` 退出码 0；`serve` 浏览器端到端需人工、未自动化） | 单元 + 回归 + 手工 |
 | `acp` 无 TTY 正常 initialize、不受守卫影响 | `aixcoding/tests/acp/` 现有测试；`tests/app/acp/test_stdio.py`；手工/子进程 ACP initialize 管道握手（verification.md：PASS） | 行为锚定/回归 + 手工 |
 | 无终端 TUI 维持现状 | 无新增拦截测试；守卫 allow 矩阵覆盖默认 TUI 与 `__tui_subprocess__`；无终端 TUI 不改造，仅现状观察 | 单元 + 手工观察 |
 | wheel 安装后被禁命令拒绝契约 | 定制契约测试 `aixcoding/tests/headless_mode/test_wheel_probe_contract.py`（用假 runner 直接调用 `probe_disabled_headless`：正常拒绝、检查型 runner 抛出的非 0 退出、反斜杠转义的提示均通过；错误退出码、stdout 非空、缺提示、输出无法解码均 `SystemExit`）；打包验证 `scripts/check_wheel.py`（退出码 2 / stdout 空 / stderr 提示） | 契约 + 打包 |
-| 上游产品代码零改动 / 仅批准适配改动（测试 + `scripts/check_wheel.py`） | `git diff` 核对 R2 表；`uv run python aixcoding/tools/gen_customizations.py --strict`；`check_docs.py` | 检查 |
+| 上游产品代码仅含已批准的 1 处接线（`src/chrys/app/cli/app.py`）及批准适配改动（测试 + `scripts/check_wheel.py`） | `git diff` 核对 R2 表；`uv run python aixcoding/tools/gen_customizations.py --strict`；`check_docs.py` | 检查 |
 | 新增测试全绿、既有回归通过 | `uv run pytest aixcoding/tests/headless_mode -n0`；`uv run pytest tests/app/cli -n0`；`uv run pytest aixcoding/tests -m "not integration and not gc_calibration"` | 全量回归 |
 
 ## 异常与降级路径

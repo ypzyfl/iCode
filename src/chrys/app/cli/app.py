@@ -321,6 +321,10 @@ def _enable_sandbox(argv: list[str]) -> list[str]:
 
 def main() -> int:
     """Dispatch ``chrys`` entrypoint modes."""
+    # AIxCoding headless-mode-ban: reject disabled headless commands before sandbox startup
+    from chrys.app.aixcoding.startup.command_guard import enforce_command_guard
+
+    enforce_command_guard(sys.argv[1:])
     argv = _enable_sandbox(sys.argv[1:])
 
     from chrys.app.aixcoding.startup import aixcoding_startup

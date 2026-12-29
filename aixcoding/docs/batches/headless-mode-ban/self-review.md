@@ -28,3 +28,23 @@
   - `chrys run --help`、`rsi eval --help` 也会被拒；顶层 `--help` 仍列出这些命令；`workflow --help` 仍显示 “run one headlessly”，`demo-workflow.py` 说明里仍有 `icode workflow run` 示例（不改上游文案）。
   - 直接 import 子命令模块调用 `main()` 不经过守卫。
   - `rsi start` 会用 mock provider 无头跑任务，`serve` 和 `acp` 也保留，这些是产品口径而非安全边界。
+
+## 2026-12-29 评审结论：通过（方案 A 与 `workflow -- run` 漏口修补）
+
+- 评审 AI：按责任人提供的评审意见记录；开发 AI：DeepSeek-V4.1-Flash（方案 A：守卫前移、沙箱开关剥离）、GLM-5.4（`workflow -- run` 漏口修补与文档同步）。
+- 结论：可以合并，没有阻断性问题。上一轮的唯一 blocker（R2 与 ADR 决策未落盘）已解决；本轮新增的 `workflow -- run` 漏口修补，实现与测试都成立。
+- 本轮改动范围（取代 2026-12-28 记录中「上游产品代码零改动」「守卫位于 `aixcoding_startup()` 内」两处描述）：
+  - 守卫从 `aixcoding_startup()` 拆出，在 `src/chrys/app/cli/app.py::main()` 中位于 `_enable_sandbox()` 之前单独调用（+4 行含 1 行 marker，R2 批准并登记 `headless-mode-ban:app-early-guard`）；`aixcoding_startup()` 内保留兜底调用，`_TASKS` 顺序不变。
+  - 守卫匹配前剥离前置沙箱开关，口径对齐 `startup.py::parse_flags`，不导入上游、不校验取值。
+  - `workflow`/`workflows` 后紧跟 `-- run` 视同 `workflow run` 拒绝，与上游 `_enable_sandbox()` 去掉该 `--` 再分发的口径一致。
+- 评审核对结果：
+  - 签认：`design.md` 与 ADR r3 均已签认，r2 状态为被取代，`check_docs.py --closure` 由 3 个错误清零。
+  - 测试：`test_command_guard.py`、`test_entry_guard.py` 新增 `workflow -- run`、前置开关与放行边界用例；行为锚定用例断言 `_enable_sandbox` 抛 `SystemExit(78)` 时守卫仍先拒绝且沙箱未被调用。
+  - 评审复跑：`aixcoding/tests/headless_mode` 95 passed、`tests/app/cli/test_app.py` 47 passed，ruff 与三平台 `ty` 通过。
+  - 真实 CLI：`workflow -- run x`、`--sandbox workflows -- run x`、`--sandbox run hi`、`--sandbox-on-unavailable=refuse --sandbox run hi` 均退出码 2 并输出禁用提示；`workflow -- validate nope.py` 进入 validate，`workflow list` 正常放行，与 `verification.md` 一致。
+  - 门禁：`check_docs.py`、`gen_customizations.py --strict`（186 行 / 274 marker，0 warning）、`check_r2_diff.py` 通过；零新增第三方依赖或豁免。
+- 评审提出的非阻塞项及处理：
+  - `plan.md`、`verification.md` 中「+3 行」「签认待落盘」「ADR r3 草案待签认」的过时表述已更正。
+  - `command_guard.py` 模块说明的签认日期已更新为 r3 签认日 2026-12-29。
+  - 本记录即补充的方案 A 评审记录。
+- 待办（需责任人处理）：`design.md` 与 ADR r3 在签认之后又补充了 `workflow -- run` 拦截规则，需再次确认；`requirements.md` 中两处「上游产品代码零改动」与方案 A 不一致，尚未修订。

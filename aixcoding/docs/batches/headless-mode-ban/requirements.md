@@ -20,7 +20,7 @@
   - CLI 入口拒绝 `run`、`workflow run`（含复数别名 `workflows run`）、`rsi eval`、`rsi optimize`，返回非 0 并在 stderr 给出明确中文提示；
   - 拦截发生在任何命令逻辑、参数解析、配置加载和 Agent 启动之前；
   - 其它所有命令、TUI、`serve`、`acp` 的行为与现状一致；
-  - 上游产品代码零改动；若必须，上游测试改动保持在最小范围并走 R2 审批。
+  - 尽量不改上游代码；确需改动时只保留最小接线，上游产品代码与测试改动均走 R2 审批（当前为 `src/chrys/app/cli/app.py::main()` 1 处守卫接线）。
 - 非目标：
   - 不禁用 `workflow list`、`workflow validate`、无子命令 `workflow`（默认 list）；
   - 不禁用 `rsi start` 及 `rsi create/list/get/tree/delete/dataset validate/install`；
@@ -46,7 +46,7 @@
 - [x] 保留命令全部保持原行为：`agent`/`model` 等管理命令、顶层 `--help`/`--version`、默认 TUI（含 `__tui_subprocess__`）、`serve`、`acp`；
 - [x] `acp` 在无 TTY 管道下 `initialize` 正常返回 JSON-RPC 响应；
 - [x] 无终端（无 TTY）启动 TUI 维持现状，不新增拦截；
-- [x] 上游产品代码零改动；上游测试改动仅限经 R2 批准的条目（当前仅 `tests/app/cli/test_app.py` 中 `run` 分发用例）；
+- [x] 上游产品代码仅含经 R2 批准的 1 处接线（`src/chrys/app/cli/app.py::main()` 调用守卫，+4 行含 1 行 marker）；上游测试改动仅限经 R2 批准的条目（`tests/app/cli/test_app.py` 中 `run` 分发用例）及 `scripts/check_wheel.py` 的 wheel 探测适配；
 - [x] 新增定制测试覆盖上述行为并全部通过；A/B/C 场景（禁用 / 保留 / ACP 与 serve 不受影响）手工/子进程验证通过（记录见 `verification.md`；C-03 `serve` 浏览器端到端未自动化）；
 - [x] 文档管线（design / ADR / test-plan / plan / verification / self-review）按规范闭环。
 

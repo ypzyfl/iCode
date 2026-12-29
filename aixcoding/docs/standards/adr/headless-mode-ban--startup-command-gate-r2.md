@@ -1,7 +1,7 @@
 # ADR-headless-mode-ban--startup-command-gate-r2：拒绝提示固定短句，wheel 检查改用拒绝契约探测
 
 - 责任人：施利利
-- 状态：已确认
+- 状态：被取代（被 ADR-headless-mode-ban--startup-command-gate-r3 取代）
 - 确认日期：2026-12-28
 - 确认意见：
 

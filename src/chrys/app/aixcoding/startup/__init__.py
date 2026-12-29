@@ -14,8 +14,9 @@ aggregate startup tasks from every lower tier without a ceiling.
 Each task is idempotent and fail-safe on its own. This entry adds per-task
 containment so adding a task cannot break CLI startup. Before the tasks run,
 the headless command guard (``command_guard.enforce_command_guard``) sits
-outside that containment and deliberately ends the process (exit code 2) for
-disabled headless commands (batches/headless-mode-ban).
+outside that containment as a fallback; the primary call now lives in
+``chrys.app.cli.app:main()`` before ``_enable_sandbox()`` so disabled headless
+commands are rejected before sandbox startup (batches/headless-mode-ban).
 """
 
 from __future__ import annotations

@@ -48,6 +48,53 @@ def test_real_main_blocks_headless_command_before_tasks_and_dispatch(
 
 
 @pytest.mark.parametrize(
+    "argv",
+    [
+        ["chrys", "--sandbox", "run", "hi", "--agent", "Code"],
+        ["chrys", "--no-sandbox", "run", "hi"],
+        ["chrys", "--sandbox", "workflow", "run", "demo-workflow"],
+        ["chrys", "--no-sandbox", "workflows", "run", "demo-workflow"],
+        ["chrys", "workflow", "--", "run", "demo-workflow"],
+        ["chrys", "--sandbox", "workflows", "--", "run", "demo-workflow"],
+        ["chrys", "--sandbox-on-unavailable=refuse", "--sandbox", "rsi", "eval", "--agent", "Code"],
+        ["chrys", "--sandbox", "rsi", "optimize", "task-1"],
+    ],
+)
+def test_real_main_blocks_headless_command_before_sandbox_startup(monkeypatch, capsys, argv: list[str]) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr(startup, "_TASKS", (lambda: calls.append("startup-task"),))
+    sandbox_calls: list[object] = []
+
+    def fail_sandbox(args: list[str]) -> list[str]:
+        sandbox_calls.append(args)
+        raise SystemExit(78)
+
+    monkeypatch.setattr(cli_app, "_enable_sandbox", fail_sandbox)
+    monkeypatch.setattr(sys, "argv", argv)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli_app.main()
+
+    assert exc_info.value.code == 2
+    assert sandbox_calls == []
+    assert calls == []
+    assert capsys.readouterr().err == "无头模式已禁用。\n"
+
+
+def test_real_main_allows_preserved_command_with_sandbox_flag(monkeypatch) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr(startup, "_TASKS", ())
+    monkeypatch.setattr(cli_app, "_enable_sandbox", lambda args: ["workflow", "list", "--json"])
+    import chrys.app.cli.workflow as workflow_module
+
+    monkeypatch.setattr(workflow_module, "main", lambda args: calls.append(args) or 10)
+    monkeypatch.setattr(sys, "argv", ["chrys", "--sandbox", "workflow", "list", "--json"])
+
+    assert cli_app.main() == 10
+    assert calls == [["list", "--json"]]
+
+
+@pytest.mark.parametrize(
     ("argv", "module_name", "attr", "expected_argv", "code"),
     [
         (["chrys", "acp", "--agent", "Code"], "chrys.app.cli.acp", "main", ["--agent", "Code"], 8),

@@ -21,7 +21,7 @@
 
 ## 挂起与备忘
 
-- 上游改动范围：产品代码 0 文件；R2 列 2 个文件（`tests/`、`scripts/` 视同上游，需签认）——`tests/app/cli/test_app.py` 1 条测试适配，以及 `scripts/check_wheel.py` 的 wheel 探测适配（守卫拒绝 `run --help`，原帮助探测必然失败，评审 blocker-2）。若责任人拒绝改动上游文件，需先决策替代方案后再实施。
+- 上游改动范围（0.41.0 合并后方案 A）：产品代码 1 文件 `src/chrys/app/cli/app.py`（+4 行含 1 行空行与 marker，守卫前移至 `_enable_sandbox()` 之前）；另 2 个 R2 文件（`tests/`、`scripts/` 视同上游）——`tests/app/cli/test_app.py` 1 条测试适配，以及 `scripts/check_wheel.py` 的 wheel 探测适配（守卫拒绝 `run --help`，原帮助探测必然失败，评审 blocker-2）。`design.md` 正文已按方案 A 修订，R3 新增项已由责任人签认（确认意见「同意新增的 R3 项」）；ADR r3 已签认（2026-12-29）。待办：`design.md` 与 ADR r3 签认之后又补充了 `workflow -- run` 拦截规则，需责任人再次确认。
 - 已确认不做：无终端 TUI 拦截、隐藏 `--help` 中的禁用命令文案、`rsi start` 禁用、管理子命令禁用、直接 Python 模块调用的拦截。
 - 现状环境提示：`~/.chrys/settings.yaml` 的 `model.catalog.base_url` unknown-key warning 为既有噪音，与本批次无关。
 - 无终端（无 TTY）TUI 行为仅作基线观察，不参与验收。
