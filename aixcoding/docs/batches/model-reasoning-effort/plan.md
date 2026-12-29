@@ -4,6 +4,8 @@
 
 ## 状态
 
+**2026-12-29 第四轮异构评审完成并处置（记录随本提交入库）**：DeepSeek V4 Pro 独立评审（与 GLM 系不同源）结论无 blocker，方案方向与实现经独立再评估成立；F1（ACP 目录忙的错误码不对称）与 F4（升级 runbook 未点名 `catalog.py`）按责任人裁决以文档处置——对接说明补一句、`UPGRADE-RUNBOOK.md` 已知冲突高发区表补一行；F2（`state` 名复用）、F3（`.yml` 带标记文件的存量边界）留档不修。本轮不改代码。记录见 `self-review.md` 与 `verification.md` 同日各节。
+
 **2026-12-29 合并 main_aixcoding_cli 完成（随合并提交入库）**：`git merge --no-commit --no-ff main_aixcoding_cli`（main 侧 `f1225aa0`，较共同祖先 `f93ddc2d` 多 658 个提交，iCode 0.40.1 / 0.40.2 / 0.41.0 升级及主线定制批次）冲突处置完毕：3 个文本冲突全部取两侧并集解决（`models/catalog.py`、`commands.py`、`frontend-api.md`）；自动合并造成的 4 处语义破损修复（两个 `_apply_catalog_locked` 定义、`_publish` 未安装合成快照、暂存循环两参 `_write_profile` 兼容、`rewrite_profile_reasoning` 补跨进程目录锁），并按第三轮独立评审 S1 补 `_publish` 指纹复核注释；合并引入的 3 条测试失败（替身会话非 `ManagedSession` 实例）已修复，修复后该文件 5 passed。`/think` 实机冒烟 9/9 通过（真实 `ChrysApp` + 真实引擎、隔离环境、未发 prompt）。门禁与测试（2026-12-29 主 `.venv`，S1 之后）：ruff check / format、ty 三平台、`gen_customizations.py --strict`（191 登记 / 284 marker，增量来自主线登记）、`check_docs.py --closure`、import boundaries、i18n check、`uv lock --check` 全过；定制全量 `49 failed, 1998 passed, 58 skipped`（49 条均为既有环境限制，与 2026-12-28 基线逐类一致）；上游定向 67 passed；Smart Test（本次 5 个改动文件）`19127 passed / 1 failed`（唯一失败是上游带 `@CI_LINUX_ONLY` 的扫描用例在 Windows 下的路径分隔符问题，与合并无关）；`tests/architecture` 全量 `1400 passed / 3 skipped`；`uv build` 与 wheel 探测通过。R2 清单未变（`server.py` 相对 main 仅本批已签认的 4 处带标记 hunk），不触发 `design.md` 重签。第三轮独立评审无 blocker（3 suggestion / 3 nit；S1 已修，S2 归属已订正），记录见 `self-review.md` 同日一节；完整证据见 `verification.md` 同日一节。责任人 2026-12-29 裁决：批准合并并更新文档；合并后用户手册全命令表没有 `/think`，本批不处理（手册由其他同事整理），但 `/think` 功能正常、命令可用由实机冒烟保证。下一步：提交并推送后按 DEVELOPMENT.md §7 组装 PR 描述并提 PR。
 
 **2026-12-28 责任人重签 `design.md` 与 ADR（待授权提交）**：责任人 2026-12-28 重签 `design.md` 与 ADR（确认日期均为 2026-12-28），签认后发生的正文变更由此获得签认：R2 表行数实测回填、`server.py` import 行标记使 `acp-set-reasoning` 计数 2→3、`frontend-api.md` 补线上方法名说明、ACP 流程文字（线上方法名、等待语义）。重签后复跑：`check_docs.py` / `--closure` OK、`gen_customizations.py --strict` 183 登记 / 276 marker、R2/R3（按 CI 基线 `1fe4b1cd`，本批上游文件全部批准，error 仅来自未跟踪杂物）。提交前预检按 CI 口径执行：修复后完整定制套件 1918 passed / 49 failed（全部环境既有）/ 58 skipped；`tests/architecture` 全量 1336 passed / 7 failed（已知 Windows 路径分隔符问题）；i18n 流水线幂等；`uv lock --check`、`uv build`、`check_wheel.py` 通过（见 `verification.md` 同日“提交前预检”一节）。上游全量套件未在本地整体重跑（证据为两轮 Smart Test）。下一步：责任人下达提交指令 → 清理或排除杂物 → 显式路径提交（`--no-verify`）→ 推送 → 按 DEVELOPMENT.md §7 组装 PR 描述并提 PR。
@@ -40,7 +42,7 @@
 - [x] 双 AI 自审（换与开发不同的 AI）→ `self-review.md` → 责任人签认（首轮评审无 blocker；S1–S4 已修复，N1–N4 中 N3 已于 2026-12-28 修复，N1、N2、N4 维持不修）
 - [x] 责任人裁决：R2 表在签认后的变更是否重签 `design.md`（行数实测回填；`server.py` 新增 import 标记使登记计数 `acp-set-reasoning` 2→3；`frontend-api.md` 补线上方法名说明）——已重签：`design.md` 与 ADR 确认日期均为 2026-12-28；重签后治理门禁复跑通过
 - [x] 责任人下达提交指令后：先清理或排除工作区杂物（`$null`、`NUL`、`ci_tmp.json`、`mock_gateway.py`、`aixcoding/docs/.gen_report.txt`、`.workbuddy*` 等），再按显式路径提交（2026-12-29 责任人批准合并，按显式路径提交；工作区当前未跟踪的 5 个路径——根目录 `SKILL名称校验与来源优先级梳理.md`、`aixcoding/docs/batches/llm-status-code-adaptation/` 下 `client-error-codes.md`、`desktop-wire-reference-v3.md`、`retry-logic.md`、`aixcoding/docs/pr/`——属他人未提交内容，未清理、不入提交；其中根目录那个文件会让本地 R2/R3 各报 1 条 ERROR，CI 不受影响）
-- [ ] 组装 PR 描述（DEVELOPMENT.md §7 格式）→ 提 PR
+- [ ] 组装 PR 描述（DEVELOPMENT.md §7 格式）→ 提 PR（PR #202 已创建，目标 `main_aixcoding_cli`；描述是否已按 §7 组装由责任人确认）
 
 ## 挂起与备忘
 
@@ -66,6 +68,8 @@
 - 事实订正（第三轮评审 S2 的归属）：`aixcoding/tests/catalog/test_catalog_sync.py` 里 `_fail_on_second_write` / `_fail_first_write` 两个替身的 `*args, **kwargs` 形参不是本次合并引入——本分支原提交（HEAD `6bbe624d`）已是该形态，main 与祖先 `f93ddc2d` 都是两参。留档便于以后再合并时识别这是本侧内容而非 main 漂移。
 - 行为知悉项（合并带来的两处行为变化，2026-12-29）：① `_publish` 新增新鲜度校验——apply_catalog 返回后、指纹复核前的一次合法思考状态改写会让本次发布被丢弃：内存保留上一份快照，文件保留用户选择，下一轮同步安装文件当前状态；② `rewrite_profile_reasoning` 在目录被另一进程占用时快速失败为 `ModelCatalogError("模型目录暂不可写，请稍后重试。")`（与 `apply_catalog` 同序取 `model_directory_lock`）。
 - 存量观察（非本次引入）：`fetch_catalog` 里两行相近的 GET 日志自祖先提交即存在（`f4dbf024` 引入），第二行带完整 endpoint，与上方“日志只留路径”的注释意图相悖；本次未动，如需清理另开微改动。
-- 第三轮独立评审为独立上下文的只读子智能体（模型由其定义决定、未单独核实，按与开发子智能体同源对待），并非异构模型评审；是否补异构评审由责任人定。
+- 第三轮独立评审为独立上下文的只读子智能体（模型由其定义决定、未单独核实，按与开发子智能体同源对待），并非异构模型评审——责任人 2026-12-29 裁决补做：第四轮异构评审（DeepSeek V4 Pro）无 blocker，见 `self-review.md` 同日一节。
+- 存量边界留档（第四轮评审 F3，责任人 2026-12-29 裁决不修）：`_scan_server_owned` 的 normcase 键含扩展名，盘上若有带标记的 `<id>.yml` 服务端文件（仅手改可能产生），下次同步查不到其思考状态、回落默认；后果自愈且无损。
+- 跟进项（不在本批范围）：ACP 对"目录忙"返回 `internal_error`，桌面端目前只能靠消息文本识别可重试状态；机器可读的重试信号属契约变更，待与桌面端商定后另做。
 - R2/R3 基线坑（合并提交前后含义不同）：CI 用 `git merge-base origin/main_iCode HEAD`——合并提交入库后该表达式得到新分叉点 `03f6e411`（正确基线）；提交之前 HEAD 仍是合并前的提交，该表达式得到旧分叉点 `1fe4b1cd`，会把 main 带入的上游内容误报为未批准（非真实违规）。本地核对显式传 `--base <合并后分叉点>`（本次为 `03f6e411`，完整哈希见 `verification.md` 同日门禁表），且需先 `git fetch origin main_iCode`（2026-12-29 首次 fetch 因 TLS 握手瞬时失败，重试成功；镜像 `origin/main_iCode` = `7b89078e`）。
 - 冒烟环境事实（2026-12-29，供以后写同类冒烟参考）：Textual `run_test()` 默认 `notifications=False` 会整体关闭 toast，必须传 `notifications=True` 才会真实渲染，且 `RecordingNotificationDriver` 只记录桌面通知、捕获不到应用内 toast；Textual 8.2.7 的 `Static` 读内容用 `.content`。

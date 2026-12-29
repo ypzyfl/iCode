@@ -248,3 +248,22 @@ CI 用 `git merge-base origin/main_iCode HEAD` 选基线：合并提交入库之
 **存量观察（非本次引入）**：`fetch_catalog` 里两行相近的 GET 日志在祖先提交即存在（`f4dbf024` 引入），其中第二行带完整 endpoint，与上方“日志只留路径”的注释意图相悖；本次未动，如需清理另开微改动。
 
 **未执行项**：上游全量套件（`chrys_test.py --full`，规范规定仅在要求时运行）；提交后的 CI 结果以 PR checks 为准。
+
+## 2026-12-29 第四轮异构评审后的处置
+
+执行者：协调者（ZCode，会话模型 GLM-5.4）。责任人 2026-12-29 裁决补做异构评审，并按协调者建议处置其发现。评审由 ZCode 独立会话、模型 `deepseek/deepseek-v4-pro` 只读完成，结论无 blocker（4 条发现：F1 / F4 为 suggestion，F2 / F3 为 nit），记录见 `self-review.md` 同日一节。本轮只改文档，不改代码。
+
+| 改动 | 对应发现 | 结果 |
+|---|---|---|
+| `desktop-acp-reasoning.md`「行为与生效时机」末条补一句：目录忙属瞬时状态、稍后重发同一请求即可 | F1 | 错误码不改（理由见 `self-review.md`） |
+| `aixcoding/docs/standards/UPGRADE-RUNBOOK.md`「已知冲突高发区」表补 `catalog.py` 一行 | F4 | 表述按事实收窄：定制模块不与上游文本冲突，风险来自 fork 内目录类批次互相合并与其依赖模块的上游改动 |
+| F2（`state` 名复用）、F3（`.yml` 带标记文件的存量边界） | — | 不修，留档于 `plan.md` |
+
+| 命令 / 检查 | 结果 |
+|---|---|
+| `uv run --no-sync python aixcoding/tools/check_docs.py --closure` | exit 0，`check_docs: OK` |
+| `uv run --no-sync python aixcoding/tools/gen_customizations.py --strict` | exit 0，`191 registration row(s) / 284 marker(s) across 33 design(s), 31 retired id(s), 0 warning(s)`（与合并后相同） |
+| `git diff --check` | exit 0 |
+| `git diff --numstat` | 仅 4 个 Markdown 文件变化，无代码文件 |
+
+未执行：代码未变，未重跑测试与静态检查（沿用同日合并后的结果）。
