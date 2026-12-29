@@ -48,9 +48,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # AIxCoding branding: wheel command probe
 COMMAND = "aixcoding-cli"
 # Every command app/cli/app.py dispatches, plus the bare entry point and one plural alias.
+# AIxCoding headless-mode-ban: run is refused by the startup guard, so it is probed for refusal below
 HELP_COMMANDS = (
     (),
-    ("run",),
     ("agent",),
     ("agents",),
     ("model",),
@@ -256,6 +256,21 @@ def check_archive(wheel: Path, version: str) -> None:
     )
 
 
+def _icode_env(home: Path, tools: dict[str, str]) -> dict[str, str]:
+    """Environment for the installed wheel's CLI: empty home, no inherited CHRYS_/PYTHON settings."""
+    return {
+        # No settings, and no PYTHONPATH/PYTHONHOME that could supply a package the install lacks.
+        **{key: value for key, value in os.environ.items() if not key.startswith(("CHRYS_", "PYTHON"))},
+        **tools,
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "APPDATA": str(home / "AppData" / "Roaming"),
+        "LOCALAPPDATA": str(home / "AppData" / "Local"),
+        # AIxCoding headless-mode-ban: children must emit UTF-8 so run()'s UTF-8 decoder matches on every locale
+        "PYTHONIOENCODING": "utf-8",
+    }
+
+
 def check_install(wheel: Path, version: str, *, all_ripgrep: bool, python: str) -> None:
     """Install the wheel into a fresh uv tool environment and probe it."""
     with tempfile.TemporaryDirectory(prefix="icode-wheel-") as scratch:
@@ -270,15 +285,7 @@ def check_install(wheel: Path, version: str, *, all_ripgrep: bool, python: str) 
         # iCode itself runs with no settings and an empty home.
         home = root / "home"
         home.mkdir()
-        icode_env = {
-            # No settings, and no PYTHONPATH/PYTHONHOME that could supply a package the install lacks.
-            **{key: value for key, value in os.environ.items() if not key.startswith(("CHRYS_", "PYTHON"))},
-            **tools,
-            "HOME": str(home),
-            "USERPROFILE": str(home),
-            "APPDATA": str(home / "AppData" / "Roaming"),
-            "LOCALAPPDATA": str(home / "AppData" / "Local"),
-        }
+        icode_env = _icode_env(home, tools)
 
         def run(*args: str | Path) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
@@ -289,6 +296,9 @@ def check_install(wheel: Path, version: str, *, all_ripgrep: bool, python: str) 
                 capture_output=True,
                 text=True,
                 stdin=subprocess.DEVNULL,
+                # AIxCoding headless-mode-ban: decode output as UTF-8 (a newer child interpreter may emit UTF-8)
+                encoding="utf-8",
+                errors="replace",
             )
 
         print(f"==> uv tool install {wheel.name} (Python {python}, dependencies from the index)", flush=True)
@@ -315,6 +325,13 @@ def check_install(wheel: Path, version: str, *, all_ripgrep: bool, python: str) 
             if not usage.startswith(f"{expected} "):
                 sys.exit(f"{' '.join([COMMAND, *subcommand])} --help printed {usage!r}, not {expected!r}")
         print(f"==> {COMMAND} reports {version}; {len(HELP_COMMANDS)} help screens render", flush=True)
+
+        # AIxCoding headless-mode-ban: disabled headless commands are probed for their refusal contract
+        sys.path.insert(0, str(REPO_ROOT))
+        from aixcoding.tools.check_wheel_guard import probe_disabled_headless
+
+        refused_count = probe_disabled_headless(run, icode, COMMAND)
+        print(f"==> {COMMAND} refuses {refused_count} disabled headless command(s)", flush=True)
 
         tool_env = root / "tools" / DISTRIBUTION_NAME.lower()
         interpreter = tool_env / ("Scripts/python.exe" if windows else "bin/python")
