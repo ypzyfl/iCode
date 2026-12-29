@@ -643,16 +643,19 @@ def translate_models_payload(payload: dict[str, Any]) -> dict[str, Any]:
             reasoning = completion_options.get("reasoning")
             if reasoning is True:
                 # A literal ``true`` declares a thinking model: the level array
-                # and default ride along as a bypass field, and the default
-                # thinking switch is composed here (the user's state is
-                # applied on write).
+                # and default ride along as a bypass field, and the item gets
+                # the plain thinking switch. Nothing is composed at parse time:
+                # the state-aware composition happens on write, under
+                # ``_apply_catalog_locked``'s per-profile guard, so a failing
+                # composition costs one model its reasoning state — never the
+                # catalog its other models.
                 spec = normalize_spec(
                     completion_options.get("reasoningEffort"),
                     completion_options.get("defaultReasoningEffort"),
                     context=f"模型 {profile_id}",
                 )
                 reasoning_specs.append((profile_id, spec))
-                item["chat_options"] = compose_chat_options(spec, "")
+                item["chat_options"] = THINK_ON_CHAT_OPTIONS
             elif reasoning is False:
                 # Owner ruling 2026-12-25: a literal ``false`` still sends
                 # ``think:false``; no level declaration and no thinking entry.

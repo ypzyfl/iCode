@@ -267,3 +267,34 @@ CI 用 `git merge-base origin/main_iCode HEAD` 选基线：合并提交入库之
 | `git diff --numstat` | 仅 4 个 Markdown 文件变化，无代码文件 |
 
 未执行：代码未变，未重跑测试与静态检查（沿用同日合并后的结果）。
+
+## 2026-12-29 同行复审（PR #202）的核实与处置
+
+执行者：协调者（ZCode，会话模型 GLM-5.4）。同行复审（评审版本 `8966b9a1`，结论 Request Changes）给出两条发现；均先用仓库之外的探针（`%TEMP%\mre_peer_probe\`，隔离配置目录）复现，再处置。
+
+### 核实结果
+
+| 发现 | 探针输出 | 结论 |
+|---|---|---|
+| P1：`app/aixcoding/acp/reasoning.py` 用 `target == current` 判断是否重载，比较区分大小写 | 当前模型 `deepseek-v4`。`modelId=DEEPSEEK-V4`：YAML 写入成功（`reasoning_state: high`、`reasoning_effort: high`），回复 `state: high`，`reload_settings` 调用 **0** 次，盘上文件名变为 `DEEPSEEK-V4.yaml`；`modelId=deepseek-v4`：调用 **1** 次 | 属实。本批新引入（该 ACP 扩展方法为本批新增，非合并带入）。责任人 2026-12-29 裁决不修代码：服务端下发的模型 id 均为小写（`derive_profile_id` 统一小写），会话当前模型的 id 必为小写，触发前提是调用方改写 id 的大小写，正常客户端原样回传通告值不会出现；处置为在对接说明写明"`modelId` 须与通告值逐字符一致"及误传时的实际行为（修复方案留档于 `plan.md` 挂起项，桌面端若需要再议） |
+| P2：`translate_models_payload` 在解析阶段调用 `compose_chat_options`，不受写盘阶段逐模型降级的保护；现有用例在 `parse_catalog` 之后才打补丁 | 在 `parse_catalog` 之前注入故障：`parse_catalog raised RuntimeError: boom`。前提核实：`compose_chat_options(spec, "")` 对任意 spec（空、有档位、有默认档）恒等于 `THINK_ON_CHAT_OPTIONS` | 属实。已修复（见下） |
+| 旧 mADR 的追加是否符合 append-only | `git diff main_aixcoding_cli HEAD -- aixcoding/docs/madr/`：`2026-12-15-model-catalog-reasoning-think.md` 纯追加 1 行、0 删除，追加行指向新 ADR | 符合 |
+| PR 描述仍是"单提交、37 文件"的旧信息 | PR #202 现有 3 个提交，描述的变更导览仍写"单提交 `6bbe624d`，37 文件" | 属实，待责任人更新 |
+| macOS 任务因 runner 容量被取消导致两个 gate 失败 | 与同日"CI"核查一致：主线定时运行同样在 macOS 分片失败 / 被取消 | 属实，非本 PR 引入 |
+
+### P2 修复（仅定制代码与定制测试）
+
+`catalog.py` 的 `translate_models_payload` 在解析阶段直接写常量 `THINK_ON_CHAT_OPTIONS`，不再调用合成函数；状态相关的合成只发生在 `_apply_catalog_locked` 的逐模型保护内。与修复前逐字节等价（上面已核实恒等）。修复后，合成异常只会让该模型回落为现状值并记 detail 日志，不再使整个目录解析失败——与 `requirements.md` 验收标准第 5 条一致。
+
+回归用例 `test_compose_failure_injected_before_parse_never_fails_the_sync`（`aixcoding/tests/reasoning/test_catalog_reasoning_fields.py`）：注入点提前到 `parse_catalog` 之前，负载含一个思考模型与一个普通模型；断言解析不抛错、思考模型回落为 `THINK_ON_CHAT_OPTIONS` 且不写 `reasoning_state`、普通模型不受影响、有"合成失败"detail 日志。修复前该用例在 `translate_models_payload` 处即抛 `RuntimeError`（与探针同一注入）。原有用例 `test_compose_failure_falls_back_and_sync_still_succeeds` 保留，继续覆盖写盘阶段的合成失败。
+
+| 命令 / 检查 | 结果 |
+|---|---|
+| `uv run --no-sync pytest aixcoding/tests/reasoning aixcoding/tests/catalog aixcoding/tests/acp -m "not integration and not gc_calibration" -q -p no:cacheprovider` | `245 passed` |
+| `uv run --no-sync pytest aixcoding/tests -m "not integration and not gc_calibration" -q -p no:cacheprovider` | `49 failed, 1999 passed, 58 skipped`；49 条仍为既有环境限制（`internal_installer` 21 / `packaging` 22 / `telemetry` 6），三类之外零失败；通过数 +1 即新增用例 |
+| `uv run --no-sync pytest tests/architecture -m "not integration and not gc_calibration" -q -p no:cacheprovider` | `1400 passed, 3 skipped` |
+| `uv run --no-sync ty check --error-on-warning --python-platform linux src/chrys` | exit 0，`All checks passed!` |
+| `uv run --no-sync ruff check` / `ruff format --check`（AGENTS.md 路径集） | 均 exit 0（`3329 files already formatted`） |
+| `uv run --no-sync python aixcoding/tools/gen_customizations.py --strict` | `191 registration row(s) / 284 marker(s) across 33 design(s), 31 retired id(s), 0 warning(s)`（未变） |
+
+未执行：Smart Test 未因本修复重跑（改动是定制代码内的单行等价替换，上游测试不引用该模块）；P1 未改代码。P2 修复与本记录同一提交。

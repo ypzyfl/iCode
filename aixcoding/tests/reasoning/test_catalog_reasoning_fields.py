@@ -242,3 +242,50 @@ def test_version_fingerprint_tracks_declaration_not_state(catalog_disk: Path) ->
     catalog_module.apply_catalog(catalog_a)
     catalog_module.rewrite_profile_reasoning("deepseek-v4", "high")
     assert catalog_module.parse_catalog(payload_a).version == catalog_a.version, "user state never enters the version"
+
+
+def test_compose_failure_injected_before_parse_never_fails_the_sync(
+    catalog_disk: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    detail_capture: list[logging.LogRecord],
+) -> None:
+    """Parsing composes nothing: a composition failure degrades per model, on write.
+
+    The injection lands before ``parse_catalog``. The test above patched only
+    after parsing, so the first composition went unguarded (peer review of the
+    PR): one broken composition must cost one model its reasoning state, never
+    the catalog its other models.
+    """
+
+    def _explode(_spec: ReasoningSpec, _state: object) -> str:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(catalog_module, "compose_chat_options", _explode)
+    payload = {
+        "models": [
+            {
+                "model": "deepseek-v4",
+                "title": "DeepSeek V4",
+                "completionOptions": {
+                    "reasoning": True,
+                    "reasoningEffort": ["low", "high"],
+                    "defaultReasoningEffort": "high",
+                },
+            },
+            {"model": "plain", "title": "Plain"},
+        ]
+    }
+    item = catalog_module.translate_models_payload(payload)["items"][0]
+    assert item["chat_options"] == THINK_ON_CHAT_OPTIONS, "the parse stage carries the plain thinking switch"
+
+    catalog = catalog_module.parse_catalog(payload)
+    result = catalog_module.apply_catalog(catalog)
+
+    thinking = next(profile for profile in result.composed_items if profile.id == "deepseek-v4")
+    plain = next(profile for profile in result.composed_items if profile.id == "plain")
+    assert thinking.chat_options == THINK_ON_CHAT_OPTIONS, "the failing model keeps the pre-batch value"
+    assert plain.chat_options == "", "the other model is untouched by its neighbour's failure"
+    assert load_profile_from_yaml(catalog_disk / "deepseek-v4.yaml").chat_options == THINK_ON_CHAT_OPTIONS
+    assert REASONING_STATE_KEY not in (catalog_disk / "deepseek-v4.yaml").read_text(encoding="utf-8")
+    assert (catalog_disk / "plain.yaml").is_file()
+    assert any("合成失败" in record.getMessage() for record in detail_capture)
