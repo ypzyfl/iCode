@@ -48,9 +48,9 @@ MAN_THINK_BODY = msg(
     fallback=(
         "查看或设置当前模型的思考模式与强度。\n\n"
         "无参数时列出可选项并标记当前值；带参数时\n"
-        "直接设置。档位数不少于两个时可选关闭、\n"
-        "默认或具体档位；档位数不超过一个时只有\n"
-        "关闭与开启。\n\n"
+        "直接设置。档位数不少于两个时可选关闭与\n"
+        "各档位（未声明默认档时另有“默认”）；档位\n"
+        "数不超过一个时只有关闭与开启。\n\n"
         "设置会立即写入当前模型的配置文件，并重载\n"
         "模型配置，使下一回合生效。\n"
         "非思考模型会提示当前模型不支持思考设置。"
@@ -174,7 +174,7 @@ def set_think(host: ThinkActionHost, arg: str) -> None:
 
 
 def model_label_suffix(profile_id: str) -> str:
-    """Status-bar label suffix: `` ·关闭`` / `` ·<档>`` / `` ·思考`` / ``""``."""
+    """Status-bar label suffix: `` · 关闭`` / `` · <档>`` / `` · 思考`` / ``""``."""
     settings = _settings_for(profile_id)
     if settings is None:
         return ""

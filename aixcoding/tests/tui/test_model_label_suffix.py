@@ -85,6 +85,7 @@ def _details(profile_id: str, *, source: str = "active", name: str = "DeepSeek V
             " · medium",
             "思考：开启（档位：medium） — 运行 /think 切换",
         ),
+        (["low", "medium", "high"], "", "", " · 思考", "思考：开启 — 运行 /think 切换"),
         ([], "", "", " · 思考", "思考：开启 — 运行 /think 切换"),
         (["low"], "", "default", " · 思考", "思考：开启 — 运行 /think 切换"),
     ],

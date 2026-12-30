@@ -58,10 +58,10 @@
 4. **TUI**：
    - `/think` 选择型命令（仿上游 `/approval`）：`action=actions.set_think`、`subcommands=actions.think_options`、`initial=actions.current_think`，逻辑全部在 `src/chrys/app/aixcoding/tui/think_actions.py`（新增，app 档，经 Protocol 访问主屏，仿 `LoginActionHost`）。
      - 无参：面板列出可选项，`●` 标记当前值；带参：直接设置；非法值：警告提示。
-     - 选项集合：档位数 ≥ 2 → `off`（关闭）/ `default`（默认）/ 各档位；档位数 ≤ 1 → `off`（关闭）/ `on`（开启，内部即 `default`）；非思考模型 → 提示当前模型不支持思考设置。
+     - 选项集合：档位数 ≥ 2 → `off`（关闭）/ 各档位；声明了默认档（默认档在档位数组内）时不列 `default`（默认）项，未选或 `default` 状态直接选中默认档；未声明默认档时保留 `default` 项。档位数 ≤ 1 → `off`（关闭）/ `on`（开启，内部即 `default`）；非思考模型 → 提示当前模型不支持思考设置。
      - 设置流程：校验并确认当前空闲 → `rewrite_profile_reasoning`（重写阶段的任何异常都转成失败提示并记 detail，不让异常离开命令动作）→ 立即刷新模型标签 → 调用主屏既有的 `_start_manual_reload`（即 `/reload` 路径：重扫模型文件并重建引擎）→ 提示。内插服务端档位名或错误文本的提示以 `markup=False` 发送。
      - `allow_while_running=False`，且设置前检查回合运行、引擎加载中或忙则拒绝：与上游“回合运行中拒绝切换模型”一致；手动重载在运行中本就会被拒，先检查可避免“文件已改而引擎未重建”。运行中切换列为后续批次。
-   - 状态栏模型标签后缀：`compute_model_indicator_state` 两处 `label=details.name` 改用带后缀的名字。后缀：关闭 ` ·关闭`；开启且有档位 ` ·<档>`（默认态显示服务端默认档）；档位未知 ` ·思考`；非思考模型无后缀。上游宽终端按 26 格截断，后缀控制在 7 格以内；tooltip 追加一行完整文案。后缀读自模型 YAML，按文件 `(st_mtime_ns, st_size)` 做进程内缓存。
+   - 状态栏模型标签后缀：`compute_model_indicator_state` 两处 `label=details.name` 改用带后缀的名字。后缀：关闭 ` · 关闭`；开启且有档位 ` · <档>`（默认态显示服务端默认档）；档位未知 ` · 思考`；非思考模型无后缀；分隔点前后各一个空格以保持对称。上游宽终端按 26 格截断，后缀最短 6 格（随档位名长度增长）；tooltip 追加一行完整文案。后缀读自模型 YAML，按文件 `(st_mtime_ns, st_size)` 做进程内缓存。
 5. **ACP 引擎侧透传**（`src/chrys/app/aixcoding/acp/reasoning.py`，新增；payload 决策在定制包，literal 留 `server.py`，仿 `queue_notify.py`）：
    - 模型列表：`session/new` / `session/load` 的 `models.availableModels[i]._meta.chrys.reasoning = { efforts: [...], defaultEffort?: "...", think: bool, reasoningEffort: string | null, state: string }`；非思考模型不携带该键。`state` 为用户的选择（`off` / `default` / 某档位，未选择时为 `default`）：默认态与显式选择默认档的 `reasoningEffort` 相同，靠 `state` 区分（双 AI 自审 S2，责任人 2026-12-25 指示增补）。SDK `ModelInfo` 已预留 `_meta`，不改 SDK。
    - 新增扩展方法 `session/set_model_reasoning`（暂名；线上方法名为 `_session/set_model_reasoning`，SDK 只把 `_` 开头的请求转给扩展分派）：参数 `{ sessionId, modelId?, think: bool, reasoningEffort?: string | null }`，`modelId` 缺省为该会话当前模型。流程：校验（档位必须在该模型数组内，否则 `invalid_params`）→ `rewrite_profile_reasoning`（经 `asyncio.to_thread` 执行，不阻塞 ACP 事件循环）→ 若 `modelId` 是该会话当前模型，调用既有 `manager.reload_settings(session_id)`（先把模型注册表从磁盘重扫再重建；不写会话 pin；回合运行中会等到回合结束再重建，该等待无时间上限，重建回执另有 60 秒超时；超时返回错误但状态已保存）→ `_send_runtime_update` → 返回 `{ sessionId, modelId, reasoning: {...} }`。

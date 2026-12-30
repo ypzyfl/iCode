@@ -45,10 +45,10 @@ msgstr ""
 msgid "aixcoding.tui.man.logout.body"
 msgstr ""
 
-#. English: 查看或设置当前模型的思考模式与强度。  无参数时列出可选项并标记当前值；带参数时 直接设置。档位数不少于两个时可选关闭、
-#. 默认或具体档位；档位数不超过一个时只有 关闭与开启。  设置会立即写入当前模型的配置文件，并重载 模型配置，使下一回合生效。
+#. English: 查看或设置当前模型的思考模式与强度。  无参数时列出可选项并标记当前值；带参数时 直接设置。档位数不少于两个时可选关闭与
+#. 各档位（未声明默认档时另有“默认”）；档位 数不超过一个时只有关闭与开启。  设置会立即写入当前模型的配置文件，并重载 模型配置，使下一回合生效。
 #. 非思考模型会提示当前模型不支持思考设置。
-#. chrys-meta={"fingerprint":"f1ecba439438621fc7f428d152e68750549c582a3fc2db7b0d6df697037eb960","multiline":true,"placeholders":[]}
+#. chrys-meta={"fingerprint":"4f98175909f59ad895e75e88646418e13df25105beea61e4cc42cac9664034f0","multiline":true,"placeholders":[]}
 #: src/chrys/app/aixcoding/tui/think_actions.py
 msgid "aixcoding.tui.man.think.body"
 msgstr ""

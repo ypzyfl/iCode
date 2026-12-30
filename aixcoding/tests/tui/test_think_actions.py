@@ -167,7 +167,9 @@ def test_invalid_argument_warns(models_dir: Path) -> None:
 
     think_actions.set_think(host, "turbo")
     think_actions.set_think(host, "   ")
+    think_actions.set_think(host, "default")
     assert host.notifications == [
+        ("用法：/think <off|low|high>", "warning"),
         ("用法：/think <off|low|high>", "warning"),
         ("用法：/think <off|low|high>", "warning"),
     ]

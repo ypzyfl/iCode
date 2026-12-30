@@ -298,3 +298,23 @@ CI 用 `git merge-base origin/main_iCode HEAD` 选基线：合并提交入库之
 | `uv run --no-sync python aixcoding/tools/gen_customizations.py --strict` | `191 registration row(s) / 284 marker(s) across 33 design(s), 31 retired id(s), 0 warning(s)`（未变） |
 
 未执行：Smart Test 未因本修复重跑（改动是定制代码内的单行等价替换，上游测试不引用该模块）；P1 未改代码。P2 修复与本记录同一提交。
+
+## 2026-12-30 交互优化增量
+
+执行者：开发会话。责任人 2026-12-30 指示两项交互优化并已提交推送为 `b583a3db`；随后按责任人选择补走本批增量管线记录。改动：`think_actions.py`（有默认档时省略“默认”项并直接选中默认档；后缀空格对称；`/man` 文案同步）、定制测试、批次活文档、`locales/chrys.pot` 与 `zh-Hans` PO 的既有条目（R2 已批生成产物）。
+
+| 命令 / 检查 | 结果 |
+|---|---|
+| `uv run --no-sync pytest aixcoding/tests/tui/test_think_actions.py aixcoding/tests/tui/test_model_label_suffix.py aixcoding/tests/tui/test_think_command.py -q -n0 -p no:cacheprovider` | `26 passed` |
+| `uv run --no-sync pytest tests/app/tui/i18n/test_command_suggestions_i18n.py -q -n0 -p no:cacheprovider` | `8 passed` |
+| `uv run --no-sync ruff check` / `ruff format --check`（3 个改动 Python 文件） | 均 exit 0（`All checks passed!` / `3 files already formatted`） |
+| `uv run --no-sync ty check --error-on-warning --python-platform {linux,darwin,win32} src/chrys` | 三平台均 exit 0，`All checks passed!` |
+| `uv run --no-sync python scripts/i18n.py check` / `compile` | exit 0 |
+| `uv run --no-sync python aixcoding/tools/check_docs.py --closure` | exit 0，`check_docs: OK` |
+| `uv run --no-sync python aixcoding/tools/gen_customizations.py --strict` | exit 0，`191 registration row(s) / 284 marker(s) across 33 design(s), 31 retired id(s), 0 warning(s)` |
+| `uv run --no-sync python aixcoding/tools/check_import_boundaries.py .` | exit 0，`scanned 1526 files` / `OK` |
+| `uv run --no-sync python aixcoding/tools/check_r2_diff.py --base $(git merge-base HEAD main_aixcoding_cli)` | 本增量仅 `locales/chrys.pot`、`locales/zh-Hans/LC_MESSAGES/chrys.po`（R2 既有已批文件）变化；exit 1 仅因工作区既有未跟踪杂物 `SKILL名称校验与来源优先级梳理.md` |
+| `uv run --no-sync python aixcoding/tools/check_r3_markers.py --base $(git merge-base HEAD main_aixcoding_cli)` | `upstream_changed=3 marker_checked=1 exempt=3`；exit 1 同上，仅该未跟踪杂物缺 marker |
+| `git diff --check` | exit 0 |
+
+未执行：全量定制套件与 Smart Test 未在本增量重跑（改动限 TUI 定制文件与文档/文案，已定向覆盖受影响用例与 i18n 测试）。
