@@ -19,7 +19,8 @@ from chrys.foundation.platform.files import atomic_write_owner_only_text
 from tests.support.paths import REPO_ROOT
 
 
-def test_chrys_run_dispatches_to_run_subcommand(monkeypatch) -> None:
+# AIxCoding headless-mode-ban: run is disabled by startup command guard (src/chrys/app/aixcoding/startup)
+def test_chrys_run_dispatches_to_run_subcommand(monkeypatch, capsys) -> None:
     calls: list[list[str]] = []
 
     def fake_run_main(argv: list[str]) -> int:
@@ -31,8 +32,12 @@ def test_chrys_run_dispatches_to_run_subcommand(monkeypatch) -> None:
     monkeypatch.setattr(run_module, "main", fake_run_main)
     monkeypatch.setattr(sys, "argv", ["chrys", "run", "hello", "--agent", "Code"])
 
-    assert cli_app.main() == 7
-    assert calls == [["hello", "--agent", "Code"]]
+    with pytest.raises(SystemExit) as exc_info:
+        cli_app.main()
+
+    assert exc_info.value.code == 2
+    assert calls == []
+    assert "无头模式已禁用" in capsys.readouterr().err
 
 
 def test_pyapp_main_exits_with_dispatcher_return_code(monkeypatch) -> None:
