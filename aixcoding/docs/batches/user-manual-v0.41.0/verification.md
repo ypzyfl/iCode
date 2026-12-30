@@ -834,4 +834,31 @@ PR #204 提交 `f344b253` 的 23 个 check-run 中 7 项红：3 failure（`AIxCo
 
 ### 4. 推送
 
-- 推送 `9709d1d3` 至 `origin/docs/user-manual-v0.41.0`（待责任人确认）后观察新 run。
+- 推送 `9709d1d3` + `8918cb7a` 至 `origin/docs/user-manual-v0.41.0`（责任人确认后已推送）；新 run 52548512301（Tests）/ 52548512395（Upstream）按 scope skip 全绿：`filter` / `govern` / `AIxCoding quality gate` / `AIxCoding upstream gate` success，Custom tests / Guard hooks / ci skipped；8 个 check-run 无红项。
+
+## 2026-12-30 PR #204 三轮评审 blocker-1 修正（工作流命令行一致性，B-28）
+
+### 1. 评审输入与事实核实
+
+PR #204 三轮评审结论 Request Changes（评审版本 `8918cb7a`，实际目标基线 `91596677`）：blocker-1 工作流手册与目标分支行为冲突——目标分支已并入 headless-mode-ban 启动守卫，明确禁止 `workflow run`；评审实测 `workflow list/validate --help` exit=0、`workflow run --help` 与执行 exit=2（输出“无头模式已禁用。”）。代码：`src/chrys/app/aixcoding/startup/command_guard.py:60-75`（拒绝 `run`、`workflow run`/`workflows run`/`workflow -- run`、`rsi eval|optimize`，退出码 2）。建议 1–6：保留 list/validate；明确不支持 workflow run；指引至 TUI；删除/标注 CLI 运行示例并同步信任确认、会话加载、JSON 输出与重试配置说明；zh/en 成对并重出定稿/PDF；复跑链接与一致性校验。非阻断建议：PR 标题仍写 50 条（正文已 51 条）、plan.md Finding-2 勾选项未更新。
+
+### 2. 改动与登记（B-28，zh / en 各 15 落点）
+
+- `guides/running/workflows.md`：`ctx.ask` 句去“不支持通过无人值守的 CLI 运行”；第 11 节整节替换为“从命令行检查工作流”（说明无头模式已禁用、`workflow run` 输出“无头模式已禁用。”退出码 2、请在 TUI 运行；保留 `workflow list` / `workflow validate` 示例；删除“保存文本结果”“获取 JSON 结果”与全部 `workflow run` 示例）。
+- `reference/workflows.md`：信任确认去 CLI 段（改 TUI 段落，“后续运行无需再次确认”）；模型选择去 CLI 加载会话句；`tools.builtins` 行去 CLI 句（保留“不支持待办跟踪（`todo_write`）”）；`NodeContext.emit` / `NodeContext.ask` 去 CLI 句；删除 CLI 文本模式限额段与 CLI 手动重试段；会话设置去 CLI `bypass` 句；运行结果去 `workflow run --json` 句；第 6 节加无头禁用说明；validate 句改为 TUI 信任确认；删除 `### aixcoding-cli workflow run` 整节（参数 / 多行输入 / 文本输出 / JSON 输出 / 节点诊断 / 错误处理与退出码）。
+- `reference/settings.md`：`llm.retry.max_transient` 去“`aixcoding-cli workflow run` 为 `18` 次”说明（保留 TUI `10` 次）。
+- 清单：先备份 `_工作底稿\change-list.before-B-28（责任人填写版快照11）.md`，在 B-27 之后、D 类之前原位插入 B-28 块。`items.py` / `items_en.py` 追加 B-28（15+15 落点，显式改前文本）。
+- `apply_items.py --ids B-28 --dry-run / --apply`：zh/en 各 15 落点 0 错误。全量重放 `verify_items.py`：zh `ids=52 files=21 identical=21 different=0`；en `ids=49 files=20 identical=20 different=0`；无未解释改动。残留清扫：`--trust`/`--input`/`ask_unavailable`/旧锚点 0 命中；`workflow run` 仅保留于禁用说明。
+
+### 3. 重出（备份 `_工作底稿\backup-before-B-28（PR204 三轮 blocker-1 工作流 CLI 修正）\`）
+
+- 定稿：`build_manual_final.py --source worktree --version 0.41.0 --prev <备份> --out <定稿>` → `lines=4429 bytes=360757`（-169 行）；与备份 diff 203 行（含删除 110/123 行等）。
+- 无超链接版：4358 行 / 354026 字节；粘贴用版：4420 行 / 354836 字节。
+- PDF（`make_pdf.py` Edge 异步落盘约 4 秒后出现，4,726,386 字节；`add_bookmarks.py` 自校验）：**92 页**、36 书签（7 部 / 24 章 / 5 节）、`/PageMode /UseOutlines`；文本层 `workflow run` 2（均为禁用说明）、`--trust` 0、`无头模式已禁用` 2、`Starting AIxCoding...` 2、`/think` 4。
+- 《内容增量》更新（读数经独立重算一致）：行数 4417→4429（+12，+0.27%）、二级小节 124→128、全部标题 261→262、章 23→24、书签 35→36、页数 93→92；改“改名”说明、③ 工作流两行、④ 工作流参考行、⑤ 口播与「删除」节（新增 3 条 CLI 运行删除说明）。三份证据留档以 `refresh_evidence.py` 刷新（delta-analysis 160 行 / heading-diff 38 行 / final-diff 611 行）。
+
+### 4. 门禁与提交
+
+- `audit_manual.py`（新定稿为基准）：24 章映射、4 份 skill 拷贝一致、审计通过；`check_links.py` 定稿 PASS（163 内锚 / 0 失效 / 0 外链）；`check_docs.py --closure` OK。
+- pytest：`test_documentation.py` **11 passed**（`--basetemp=C:/work/pytest_tmp_b28`）；`test_ci_impact.py` 组合跑在本机 `WinError 448 无法遍历该路径（不受信任的装入点）` 报错于测试创建的符号链接（环境问题，非改动引入；同一命令此前 99 passed）。
+- 显式路径提交（zh/en 3 文件共 6 个 + 批次 `plan.md` / `verification.md`）并推送；PR 标题/描述（52 条 / B-01~28）拟稿交责任人更新。

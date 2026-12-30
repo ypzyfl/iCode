@@ -170,7 +170,7 @@ report = wf.python("report", describe, timeout=None)
 
 Save the changes, reopen the workflow in the TUI, preview the updated source, and confirm trust before starting. Use `apple, banana, pear` as the run input again. When the question dialog appears, enter `Shopping List`. The final output should be `Shopping List: 3 items: apple, banana, pear`.
 
-`ctx.ask()` asks the user a question and returns a string after receiving an answer. It must be called with `await`, so define the node function with `async def`. Workflows that ask the user questions must run in the TUI; unattended CLI execution does not support them.
+`ctx.ask()` asks the user a question and returns a string after receiving an answer. It must be called with `await`, so define the node function with `async def`. Workflows that ask the user questions must run in the TUI.
 
 A question can also offer options, and one dialog can ask several questions. Pass `Question` objects instead of a string. Add `Question` to the `from chrys.workflows import ...` line at the top of the file, then replace `describe()` again:
 
@@ -589,13 +589,13 @@ Select `greeting_kit` in the TUI, confirm trust, and run it with `Alex`. The res
 
 See [Workflow reference: Workflow folders](../../reference/workflows.md#workflow-folders) for the full rules.
 
-## 11. Run from the command line
+## 11. Check workflows from the command line
 
-The CLI is suitable for workflows that need no human interaction. It does not support `ctx.ask()`, and its tool approval mode is fixed to `bypass`, which skips tool approval.
+This version disables headless mode, so workflows cannot be run from the command line: `aixcoding-cli workflow run` prints “无头模式已禁用。” and exits with code `2`. Run workflows in the TUI instead; see [Run the built-in workflow in the TUI](#1-run-the-built-in-workflow-in-the-tui).
 
-### List, validate, and run workflows
+### List and check workflows
 
-Run this command to list available workflows. It searches the command’s current directory for local workflows:
+Run this command to list available workflows. It searches the command's current directory for local workflows:
 
 ```shell
 aixcoding-cli workflow list
@@ -607,52 +607,6 @@ To check a workflow you are writing, pass its file or folder to `aixcoding-cli w
 aixcoding-cli workflow validate .chrys/workflows/greeting.py
 ```
 
-Use a workflow ID from the list to run it. Replace `WORKFLOW_ID` below with the actual ID:
-
-```shell
-aixcoding-cli workflow run WORKFLOW_ID --input "Input text" --trust
-```
-
-`--input` sets the `WorkflowValue.text` received by the start node and defaults to an empty string. The initial `data` is `None` and cannot be set directly through CLI arguments. Even a JSON string is still text; the workflow must parse it itself.
-
-For input that spans several lines, bash and zsh accept `$'...'` quoting with `\n` for each line break. In PowerShell, use `` `n `` inside double quotes instead, as in `` --input "first line`nsecond line" ``. See [Multi-line input](../../reference/workflows.md#multi-line-input).
-
-After creating or changing a workflow file, `--trust` confirms trust in the current source and execution environment, just as clicking “Trust” does in the TUI. It can be omitted if the previously trusted content has not changed. See [Trust confirmation](../../reference/workflows.md#trust-confirmation) for the scope of these checks and what happens during loading.
-
-To view a run started from the command line in the TUI, open the "Workflow Sessions" window and check "CLI".
-
-### Save text results
-
-By default, the CLI outputs each output node's `text`, with a blank line between results. Final results go to stdout (standard output). While the workflow runs, its progress goes to stderr (standard error): each node's state, what an agent node does (its tool calls and the notes it writes between them), and messages sent by `ctx.emit()`. For example:
-
-```text
-• Starting workflow review…
-Workflow Code review (review) · run 0b337219bb2e · session 890c8ee93562
-▸ [plan] running
-  [plan] → read   src/app.py
-  [plan]   ✓ 0.1s
-✓ [plan] completed · 4.2s
-▸ [report] running
-✓ [report] completed · 2.0s
-✓ Workflow completed · 6.5s
-```
-
-On a terminal, control characters in the results are shown as `�`. Redirect the final results to a file with `>` to keep them exactly as written; the progress still shows in the terminal:
-
-```shell
-aixcoding-cli workflow run WORKFLOW_ID --input "Input text" > result.txt
-```
-
-To see only warnings, errors and the final results, add `-q` or `--quiet`.
-
-### Get JSON results
-
-With `--json`, the CLI suppresses node states and progress messages and writes a JSON result to stdout when the run ends. It includes the run outcome, output node names, and each result's `text` and `data`:
-
-```shell
-aixcoding-cli workflow run WORKFLOW_ID --input "Input text" --json
-```
-
-For the complete JSON fields and exit codes, see the [Workflow reference](../../reference/workflows.md#6-command-line).
+For the options and output format of both commands, see [Workflow reference: Command line](../../reference/workflows.md#6-command-line).
 
 ---
