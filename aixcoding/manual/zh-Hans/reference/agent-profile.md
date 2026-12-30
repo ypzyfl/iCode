@@ -73,13 +73,15 @@ aixcoding-cli agent list
 
 ## 5. 顶层字段说明
 
+> **YAML 类型要求**：字符串字段中的纯数字或布尔字面量须加引号（如 `id: "123"`、`display_name: "2024"`）；布尔字段请使用标准 YAML 的 `true`/`false`；列表字段必须写成 YAML 列表。类型不匹配或值越界会导致整份智能体配置被跳过。
+
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `name` | 字符串 | 必填 | 配置名称，也是规范文件名的主体。子智能体引用使用此值。 |
 | `id` | 字符串 | 自动分配 | 稳定标识符。省略或留空时，AIxCoding-CLI 会自动分配一个 12 位十六进制 ID：与内置智能体同名时沿用其 ID，否则生成新的 ID。也可以手动填写唯一 ID；纯数字 ID 需要加引号，例如 `id: "123"`，否则会被读取为数字，导致配置加载失败。复制已有配置文件并在其基础上修改以创建新的配置时，建议删除 `id` 字段，由 AIxCoding-CLI 自动分配新的 ID。 |
 | `display_name` | 字符串 | 空 | 显示名称。必须是文本：写成未加引号的数字或布尔值（如 `display_name: 2024`）会让整份配置加载失败，请加引号写成文本。此前的版本会原样读入这类值，随后在 `agent list` 中出错。 |
 | `description` | 字符串 | 空 | 说明智能体用途，也作为子智能体未填写工具描述时的默认描述。必须是文本：写成未加引号的数字或布尔值（如 `description: 42`）会让整份配置加载失败。 |
-| `sub_agent_only` | 布尔值 | `false` | 为 `true` 时不能选作主智能体，只能被其他智能体调用。该字段也接受任何大小写的文本 `true`/`false`、`yes`/`no`、`on`/`off`。 |
+| `sub_agent_only` | 布尔值 | `false` | 为 `true` 时不能选作主智能体，只能被其他智能体调用。 |
 | `instructions` | 字符串或字符串列表 | 空 | 提供给内置类型智能体的主要行为指令。写成列表时，各项按每项一行合成一段文本。 |
 | `model` | 对象 | `{}` | 绑定模型配置，见 [model](#6-model)。 |
 | `tools` | 对象 | `{}` | 配置内置工具、MCP 和 Shell 过滤，见 [tools](#7-tools)。 |
@@ -101,7 +103,7 @@ model:
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `profile_id` | 字符串 | 空 | 要绑定的模型 ID。 |
+| `profile_id` | 字符串 | 空 | 要绑定的模型配置 ID（可通过 `aixcoding-cli model list` 查看）。 |
 
 省略 `profile_id`、将其留空，或者填写的 ID 在已加载的模型中找不到时，主智能体使用会话中当前生效的模型，子智能体继承父智能体实际使用的模型。ID 找不到时，AIxCoding-CLI 还会记录警告。
 
@@ -236,8 +238,8 @@ tools:
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `preset` | `read_only`、`unrestricted` 或空 | 空 | 选择预设。设置为可用预设后，忽略其他自定义过滤字段。写成其他值会导致加载失败。 |
-| `mode` | `whitelist` 或 `blacklist` | `whitelist` | `whitelist` 只允许 `commands` 中的命令；`blacklist` 阻止 `commands` 中的命令，允许其他命令。 |
-| `commands` | 字符串列表 | `[]` | 命令名名单。`whitelist` 模式下为允许名单，`blacklist` 模式下为阻止名单；必须至少包含一个命令，自定义过滤才会生效。为空时不进行 Shell 过滤。 |
+| `mode` | `whitelist` 或 `blacklist` | `whitelist` | `whitelist` 只允许 `commands` 中的命令；`blacklist` 阻止 `commands` 中的命令，允许其他命令。仅支持这两个值，其他值会导致该智能体配置无效并被跳过。 |
+| `commands` | 字符串列表 | `[]` | 命令名名单，必须写成字符串列表。`whitelist` 模式下为允许名单，`blacklist` 模式下为阻止名单；必须至少包含一个命令，自定义过滤才会生效。为空时不进行 Shell 过滤。 |
 | `allow_redirections` | 布尔值 | `true` | 是否允许未被引号包围的 `>`、`>>` 和 `<`。 |
 | `allow_subshells` | 布尔值 | `true` | 是否允许未被引号包围的 `$()` 和反引号命令替换。 |
 
@@ -288,7 +290,7 @@ approval:
 2. AIxCoding-CLI 根据安全规则调整结果：
 
    * 访问敏感目标的 Shell 命令和文件读写会调整为需要审批；
-   * 已知安全的只读 Shell 命令、工作目录 Git 仓库内的非敏感文件写入等操作可以直接执行。
+   * 已知安全的只读 Shell 命令、工作目录 Git 仓库内的非敏感文件写入等操作可以直接执行（关闭设置中的“允许直接修改 Git 仓库内的文件”后按当前审批模式处理）。
 3. 如果调用仍需审批，则由当前会话的审批模式决定处理方式，包括用户确认、审批裁判模型判断或绕过审批。具体行为参阅[配置审批模式](../guides/configuration/approval.md#配置审批模式)。
 
 ### 覆盖规则
@@ -365,7 +367,7 @@ skills:
 | `script_timeout` | 正整数 | `300` | 技能脚本最长运行秒数。省略或只写字段名不给值时取默认 `300`；写成非正整数的具体值会导致整个 agent profile 被跳过。 |
 | `script_extensions` | 字符串列表 | `[.py, .sh, .ps1]` | 允许作为技能脚本运行的扩展名；所需解释器必须已经安装。 |
 | `auto_load_user_agents_skills` | 布尔值 | `true` | 是否加载 Agent Skills 用户级共享目录。 |
-| `auto_load_cwd_agents_skills` | 布尔值 | `true` | 是否加载当前工作目录的 `.agents/skills`；还需在设置中开启“加载工作目录技能”（`workdir.skills_enabled`）。切换工作目录后重新加载。 |
+| `auto_load_cwd_agents_skills` | 布尔值 | `true` | 是否加载主工作目录及工作区参考文件夹中的 `.agents/skills`（同时需在设置中开启“加载工作目录技能”（`workdir.skills_enabled`）；工作流节点不加载参考文件夹技能）。切换工作目录后重新加载。 |
 
 AIxCoding-CLI 用户技能目录始终加载；Agent Skills 用户级共享目录默认加载；当前工作目录技能目录在设置中开启“加载工作目录技能”后加载。两者可分别通过两个 `auto_load_*` 字段关闭。用户级技能目录路径见[技能安装位置](../guides/extensions/skills.md#1-技能安装位置)。
 

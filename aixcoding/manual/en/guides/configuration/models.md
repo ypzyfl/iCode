@@ -30,7 +30,7 @@ While a task is running, the "Model Configuration" window opens in read-only mod
 1. Click "New".
 2. Enter a "Profile Name" of your choice, such as `My Model`.
 3. In the "Model Options" section, select the "Provider" and "API Style". Before configuring it, check the model service's documentation for supported APIs and follow its recommendation when choosing "Chat Completions" or "Responses". If the service supports only one API, select its corresponding style; if it supports both, choose according to the service's recommendation or your needs.
-4. Fill in "Base URL" and "API Key" as needed (leave them blank to use the address and environment variable shown in gray), then enter the model ID; click "Fetch" next to the "Model" input to choose from the service's model list; it lists every model, with those containing the text you entered shown first. If the service address is incorrect, AIxCoding-CLI tries to correct it and shows what changed.
+4. Fill in "Base URL" and "API Key" as needed (leave them blank to use the address and environment variable shown in gray), then enter the model ID; click "Fetch" next to the "Model" input to choose from the service's model list; it lists every model, with those containing the text you entered shown first. If "API Key" uses a `{{!command}}` placeholder, fetching is disabled and you must enter the model ID manually.
 5. Set "Max Context Window" and the "Max Output Tokens" field according to the provider's documentation.
 6. Adjust "Streaming", "Vision Model", and "Connection Options" as needed. "Streaming" is on for a new profile.
 7. Click "Save".
@@ -40,6 +40,7 @@ While a task is running, the "Model Configuration" window opens in read-only mod
 - Clicking "New" immediately creates and saves a blank profile. You must click "Save" for any subsequent entries or changes to take effect. Closing the window does not delete the blank profile you created.
 - The profile name identifies the model profile in the interface and is not sent to the model service. It cannot be empty or duplicate an existing name (case-insensitive). Names can contain Chinese characters, spaces, letters, numbers, and common symbols.
 - A profile with missing required information, such as the model ID or token limits, does not appear in the model selection list.
+- Model IDs may use characters from any language, as some gateways name models that way. The request body sends the name exactly as written. The `Chrys-Model-Id` header carries an all-ASCII ID unchanged, and percent-encodes an ID only when it contains other characters, so a literal `%` in an ASCII ID is not encoded. A gateway should decode that header only for non-ASCII IDs, or match on the request body's `model` instead. A model ID still cannot contain control characters or start or end with whitespace.
 - With "Streaming" on, the reply appears as the model writes it. While it is being written, the text and the bar to its left are gray. When it turns out to be the final reply, the bar turns green and the text takes its normal color; text the model wrote before using tools stays gray. A long reply can take longer than "HTTP Read Timeout (s)" as long as the model service keeps sending it; the timeout applies only when the service stops sending for that long. Profiles that an earlier version saved with "Streaming" unchecked now stream too; to turn it off, uncheck "Streaming" and save again.
 - With "Vision Model" on, images are sent to the model in PNG, JPEG, GIF, or WebP format. An image a tool returns in another format is sent as a short note that the image was left out, and the conversation continues.
 - An image larger than the image size limit that you attach or the agent views is sent to the model as a JPEG within the limit: AIxCoding-CLI scales it down to at most 2048 pixels on its longer side, and further if it is still too large. The limit is 256 KB unless you change "Image size limit (KB)" on the "Tools" tab of "Settings". The image file itself is not changed. An image can be up to 50 MB and 80 million pixels. If a request with images fails because it is too large, lower the limit and retry: images sent earlier in the session are compressed to the new limit too.
@@ -95,7 +96,22 @@ To switch quickly from the input field:
 
 After switching, the status bar shows the new model profile name. The profile currently in use appears in gray in the list, with a hollow circle before its name. Profiles with missing required fields do not appear in the list.
 
+Administrator-assigned thinking models also show their thinking state after the name in the status bar: `·` followed by the level when thinking is on (for example `·high`), and `·关闭` when it is off. See "Set the thinking mode and effort" below.
+
 If the model profile name in the status bar is grayed out, the current agent is bound to a specific model profile, and clicking it only shows a notice about the binding. In this case, entering `$` does not display the model profile list either. You must first [change the agent's model settings](./agents.md#set-the-model-an-agent-uses)(see “Set the model an agent uses”) before you can switch model profiles. You also cannot switch while the agent is running.
+
+### Set the thinking mode and effort
+
+Administrator-assigned thinking models can turn thinking off; models with two or more levels can also choose an effort level. Models you create yourself do not have this option.
+
+Enter `/think` in the input field:
+
+- Without an argument it lists the current model's options with **●** marking the current one: models with two or more levels offer "关闭" (off), "默认" (default) and the levels. The levels currently provided are `low`, `medium` and `high`; the list shown is authoritative. "默认" uses the default level the server assigns to the model.
+- With an argument it switches directly, for example `/think high`.
+
+The choice applies to the current model only. It is saved immediately, takes effect on the next turn and survives a restart; other models keep their own settings. It cannot be changed while the agent is running.
+
+If AIxCoding-CLI reports "当前模型不支持思考设置" after you run the command, the model does not support thinking settings and there is nothing to set.
 
 ### Verify a model profile
 

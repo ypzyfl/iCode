@@ -109,7 +109,7 @@ To make an agent always use a specific model profile:
 3. Select the model profile to bind from the dropdown. To add or edit a model profile, see [Configure models](./models.md).
 4. Click **Save**, then close the configuration window.
 
-If the current main agent is bound to a specific model profile, the model profile name in the status bar is grayed out. Clicking it does not switch models; instead, a notice tells you which model the agent is bound to.
+If the current main agent is bound to a specific model profile, the model profile name in the status bar is grayed out. Clicking it does not switch models; instead, a notice tells you which model the agent is bound to. Entering `$` does not switch models either.
 
 To switch models through the status bar again, select **Use active model profile** on the agent's **Basic** tab, click **Save**, then close the configuration window.
 
@@ -141,7 +141,7 @@ These settings work as follows:
 
 During a task, the agent uses each sub-agent's tool name and description to decide whether to delegate work to it. You can also request a specific sub-agent in the input field, for example: `Call <tool name> to complete <task>`. A successful result from the corresponding sub-agent tool confirms that the configuration has taken effect.
 
-A sub-agent returns its final reply to the agent that called it. Text it writes between tool calls appears on its card but is not returned. The card shows each piece of text once the sub-agent has finished writing it. A model request that fails before any of its text has appeared on the card is retried as in the main conversation; once some has appeared, the card keeps it and shows the error. If the final reply has no text, all the text the sub-agent wrote is returned, in order. If the sub-agent fails, its card shows the reason. The bottom edge of the card shows how many tool calls the sub-agent made, its current context size, the tokens it has used and how long it ran; these stay on the card when you reopen the session, unless the sub-agent was interrupted. Click **View details** on the card to see everything the sub-agent did: the view opens at its newest content and keeps showing new tool calls and text as they arrive while you stay at the bottom; scroll up to read earlier content and it stays where you are until you scroll back to the bottom.
+A sub-agent returns its final reply to the agent that called it. Text it writes between tool calls appears on its card but is not returned. The card shows each piece of text once the sub-agent has finished writing it. A model request that fails before any of its text has appeared on the card is retried as in the main conversation; once some has appeared, the card keeps it and shows the error. If the final reply has no text, all the text the sub-agent wrote is returned, in order. If the sub-agent fails, its card shows the reason and the task pauses so you can choose **Retry** or **Abort** on the card. The bottom edge of the card shows how many tool calls the sub-agent made, its current context size, the tokens it has used and how long it ran; these stay on the card when you reopen the session, unless the sub-agent was interrupted. Click **View details** on the card to see everything the sub-agent did: the view opens at its newest content and keeps showing new tool calls and text as they arrive while you stay at the bottom; scroll up to read earlier content and it stays where you are until you scroll back to the bottom.
 
 **Notes:**
 

@@ -18,7 +18,9 @@ The three approval modes behave as follows:
 
 > **Tip**
 >
-> **Manual mode does not mean every tool call opens a dialog.** It means that calls requiring approval are decided by the user. Calls that do not require approval or qualify for automatic approval run directly. See [Understand automatic approval and safety protections](#6-understand-automatic-approval-and-safety-protections).
+> **Manual mode does not mean every tool call opens a dialog.** It means that calls requiring approval are decided by the user. Calls that do not require approval or qualify for automatic approval run directly. See [Understand automatic approval and safety protections](#7-understand-automatic-approval-and-safety-protections).
+
+In MANUAL and AUTO modes, built-in file writes or edits targeting paths outside the session's working directories always ask for human confirmation and display the resolved destination (BYPASS skips this check).
 
 ## 2. Switch approval modes in the TUI
 
@@ -42,7 +44,7 @@ Automatic mode uses **Direct review** by default. Direct review judges the actio
 | Strategy | What you can expect |
 | --- | --- |
 | Direct review (default) | The approval model considers your request and the proposed action together. It runs actions it judges safe and asks you about the others. |
-| Individual risk checks | The model checks risks one by one. A detected risk opens an approval dialog with an explanation, so you can approve or decline. |
+| Individual risk checks | The model checks risks one by one (such as deleting or emptying files, sensitive file access, sensitive data transfer, or violating user boundaries). A detected risk opens an approval dialog with an explanation, so you can approve or decline. |
 
 Both strategies ask you to confirm file deletion, including temporary files and build outputs.
 
@@ -52,9 +54,9 @@ To choose a strategy:
 2. Press **F10**, open **Safety → Approval**, and find **Automatic review strategy**.
 3. Choose **Direct review** or **Individual risk checks**, then close Settings. Your choice is saved automatically and takes effect when the window closes. A review already in progress finishes as before.
 
-When no risk is found, the action can run automatically. If something is unclear, AIxCoding-CLI reviews the action again before deciding whether to run it or ask you. For workflows started without task input, actions with no detected risk also get this extra review. If review fails or times out, an approval dialog lets you decide what to do.
+When no risk is found, the action can run automatically. If something is unclear, AIxCoding-CLI reviews the action again before deciding whether to run it or ask you. For workflows started without task input, actions with no detected risk also get this extra review. If the judge model is unavailable, times out, or fails to produce a valid verdict, AIxCoding-CLI falls back to asking you rather than auto-approving.
 
-This setting applies only in automatic mode. Actions that do not need approval continue to work as before.
+This setting applies only in automatic mode and does not affect actions that do not need approval or remembered approvals.
 
 ## 4. Handle approval requests in the TUI
 
@@ -76,6 +78,7 @@ The next time the agent makes the same request, it runs without a dialog. Only t
 - A call that the approval judge model approves in automatic mode. A call that Auto-Review flags still offers the box, and you can remember it when you approve it.
 - A request you edit in the dialog: the edited call runs once.
 - A command for which the agent names the folder to run in, and requests that touch sensitive files such as credentials or SSH keys.
+- Writes outside the working directories.
 - Sub-agents, workflows, MCP tools and other tools.
 
 If a folder or file link changes between your approval and the run, so that the call would act on a different place, the call stops with an error instead of running there.
@@ -105,18 +108,102 @@ Both filters require a non-empty value. Use `clear --all` on its own to remove e
 
 Approvals for a session are deleted with that session and are not copied to a branch you create with `/fork`. Approvals for a working directory or a workspace stay until you remove them. Pass a workspace name or ID to `--workspace` to select its shared approvals; for a deleted workspace, use its full ID.
 
-## 6. Understand automatic approval and safety protections
+## 6. Personalized approval baselines
+
+If you already know which command or files to approve again, select [Remember Approval](#5-remember-approvals) in the dialog. Your choice takes effect as soon as you approve. To review past decisions and choose which operations to allow on which files, ask AIxCoding-CLI to suggest personalized rules.
+
+For example, you can let the main agent edit part of `docs/guide.md`. Overwriting the whole file or creating a file requires separate permission. Personalized rules apply only to the built-in file write and edit tools. Sensitive files and Shell commands keep their usual approval requirements.
+
+### Review and enable suggestions
+
+**A one-time approval covers only that request.** AIxCoding-CLI can use it to suggest a rule. You must enable the rule before it can approve future requests.
+
+1. Find the [session ID](../daily-use/sessions.md#8-find-the-session-id-and-storage-location) in `/sessions`. In a terminal, run `aixcoding-cli model list` and choose a model profile ID. During learning, AIxCoding-CLI may send relevant user messages, file paths, operations and approval information to that model.
+2. Substitute both IDs below to learn from the saved session and list the rules.
+
+```sh
+aixcoding-cli approval baseline learn --session SESSION_ID --model MODEL_PROFILE_ID
+aixcoding-cli approval baseline list
+```
+
+3. Find a rule marked `candidate`. Check the supporting decisions, operation, file paths and which sessions the rule covers. For example, `file.edit` on `docs/*.md` allows edits to all files ending in `.md` directly under `docs/`, including files added later. It excludes subdirectories.
+4. If the scope suits you, replace `RULE_ID` with the rule's `id` below. To enable a shared suggestion for just one session, append `--session SESSION_ID` to the command.
+
+```sh
+aixcoding-cli approval baseline activate RULE_ID
+```
+
+Run `aixcoding-cli approval baseline list` again to check that the rule is `active`. Shared rules also apply to other sessions in the same workspace or working directory.
+
+Learning saves withdrawals before opening the model client. If setup or a later step fails, saved withdrawals still apply. The terminal reports how many withdrawal records were processed, including earlier ones. Run `aixcoding-cli approval baseline list` to check which rules are active.
+
+### Revoke a rule
+
+**To stop using a rule immediately**, run the following commands and check that the state changes to `revoked`.
+
+```sh
+aixcoding-cli approval baseline revoke RULE_ID
+aixcoding-cli approval baseline list
+```
+
+To stop using a shared rule in just one session, append `--session SESSION_ID` to the `revoke` command. Look for a separate `revoked` entry for that session. The shared rule stays active in other sessions.
+
+In your next message after an edit, you can also say “Ask me before editing `docs/guide.md` again.” **A request in chat takes effect only after AIxCoding-CLI recognizes and saves it during learning.** By default, you need to run `learn` manually. Even with automatic learning on, the next operation may happen first. Check with `list` and use `revoke` if the rule is still active.
+
+When a turn touches several files, use the exact path and capitalization shown for the call. For example, say “Ask me before editing `A.md` again” if a personalized rule covered `A.md` and another edit used a remembered approval or BYPASS mode. If AIxCoding-CLI cannot identify the target of another call, such as creating a file in a new directory, “that file” will not revoke a rule. A different spelling must refer to the same file for AIxCoding-CLI to accept it.
+
+If you reject a file write or edit in the approval dialog, the next round of learning may withdraw matching suggestions or rules. If the request was marked as session-only, mentioning “this project” in the original task does not extend the rejection to other sessions. A timeout, cancellation or failed approval request blocks that call without changing your rules or suggestions.
+
+Older sessions may record both a timeout and a refusal as a user rejection. When the saved call lacks a structured authorization record, learning ignores that rejection. If the older approval log is unreadable, AIxCoding-CLI skips calls that depend on it and continues processing structured records. Use `revoke` to withdraw a rule directly.
+
+After you revoke a rule, other rules, [remembered approvals](#manage-remembered-approvals) or [automatic approval for Git repositories](#7-understand-automatic-approval-and-safety-protections) can still allow the same operation.
+
+### Turn on automatic learning
+
+Automatic learning is off by default. To learn without running `learn` manually, set a learning interval. For example, with an interval of `3`, AIxCoding-CLI starts learning after every three successfully saved replies from the main agent in each session. It uses the current model in the background while you continue chatting.
+
+**Edit your user settings file**
+
+Use `~/.chrys/settings.yaml` on macOS and Linux or `%APPDATA%\chrys\settings.yaml` on Windows. If the file already has an `approval` section, add or update the interval there.
+
+```yaml
+approval:
+  baseline_learning_interval_replies: 3
+```
+
+Save the file and run `/reload` in AIxCoding-CLI when the agent is idle.
+
+**Check the results**
+
+Run `aixcoding-cli approval baseline list` in a terminal. Learning can revoke existing rules and suggest new ones. You still need to review and enable each `candidate` manually. The list may stay the same if there are no suitable suggestions.
+
+If the model returns an invalid format, AIxCoding-CLI asks it to try again. If the second response is also invalid, AIxCoding-CLI skips that batch and continues with later records. It retries the affected records on the next automatic run. After another failed run, automatic retries stop for those records with that model. You can still run `learn` manually.
+
+**Counting replies and pausing learning**
+
+- A reply counts once even if it uses several tools. Failed or interrupted replies do not count. A retry counts once if AIxCoding-CLI saves the successful reply.
+- Resuming a session keeps its count. A session created with `/fork` starts its reply count at zero. It inherits the identifiers of evidence already processed and tracks its own learning progress from then on.
+- Changing the interval keeps the count. AIxCoding-CLI checks the new interval the next time it saves a successful reply.
+- Set the interval back to `0` to pause counting and automatic learning and clear queued tasks. Requests already sent can finish and save their progress. While paused, AIxCoding-CLI sends no further batches or retries for malformed responses. Enabled rules stay active, and you can still run `learn` manually.
+
+Each trigger records the current model and the saved session version. If multiple triggers for a session are waiting, AIxCoding-CLI keeps only the latest one. If the saved version has changed when the task reads it, AIxCoding-CLI skips the task. Requests already sent may finish, but earlier tasks cannot send later messages to the previous model or apply later withdrawals.
+
+Pausing keeps your history. Content saved during the pause may still be used when you run `learn` manually or when automatic learning next triggers after you resume it.
+
+## 7. Understand automatic approval and safety protections
 
 The following operations usually run without an approval dialog:
 
-- Safe, read-only Shell commands that do not access sensitive targets, such as `ls`, `cat`, and `grep`.
-- File writes within the working directory's Git repository that do not access sensitive targets.
+- Safe, read-only Shell commands that do not access sensitive targets, with unambiguous targets, such as `ls`, `cat`, and `grep`; commands with unresolved wildcards or variable expansions still go through approval.
+- File writes within the working directory's Git repository that do not access sensitive targets (can be turned off under **Settings → Safety → Approval → Allow file edits in Git repositories**).
 
-Shell commands and file reads or writes that access sensitive targets such as `.env` files, credentials, and private keys still go through approval, even for read-only operations or writes within a Git working directory. This protection applies in manual and automatic modes. Bypass mode skips these approval protections.
+With `approval.default: auto` and `approval.overrides: {}` explicitly set, Bash commands such as `if command -v git; then echo ok; fi` and `xargs -n1 wc -l` can run without prompting (omitting `approval.overrides` keeps the default `shell: require` override). With `shell: require`, `xargs -n1 wc -l` does not qualify for the read-only shortcut; use `xargs -n 1 wc -l` instead.
+
+Shell commands and file reads or writes that access sensitive targets such as `.env` files, credentials, and private keys still go through approval, even for read-only operations or writes within a Git working directory. Commands that print environment variables, such as `printenv` or `env` without a program, also require approval, including when quoted or run through wrappers such as `sudo`. This protection applies in manual and automatic modes. Bypass mode skips these approval protections.
 
 Skill scripts run locally with the current user's permissions, without sandbox isolation, so they request approval by default. When the session uses bypass mode, skill scripts run without asking. Before installing or running a third-party skill, review its `SKILL.md`, scripts, and related files to make sure they are trustworthy.
 
-## 7. Verify approval modes in the TUI
+## 8. Verify approval modes in the TUI
 
 Select the built-in Code agent, then submit this request:
 
@@ -130,7 +217,7 @@ This command only displays the version and does not modify files, but it is not 
 - In automatic mode, **Reviewing** appears to the left of the approval mode label while the approval judge model evaluates the command. The model will usually judge it safe, and the AIxCoding-CLI version is displayed without an approval dialog. If the model flags it as suspicious, the dialog shows the evaluation reason and waits for a decision.
 - In bypass mode, the command runs and displays the AIxCoding-CLI version without an approval dialog.
 
-## 8. Set the human approval timeout
+## 9. Set the human approval timeout
 
 Press **F10** → **Settings** → **Safety**, then set **Human approval timeout (seconds)** in the **Approval** section. This setting applies to the TUI. The default is **0 (no timeout)**; positive values set a deadline in seconds. Negative values are adjusted to **0**. Restart AIxCoding-CLI after saving.
 

@@ -73,13 +73,15 @@ If "Code review" appears in the list, the profile has loaded. If it does not app
 
 ## 5. Top-level fields
 
+> **YAML type rules**: Quote purely numeric or boolean values in string fields (e.g. `id: "123"`, `display_name: "2024"`). Use standard YAML `true`/`false` for booleans and YAML lists for list fields. Invalid types or out-of-range values cause the entire profile to be skipped.
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `name` | String | Required | Profile name, also used as the base of the normalized filename. Sub-agent references use this value. |
 | `id` | String | Assigned automatically | Stable identifier. If omitted or empty, AIxCoding-CLI automatically assigns a 12-character hexadecimal ID: it reuses the built-in agent's ID when the names match, or generates a new ID otherwise. You can also specify a unique ID manually; quote an ID made only of digits, such as `id: "123"`, because an unquoted one is read as a number and the profile fails to load. When copying and modifying an existing profile to create a new one, remove the `id` field so AIxCoding-CLI can assign a new ID. |
 | `display_name` | String | Empty | Display name. Must be text: an unquoted number or boolean, such as `display_name: 2024`, makes the whole profile fail to load, so quote it as text instead. Earlier versions read such a value as is and then failed in `agent list`. |
 | `description` | String | Empty | Describes the agent's purpose. Also used as the default tool description for a sub-agent when none is specified. Must be text: an unquoted number or boolean, such as `description: 42`, makes the whole profile fail to load. |
-| `sub_agent_only` | Boolean | `false` | If `true`, the agent cannot be selected as the main agent and can only be called by other agents. This field also accepts `true`/`false`, `yes`/`no` and `on`/`off` as text, in any case. |
+| `sub_agent_only` | Boolean | `false` | If `true`, the agent cannot be selected as the main agent and can only be called by other agents. |
 | `instructions` | String or list of strings | Empty | Main behavioral instructions for agents of the built-in type. A list is joined into one text, one item per line. |
 | `model` | Object | `{}` | Binds a model profile. See [model](#6-model). |
 | `tools` | Object | `{}` | Configures built-in tools, MCP, and shell filtering. See [tools](#7-tools). |
@@ -101,7 +103,7 @@ model:
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `profile_id` | String | Empty | ID of the model profile to bind. |
+| `profile_id` | String | Empty | Target model profile ID (run `aixcoding-cli model list` to inspect IDs). |
 
 If `profile_id` is omitted, empty, or not found among the loaded model profiles, the main agent uses the model profile currently active in the session, and a sub-agent inherits the model profile actually used by its parent. AIxCoding-CLI also logs a warning when the ID cannot be found.
 
@@ -236,8 +238,8 @@ The object form supports these fields:
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `preset` | `read_only`, `unrestricted`, or empty | Empty | Selects a preset. A recognized preset takes precedence over all custom filtering fields. Any other value is a load error. |
-| `mode` | `whitelist` or `blacklist` | `whitelist` | `whitelist` allows only commands in `commands`; `blacklist` blocks commands in `commands` and allows others. |
-| `commands` | List of strings | `[]` | Command names to allow in `whitelist` mode or block in `blacklist` mode. Must contain at least one command for custom filtering to take effect. An empty list means no shell filtering. |
+| `mode` | `whitelist` or `blacklist` | `whitelist` | `whitelist` allows only commands in `commands`; `blacklist` blocks commands in `commands` and allows others. Only these two values are supported; any other value makes this agent profile invalid and it is skipped. |
+| `commands` | List of strings | `[]` | Command names to allow in `whitelist` mode or block in `blacklist` mode; the list must be written as a list of strings. Must contain at least one command for custom filtering to take effect. An empty list means no shell filtering. |
 | `allow_redirections` | Boolean | `true` | Whether to allow unquoted `>`, `>>`, and `<`. |
 | `allow_subshells` | Boolean | `true` | Whether to allow unquoted `$()` and backtick command substitution. |
 
@@ -288,7 +290,7 @@ A tool call is processed as follows:
 2. AIxCoding-CLI adjusts the result using safety rules:
 
    * Shell commands and file reads or writes that access sensitive targets are changed to require approval.
-   * Operations such as known-safe read-only shell commands and writes to non-sensitive files in the working directory's Git repository can run directly.
+   * Operations such as known-safe read-only shell commands and writes to non-sensitive files in the working directory's Git repository can run directly (disable **Allow file edits in Git repositories** in Settings to apply the approval mode to those writes).
 3. If the call still requires approval, the current session's approval mode determines how to handle it: user confirmation, a decision by the approval judge model, or bypass approval. For details, see [Configure approval modes](../guides/configuration/approval.md).
 
 ### Override rules
@@ -365,7 +367,7 @@ skills:
 | `script_timeout` | Positive integer | `300` | Maximum runtime for a skill script, in seconds. Leaving it out, or writing it with no value, keeps the default; a value that is not a positive integer causes the entire agent profile to be skipped. |
 | `script_extensions` | List of strings | `[.py, .sh, .ps1]` | Extensions allowed for skill scripts. The required interpreters must already be installed. |
 | `auto_load_user_agents_skills` | Boolean | `true` | Whether to load the user-level shared Agent Skills directory. |
-| `auto_load_cwd_agents_skills` | Boolean | `true` | Whether to load `.agents/skills` in the current working directory; “Load working directory skills” (`workdir.skills_enabled`) must also be on in settings. Reloaded when switching working directories. |
+| `auto_load_cwd_agents_skills` | Boolean | `true` | Whether to load `.agents/skills` from the working directory and workspace reference folders (also requires “Load working directory skills” (`workdir.skills_enabled`) in settings; workflow nodes skip reference folders). Reloaded when switching working directories. |
 
 The AIxCoding-CLI user skills directory is always loaded. The user-level shared Agent Skills directory is loaded by default; the current working directory's skills directory loads once “Load working directory skills” is on in settings. Each can be disabled with its corresponding `auto_load_*` field. For user-level directory paths, see [skill installation locations](../guides/extensions/skills.md#1-skill-installation-locations).
 

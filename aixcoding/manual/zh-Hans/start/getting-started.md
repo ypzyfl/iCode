@@ -81,7 +81,7 @@ aixcoding-cli
 
 启动后如需切换目录，请输入 `/chdir`，详情请参阅[工作目录](../guides/daily-use/workspaces.md#工作目录)。
 
-AIxCoding-CLI 会先显示 `Starting AIxCoding-CLI...`，并在准备期间显示加载界面。进入主界面后，主界面会继续显示加载状态，直到智能体准备就绪。
+启动时，终端可能短暂显示 `Starting AIxCoding...`，并在准备期间显示加载界面。进入主界面后，主界面会继续显示加载状态，直到智能体准备就绪。
 
 ## 3. 使用智能体
 
@@ -135,9 +135,13 @@ Q&A Agent 给出实现方案后，可以在同一会话中切换到 **Code Agent
 
 按 **Enter** 发送消息，按 **Shift+Enter**、**Ctrl+Enter** 或 **Ctrl+J** 换行。按 **Ctrl+O** 可在更大的编辑器中输入。
 
-有些终端（包括 macOS 自带的“终端”和部分 tmux 配置）无法区分 Shift+Enter 或 Ctrl+Enter 与 Enter，这时按相应的组合键会直接发送消息，请改用 Ctrl+J。
+有些终端（包括 macOS 自带的“终端”）无法区分 Shift+Enter 或 Ctrl+Enter 与 Enter，这时按相应的组合键会直接发送消息，请改用 Ctrl+J。
 
 在其他多行输入框中，按 **Enter** 或 **Shift+Enter** 换行。在 Ctrl+O 编辑器中，按 **Ctrl+O** 或 **Ctrl+Enter** 提交。
+
+### 在内置终端中运行命令
+
+智能体空闲时，在空输入栏输入 `!` 即可在当前工作目录打开内置终端直接执行 shell 命令。不在 vim 等全屏程序中时，连按两次 **Esc** 可返回聊天（shell 保持后台运行）；输入 `exit` 则退出 shell。智能体运行中输入的开头 `!` 会作为普通消息发送。
 
 ## 4. 结束本次使用
 

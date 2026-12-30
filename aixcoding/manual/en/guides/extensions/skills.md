@@ -14,7 +14,7 @@ Choose an installation location based on where the skill should be available and
 | `.agents/skills` in a workspace folder | Available to conversations in the workspace | Requires “Load working directory skills” and the agent’s working-folder skills option |
 | Custom directory | Load skills from a specific location | Must be added manually to the corresponding agent's configuration |
 
-Here, `<working-directory>` is the current working directory. When the working directory has skills that are not loaded, AIxCoding-CLI shows a notice. When you switch working directories, AIxCoding-CLI reloads the skills from the new working directory.
+Here, `<working-directory>` is the current working directory. When the working directory has skills that are not loaded, AIxCoding-CLI shows a notice. When you switch working directories or workspaces, AIxCoding-CLI reloads the skills from the new working directory.
 
 The skills directories have the following paths on each platform:
 
@@ -48,12 +48,12 @@ To check or adjust an agent's skill configuration:
 2. Confirm that the source corresponding to the skill's location is enabled:
 
    * "Load skills from user folder (if present)" corresponds to the Agent Skills shared directory.
-   * "Load skills from working folder (if present)" corresponds to `<working-directory>/.agents/skills`. It takes effect only while “Load working directory skills” is on in “Settings → Safety → Working directory trust”.
+   * "Load from working & reference folders (if present)" corresponds to `<working-directory>/.agents/skills` and `.agents/skills` in workspace reference folders. It takes effect only while “Load working directory skills” is on in “Settings → Safety → Working directory trust”.
 
 3. If the skill is in another directory, click "+ Add" and enter the directory containing the skill:
 
-   * For a path relative to the working directory, select "Workspace relative".
-   * For an absolute path, clear "Workspace relative".
+   * For a path relative to the working directory, select "Relative path".
+   * For an absolute path, clear "Relative path".
 
 4. If the skill includes scripts, confirm that their extensions are listed in "Allowed Script Extensions". The defaults are `.py`, `.sh`, and `.ps1`; other available extensions include `.ts`, `.js`, and `.rb`. The interpreters required to run the scripts must already be installed. On Windows, `.sh` scripts need a Windows `bash`, such as the one Git for Windows installs; WSL's `bash` is not used.
 5. To adjust the maximum runtime for skill scripts, enter a positive integer in "Script Execution Timeout (seconds)".
@@ -67,7 +67,7 @@ When a skill script prints more than 32 MiB to standard output or standard error
 
 When an agent and its local sub-agents load together with the same skills directories and scanning options, AIxCoding-CLI scans those files once for that load. Each agent keeps its own skill configuration and script settings. The loading dialog shows which sub-agent is loading skills. Files edited during loading are picked up on a later refresh.
 
-After you save the agent's configuration and return to the session, AIxCoding-CLI reloads its skills. If you add skill directories or change their files directly on disk, AIxCoding-CLI does not monitor those changes in real time. The next time you send a message, AIxCoding-CLI rescans the current agent's enabled skills directories before processing the message.
+After you save the agent's configuration and return to the session, AIxCoding-CLI reloads its skills. If you add skill directories or change their files directly on disk, AIxCoding-CLI does not monitor those changes in real time. The next time you send a message or run `/reload`, AIxCoding-CLI rescans the current agent's enabled skills directories before processing the message.
 
 Use either of the following methods to confirm that a skill has loaded:
 

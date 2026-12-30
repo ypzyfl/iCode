@@ -145,8 +145,6 @@ The following optional top-level fields adjust the automatically generated palet
 | `luminosity_spread` | Defaults to `0.15` | Controls how much generated light and dark shades differ from the base colors; must be a finite number, not `.nan` or `.inf` |
 | `boost` | In dark mode with `panel` omitted, overlays black or white at 4% opacity on the generated panel to contrast with the background | Accepts a color string. In dark mode with `panel` omitted, it replaces that overlay, adjusting the generated panel's brightness, and also sets the default `block-hover-background` (this color at 10% opacity). No effect in light mode or when `panel` is specified |
 
-The top-level field `text_alpha` is also accepted and must be a finite number, but it currently does not change displayed colors.
-
 ## 5. Loading Failures
 
 If AIxCoding-CLI finds malformed YAML, a missing `primary` field, unknown top-level fields, or invalid field values while loading, it displays a warning and skips the file. Use the warning to check the corresponding file, correct it, and run `/reload` or restart AIxCoding-CLI to load it again. Other valid themes remain available, and with `/reload` a theme loaded earlier from that file also stays until you fix it.

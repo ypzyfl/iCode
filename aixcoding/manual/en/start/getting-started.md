@@ -81,7 +81,7 @@ aixcoding-cli
 
 To switch directories after startup, enter `/chdir`; see [Working directory](../guides/daily-use/workspaces.md) for details.
 
-AIxCoding-CLI first prints `Starting AIxCoding-CLI...` and shows a loading screen while it gets ready. When the main screen appears, it keeps showing that it is loading until the agent is ready.
+When AIxCoding-CLI starts, the terminal may briefly show `Starting AIxCoding...`, and a loading screen appears while it gets ready. When the main screen appears, it keeps showing that it is loading until the agent is ready.
 
 ## 3. Use agents
 
@@ -135,9 +135,13 @@ To read the guide yourself, type `/help` or press **F8**.
 
 Press **Enter** to send a message, and **Shift+Enter**, **Ctrl+Enter** or **Ctrl+J** to start a new line. Press **Ctrl+O** to write in a larger editor.
 
-Some terminals, including macOS's built-in Terminal and some tmux setups, can't tell Shift+Enter or Ctrl+Enter apart from Enter and send the message instead. Use Ctrl+J there.
+Some terminals, including macOS's built-in Terminal, can't tell Shift+Enter or Ctrl+Enter apart from Enter and send the message instead. Use Ctrl+J there.
 
 In other multi-line fields, **Enter** and **Shift+Enter** start a new line. In the Ctrl+O editor, press **Ctrl+O** or **Ctrl+Enter** to commit.
+
+### Run commands in the built-in terminal
+
+When the agent is idle, type `!` in an empty input field to open a shell in the current working directory. Outside full-screen apps like vim, press **Esc** twice to return to chat while leaving the shell running; run `exit` to close the shell. During an active turn, a leading `!` stays in your message as plain text.
 
 ## 4. End the session
 

@@ -76,16 +76,9 @@ Moving `review.py` to `review/review.py` changes the workflow's path, so it must
 
 ### Trust confirmation
 
-Loading a custom workflow for the first time requires trust confirmation:
+Loading a custom workflow for the first time requires trust confirmation: selecting a workflow opens the “Trust workflow” dialog. Review the source and declared execution environment, then click “Trust” to continue or “Cancel” to leave it unloaded.
 
-- **TUI**: Selecting a workflow opens the “Trust workflow” dialog. Review the source and declared execution environment, then click “Trust” to continue or “Cancel” to leave it unloaded.
-- **CLI**: Add `--trust` to `aixcoding-cli workflow run`. For example, run `.chrys/workflows/echo.py` from the working directory with:
-
-```shell
-aixcoding-cli workflow run echo --trust --input "Hello"
-```
-
-The confirmation is saved, so later runs can omit `--trust`. Confirmation is required again if the workflow's source, the built workflow definition, or environment information changes, including the selected interpreter's path, version, platform, or the workflow SDK supplied by AIxCoding-CLI. For a single `.py` file, the source is that file; other Python files it imports are not checked. For a workflow folder, the source is every file in the folder except names starting with `.` and the compiled copies Python keeps in `__pycache__` folders, so adding, changing, or removing any of them requires confirming again. The check does not cover changes to installed dependencies.
+The confirmation is saved, so later runs do not need to confirm again. Confirmation is required again if the workflow's source, the built workflow definition, or environment information changes, including the selected interpreter's path, version, platform, or the workflow SDK supplied by AIxCoding-CLI. For a single `.py` file, the source is that file; other Python files it imports are not checked. For a workflow folder, the source is every file in the folder except names starting with `.` and the compiled copies Python keeps in `__pycache__` folders, so adding, changing, or removing any of them requires confirming again. The check does not cover changes to installed dependencies.
 
 Files are checked when the workflow is previewed and when a run starts, and Python reads them again as it loads them. A change made in between, or to a file the workflow reads only while it runs, is not caught. After changing files in a workflow folder, reopen the workflow to preview and confirm it.
 
@@ -282,7 +275,7 @@ Regular AIxCoding-CLI agents select a model in this priority order:
 
 1. The `model` argument to `agent()`.
 2. The model bound to the agent profile.
-3. The workflow's default model. In the TUI, select it under “Run Settings”. In the CLI, loading an existing workflow session with `aixcoding-cli workflow run <workflow-id> --session <session-id>` retains that session's saved model selection. If no workflow default has been selected, the [default model configured in AIxCoding-CLI](settings.md#agents-models-and-requests) is used.
+3. The workflow's default model. In the TUI, select it under “Run Settings”; reopening an existing workflow session retains that session's saved model selection. If no workflow default has been selected, the [default model configured in AIxCoding-CLI](settings.md#agents-models-and-requests) is used.
 
 An explicit `model` that does not exist or is unavailable causes an error. If the agent's bound model does not exist, selection falls back to the workflow default. The workflow cannot start without an available model.
 
@@ -300,7 +293,7 @@ Regular AIxCoding-CLI agent nodes support profile settings as follows (✓ suppo
 | --- | :---: | --- |
 | `instructions` | ✓ | Uses the profile's instructions, with the `instructions_suffix` argument to `agent()` appended |
 | `model` | ✓ | Participates in model selection |
-| `tools.builtins` | ✓ | Loads built-in tools; CLI runs do not provide the user-question tool |
+| `tools.builtins` | ✓ | Loads built-in tools; `todo_write` is unavailable |
 | `tools.shell_filter` | ✓ | Applies Shell command filtering configuration |
 | `tools.mcp` | ✓ | Loads MCP tools and applies allowed-tool scope, progressive disclosure, and result limits |
 | `approval` | ✓ | Uses the same [tool approval rules](../guides/configuration/approval.md) as Chat mode |
@@ -450,7 +443,7 @@ A new `NodeContext` is created for every function invocation, including each loo
 emit(text: str) -> None
 ```
 
-Send any text message, such as progress or a notice. The TUI shows it on the “Output” tab; the CLI writes it to stderr in text mode and suppresses it in `--json` mode. Messages do not affect the node output returned by the function.
+Send any text message, such as progress or a notice. The TUI shows it on the “Output” tab. Messages do not affect the node output returned by the function.
 
 #### `NodeContext.ask`
 
@@ -468,7 +461,7 @@ Ask the user and wait for the answer. Call it only from an asynchronous node fun
 
 Any other argument raises `TypeError`; an empty list or more than five questions raise `ValueError`.
 
-The TUI displays the questions in the same dialog as the agent question tool. The CLI does not support interaction; the call fails with `ask_unavailable`.
+The TUI displays the questions in the same dialog as the agent question tool.
 
 Time spent waiting for an answer counts toward the node timeout. `ask()` does not use the agent question tool's timeout setting. To wait indefinitely for the user, set `timeout=None` when registering the Python node to remove its deadline.
 
@@ -587,8 +580,6 @@ Progress messages and diagnostic output have separate limits. An “attempt” b
 | Messages sent by `ctx.emit()` | At most 200 in any rolling 1-second window; at most 10,000 total; at most 8 MiB of UTF-8-encoded message text in total. All three limits apply | The attempt fails |
 | Direct writes to `sys.stdout` / `sys.stderr` in Python nodes, such as `print()` output, excluding `ctx.emit()` | Only the first 64 KiB combined, measured as UTF-8, is retained | Excess output is truncated; this alone does not fail the node or affect its return value |
 
-CLI text mode displays received `ctx.emit()` messages on stderr, but these still count toward the separate `ctx.emit()` limits, not the node's 64 KiB output allowance.
-
 ### Input scheduling and output collection
 
 Multiple `wf.edge()` calls can connect multiple upstream nodes to the same node. The destination waits until every incoming edge has determined whether it will pass a result, then runs or skips based on the results actually received.
@@ -642,8 +633,6 @@ When an agent's attempt fails or times out, the retry continues from its convers
 `Retry(max_attempts=1)` turns off node retries only: a failed model request is still retried within the attempt, unless the model had already started writing its reply.
 
 In the TUI, a failed node that is not retried automatically, either because retries are exhausted or because they do not apply, enters `awaiting_retry`. The user can inspect diagnostics and retry, or cancel the entire run. Manual retry applies only to nodes in this state in the current run.
-
-The CLI does not support manual retry. If a node fails and cannot retry automatically, the entire run ends. The workflow is considered failed even if some outputs already exist.
 
 Retrying a Python node reruns the entire function, including when it failed while evaluating outgoing conditions after the function had completed. If the loop node itself fails while evaluating its stop condition or outgoing conditions, manual retry reevaluates only the failed condition, retaining completed loop progress.
 
@@ -714,13 +703,13 @@ The TUI's “Start Workflow” dialog provides “Run Settings”. Whether the w
 
 Run Settings also offers a default model selector when the workflow contains AIxCoding-CLI agent nodes.
 
-Workflow sessions do not save their own approval mode. They share the TUI's current approval mode with Chat mode, including sessions reopened later. CLI runs always use `bypass`.
+Workflow sessions do not save their own approval mode. They share the TUI's current approval mode with Chat mode, including sessions reopened later.
 
 ### Run outcomes and recovery
 
 Reopening a session lets you view history or start a new run, but does not resume from the last interrupted node. Cancelled or interrupted runs must start over. For nodes awaiting manual retry in the current run, see [Timeouts and retries](#timeouts-and-retries).
 
-In the result object from `aixcoding-cli workflow run --json`, `outcome` indicates the run outcome. Local records also store it in the run-end event in `workflows/<run_id>/events.jsonl` under the [session directory](../guides/daily-use/sessions.md#8-find-the-session-id-and-storage-location).
+Local records store `outcome` in the run-end event in `workflows/<run_id>/events.jsonl` under the [session directory](../guides/daily-use/sessions.md#8-find-the-session-id-and-storage-location).
 
 If the process terminates abnormally before finalizing a run, restoring the session records `outcome=orphaned` for that run. The workflow run view displays “orphaned”.
 
@@ -753,6 +742,8 @@ Replace `<session-id>` with the workflow session ID. Analysis exports for workfl
 
 ## 6. Command line
 
+This version disables headless mode: `aixcoding-cli workflow run` is unavailable; running it prints “无头模式已禁用。” and exits with code `2`. Run workflows in the TUI (see [Create and run workflows](../guides/running/workflows.md#create-and-run-workflows)). The command line keeps two subcommands, `workflow list` and `workflow validate`.
+
 ### `aixcoding-cli workflow list`
 
 List workflows according to the [file discovery](#file-discovery) rules without executing workflow code. Custom workflow titles come from previously saved trust confirmations. `aixcoding-cli workflow` without a command does the same.
@@ -773,7 +764,7 @@ aixcoding-cli workflow validate <path> [--json]
 
 `<path>` is a workflow `.py` file or a [workflow folder](#workflow-folders), relative to the current directory. It does not have to be in a location AIxCoding-CLI searches. For a folder, `code-review`, `code-review/`, and `code-review/code-review.py` all check the folder.
 
-Validation runs the workflow's top-level code, as loading it in the TUI does, but it runs no node and calls no model. It does not ask for or record trust confirmation, so a later `aixcoding-cli workflow run` still needs `--trust` when the workflow is new or has changed.
+Validation runs the workflow's top-level code, as loading it in the TUI does, but it runs no node and calls no model. It does not ask for or record trust confirmation, so a workflow that is new or has changed still needs trust confirmation in the TUI before it can run.
 
 The checks run in this order and stop at the first one that fails:
 
@@ -869,121 +860,6 @@ Each item in `diagnostics` contains:
 | `0` | PASS, possibly with warnings |
 | `1` | FAIL |
 | `2` | Argument parsing error |
-| `130` | The CLI caught a keyboard interrupt |
-
-### `aixcoding-cli workflow run`
-
-Run the specified workflow and output its results when it finishes.
-
-#### Arguments
-
-```shell
-aixcoding-cli workflow run <workflow-id> [--input TEXT] [-s SESSION] [--trust] [--timeout SECONDS] [--json] [-q]
-```
-
-| Argument | Default and purpose |
-| --- | --- |
-| `<workflow-id>` | File name without `.py`, or the folder name of a workflow folder; find IDs with `aixcoding-cli workflow list` |
-| `--input TEXT` | Defaults to an empty string, passed to the start node as `WorkflowValue.text` (see [multi-line input](#multi-line-input)) |
-| `-s` / `--session` | Load an existing workflow session and start a new run of its bound workflow; does not resume an old run. The session must be a workflow session with at least one run. `<workflow-id>` must match the session's workflow; otherwise the run is rejected with `spec_changed` |
-| `--trust` | Trust the current custom source and environment; unnecessary for built-in workflows |
-| `--timeout SECONDS` | No overall limit by default; must be a finite positive number. Covers preview, workflow loading, and execution, but excludes session restoration, some initialization, and cleanup. After a timeout, the command still waits for cleanup to finish |
-| `--json` | Use JSON output |
-| `-q` / `--quiet` | Do not show progress on stderr; warnings, errors, load output, output outside nodes, and final outputs are still shown |
-| `-h` / `--help` | Show help |
-
-#### Multi-line input
-
-How to write line breaks in `--input` depends on the shell. In bash and zsh, use `$'...'` quoting with `\n`:
-
-```shell
-aixcoding-cli workflow run demo-workflow --input $'interactive: false\ndepth: deep\nhow are errors handled?'
-```
-
-In PowerShell, write each line break as `` `n `` inside double quotes:
-
-```powershell
-aixcoding-cli workflow run demo-workflow --input "interactive: false`ndepth: deep`nhow are errors handled?"
-```
-
-PowerShell does not understand `$'...'`: it passes the text on as one line with a literal `\n`.
-
-#### Text output
-
-Without `--json`, text mode writes final outputs to stdout in declaration order, separated by a blank line. Progress goes to stderr, one line per step: node states, agent-node tool calls and the notes an agent node writes between them, `ctx.emit()` progress, loop iterations, and a closing `✓ Workflow completed` line when the run succeeds. Load output, output outside nodes, and other run diagnostics also go to stderr. `--quiet` hides the progress but keeps warnings, errors, load output, and output outside nodes.
-
-#### JSON output
-
-JSON mode suppresses node states, `ctx.emit()` progress, and loop iteration messages on stderr. Warnings and errors still go to stderr. Once a run result is available, it is written to stdout as a single-line JSON object. The table lists all top-level fields; the structures of `diagnostics` and `outputs` follow below.
-
-| Field | Type and meaning |
-| --- | --- |
-| `session_id` | String or `null`: session identifier, or `null` if unavailable |
-| `run_id` | String: identifier for this run |
-| `outcome` | String: run outcome; see [Run outcomes and recovery](#run-outcomes-and-recovery) |
-| `reason` | String: outcome reason code, or an empty string if none |
-| `node_id` | String: relevant failed node, or an empty string if none |
-| `error` | String: error description, or an empty string if none |
-| `duration` | Number: elapsed seconds measured by the CLI, including preparation |
-| `diagnostics` | Object or `null`: run diagnostics; may be `null` if unavailable |
-| `outputs` | Array of objects: final outputs in output declaration order, or an empty array if none |
-
-When `diagnostics` is an object, its structure is as follows. It does not include output from node diagnostic files. This example shows only this field's value; line breaks and comments are added for readability. Actual output is single-line JSON without comments.
-
-```jsonc
-{
-  "load": {
-    // String: output captured while loading the workflow file, such as a top-level print()
-    "text": "Output during loading\n",
-    // Boolean: whether load output was truncated by the capture limit
-    "truncated": false
-  },
-  "native": {
-    // String: output that cannot be associated with a specific node attempt,
-    // such as direct writes from subprocesses or native extensions;
-    // only the trailing portion is retained if the capture limit is exceeded
-    "text": "",
-    // Integer: number of bytes discarded because of the capture limit
-    "dropped_bytes": 0
-  }
-}
-```
-
-If collecting or reading diagnostics fails, the object includes a string `error` field and may lack `load` or `native`. For example, a read failure may produce:
-
-```jsonc
-{
-  "error": "Specific reason diagnostics could not be read"
-}
-```
-
-Each item in `outputs` is an object containing these fields:
-
-| Field | Type and meaning |
-| --- | --- |
-| `node_id` | String: output node ID |
-| `activation_id` | String: activation identifier of the node execution that produced this output |
-| `text` | String: the node's returned `WorkflowValue.text` |
-| `data` | JSON value: the node's returned `WorkflowValue.data`; may be an object, array, string, number, Boolean, or `null`. Its internal structure is defined by the workflow and has no fixed fields |
-
-#### Node diagnostics
-
-Both text and JSON modes save node diagnostic records. `print()` output inside a node goes only to those records, not to CLI stderr or the result JSON's `diagnostics` field.
-
-Node diagnostic records are stored in `workflows/<run_id>/nodes/` under the [session directory](../guides/daily-use/sessions.md#8-find-the-session-id-and-storage-location). Filenames typically follow `<activation_id>.<attempt>.diagnostics.<hash>.json`, containing the activation identifier, attempt number, and an 8-character hash of the record identity that keeps names distinct after sanitizing. `phases[].stdout.text` holds the captured text; `phases[].stdout.truncated` indicates truncation due to the capture limit. No file is created if there is no diagnostic content. In the TUI, you can also inspect an attempt's diagnostics on the “Output” tab in node details.
-
-#### Error handling and exit codes
-
-Text and JSON modes use the same exit codes. On failure or cancellation, text mode writes error text to stderr, while JSON mode writes error JSON to stderr. Argument parsing errors are written to stderr as text in both modes.
-
-If a run result has already been produced before failure or cancellation, stdout may still contain output: collected final-result text in text mode, or the result object in JSON mode. If failure occurs before a run result exists—for example, the workflow is missing or trust has not been confirmed—stdout output is not guaranteed. Scripts should check the exit code; content on stdout or a nonempty JSON `outputs` array alone does not indicate success.
-
-| Exit code | Meaning |
-| --- | --- |
-| `0` | Completed |
-| `1` | Errors such as run failure, rejection, or ordinary cancellation |
-| `2` | Argument parsing error |
-| `124` | Workflow run timed out |
 | `130` | The CLI caught a keyboard interrupt |
 
 ---

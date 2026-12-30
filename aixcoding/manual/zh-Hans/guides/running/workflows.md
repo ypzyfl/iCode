@@ -45,8 +45,6 @@
 
 同一工作流会话可以保存多次运行。在“工作流”“信息”等页签上方，点击“运行 1”“运行 2”等运行页签，可切换查看各次记录。退出并重新打开 AIxCoding-CLI 后，先通过左上角的应用模式选择器切换到“工作流”。按 `F1` 或点击界面底部的 `f1 会话`，在会话列表中选择工作流会话，可查看历史输入、输出和节点记录。
 
-智能体节点使用你为工作流会话确认的目录范围。聊天工作区的文件夹属于独立范围。
-
 ## 2. 创建第一个工作流
 
 接下来介绍如何编写自己的工作流。先在工作目录下创建 `.chrys/workflows/` 目录（如果尚不存在），后续工作流文件都保存在这个目录下。
@@ -166,7 +164,7 @@ report = wf.python("report", describe, timeout=None)
 
 保存修改后，在 TUI 中重新打开该工作流，预览更新后的源码并确认信任，然后启动。运行输入仍填 `apple, banana, pear`。问答窗口出现时输入 `Shopping List`，最终输出应为 `Shopping List: 3 items: apple, banana, pear`。
 
-`ctx.ask()` 向用户提问，等待回答后返回字符串。调用时需要使用 `await`，因此节点函数应使用 `async def` 定义。包含用户问答的工作流需在 TUI 中运行，不支持通过无人值守的 CLI 运行。
+`ctx.ask()` 向用户提问，等待回答后返回字符串。调用时需要使用 `await`，因此节点函数应使用 `async def` 定义。包含用户问答的工作流需在 TUI 中运行。
 
 问题还可以提供选项，一个对话框也可以同时提出多个问题。此时传入 `Question` 对象而不是字符串。先在文件顶部的 `from chrys.workflows import ...` 一行中加入 `Question`，再次替换 `describe()`：
 
@@ -563,11 +561,11 @@ def greet(template: str, name: str) -> str:
 
 完整规则见工作流参考：工作流文件夹。
 
-## 11. 从命令行运行
+## 11. 从命令行检查工作流
 
-CLI 适合无需人工交互的工作流：不支持 `ctx.ask()` 用户问答，工具审批模式固定为 `bypass`，即跳过工具审批。
+当前版本已禁用无头模式，不能用命令行运行工作流：`aixcoding-cli workflow run` 会输出“无头模式已禁用。”并以退出码 `2` 结束。运行工作流请改用 TUI，见[在 TUI 中运行内置工作流](#1-在-tui-中运行内置工作流)。
 
-### 列举和运行工作流
+### 列举和检查工作流
 
 执行以下命令列出可用的工作流。本地工作流从命令的当前目录查找：
 
@@ -581,52 +579,6 @@ aixcoding-cli workflow list
 aixcoding-cli workflow validate .chrys/workflows/greeting.py
 ```
 
-使用列表中的工作流 ID 运行工作流。将以下命令中的 `WORKFLOW_ID` 替换为实际的 ID：
-
-```shell
-aixcoding-cli workflow run WORKFLOW_ID --input "输入文本" --trust
-```
-
-`--input` 设置起点节点收到的 `WorkflowValue.text`，省略时为空字符串。初始输入的 `data` 为 `None`，不能通过 CLI 参数直接设置；即使传入 JSON 字符串，也仍是文本，需要工作流自行解析。
-
-输入跨多行时，bash 和 zsh 可用 `$'...'` 引号，以 `\n` 表示换行；PowerShell 中改在双引号内用 `` `n ``，例如 `` --input "第一行`n第二行" ``。见[多行输入](../../reference/workflows.md#多行输入)。
-
-新建或修改工作流文件后，`--trust` 用于确认信任当前源码及运行环境，与在 TUI 中点击“信任”的作用相同。已确认的内容未变化时可以省略；具体检查范围和加载时的行为见[信任确认](../../reference/workflows.md#信任确认)。
-
-要在 TUI 中查看从命令行启动的运行，打开“工作流会话”窗口并勾选“CLI”。
-
-### 保存文本结果
-
-默认输出各输出节点的 `text`，多份结果之间以空行分隔。最终结果写入 stdout（标准输出）。工作流运行期间，进度写入 stderr（标准错误），包括各节点的状态、智能体节点的操作（工具调用及其间写下的说明），以及 `ctx.emit()` 发送的消息。例如：
-
-```text
-• Starting workflow review…
-Workflow Code review (review) · run 0b337219bb2e · session 890c8ee93562
-▸ [plan] running
-  [plan] → read   src/app.py
-  [plan]   ✓ 0.1s
-✓ [plan] completed · 4.2s
-▸ [report] running
-✓ [report] completed · 2.0s
-✓ Workflow completed · 6.5s
-```
-
-在终端中，结果里的控制字符会显示为 `�`。可以通过 `>` 将最终结果原样保存到文件，进度仍显示在终端中：
-
-```shell
-aixcoding-cli workflow run WORKFLOW_ID --input "输入文本" > result.txt
-```
-
-如只需查看警告、错误和最终结果，可添加 `-q` 或 `--quiet`。
-
-### 获取 JSON 结果
-
-添加 `--json` 后，CLI 不显示节点状态和进度消息，而是在运行结束后向 stdout 输出 JSON 格式的运行结果，包括运行状态、输出节点名称，以及各结果的 `text` 和 `data`：
-
-```shell
-aixcoding-cli workflow run WORKFLOW_ID --input "输入文本" --json
-```
-
-完整 JSON 字段和退出码见[工作流参考](../../reference/workflows.md#工作流参考)。
+两个命令的参数与输出格式见[工作流参考：命令行](../../reference/workflows.md#6-命令行)。
 
 ---

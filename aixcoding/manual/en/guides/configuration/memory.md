@@ -4,7 +4,7 @@ This guide explains how to configure memory for the main agent.
 
 ## 1. Prepare memory content
 
-**Memory is added to the system prompt when the main agent loads.** AIxCoding-CLI reads the memory files configured for the current main agent and provides their content to the agent as reference material. Memory content uses part of the model's context window and is sent to the model service with requests. Avoid including sensitive information such as secret keys or access tokens in memory.
+**Memory is sent in the conversation as system reminders.** AIxCoding-CLI reads the memory files configured for the current main agent and provides their content to the agent as reference material. Memory content uses part of the model's context window and is sent to the model service with requests; the original text is saved locally in session history. Once an edit or clear takes effect, later requests stop replaying outdated text and keep a replacement or withdrawal notice instead, though content already sent cannot be undone. The system prompt stays stable, while the turn in which memories change may reduce history cache reuse. Avoid including sensitive information such as secret keys or access tokens in memory; start a new session when you want isolation.
 
 **Sub-agents do not load memory.** Sub-agents neither inherit the main agent's loaded memory nor load memory from their own agent profiles. Agent nodes in [workflows](../running/workflows.md), however, load the memory configured in their agent profiles.
 
@@ -16,24 +16,24 @@ This guide explains how to configure memory for the main agent.
 
 1. Enter `/agents memory` in the input field to open the current agent's "Memory" tab. To configure another main agent, select it from the list on the left.
 2. Click "+ Add File" in the "Files" section.
-3. Enter a path, or use "Browse" to select a `.md` or `.txt` file. With "Workspace relative" selected, enter a relative path, such as `AGENTS.md` or `docs/context.md`; otherwise, enter an absolute path.
+3. Enter a path, or use "Browse" to select a `.md` or `.txt` file. With "Relative path" selected, enter a relative path, such as `AGENTS.md` or `docs/context.md`; otherwise, enter an absolute path.
 
     > **Note:** Relative paths are resolved against the current working directory when memory loads, rather than the directory where the agent profile was created. This lets the same agent load each working directory’s own `AGENTS.md`. Relative paths must stay inside the working directory; use an absolute path for files outside it.
 4. Click "Save", then close the agent configuration window.
 
 ## 3. Add a memory folder
 
-To load a set of reference files, click "+ Add Folder" in the "Folders" section. With "Workspace relative" selected, enter a relative path; otherwise, enter an absolute path. When finished, click "Save", then close the agent configuration window.
+To load a set of reference files, click "+ Add Folder" in the "Folders" section. With "Relative path" selected, enter a relative path; otherwise, enter an absolute path. When finished, click "Save", then close the agent configuration window.
 
 AIxCoding-CLI first loads the `.md` and `.txt` files directly in the folder, then scans subfolders one level at a time. For each configured folder, it scans at most two levels of subfolders and loads at most 100 files. If an important file may fall outside these limits, add it separately in the "Files" section.
 
 ## 4. Load and reload memory
 
-If the same file is both added individually and discovered in a folder, it is loaded only once. The combined content from all memory sources is limited to 35,000 tokens. Individually added files load first, then folders. Once a file would exceed the limit, that file and all remaining files are skipped, and AIxCoding-CLI displays a warning.
+If the same file is both added individually and discovered in a folder, it is loaded only once. The combined content from all memory sources has an estimated limit of 35,000 tokens, including Markdown headings. Individually added files load first, then folders. Once a file would exceed the limit, that file and all remaining files are skipped, and AIxCoding-CLI displays a warning.
 
 After switching working directories or changing the current agent profile, AIxCoding-CLI reloads memory using the new paths.
 
-After editing a memory file on disk, run `/reload` while the session is idle. The next request includes the updated text.
+After editing memory files on disk, run `/reload` while the session is idle. Changes take effect as a complete set, and removing all memory sources clears it. If compaction removes active memory from context, AIxCoding-CLI resends it in the current or next request that includes a user message.
 
 ## 5. Verify that memory is loaded
 

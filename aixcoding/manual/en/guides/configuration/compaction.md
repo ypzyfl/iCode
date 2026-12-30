@@ -26,7 +26,7 @@ These three steps serve different purposes: trimming older tool calls and result
 
 In the TUI, you can observe the following changes:
 
-- "Compacting conversation..." appears during compaction.
+- "Compacting conversation..." appears while compaction runs. During streaming, it shows estimated generated tokens, adding speed once enough data is available.
 - After compaction, compacted turns appear in gray in the sidebar's **Chat** tab. At the corresponding position in the conversation, click the one-line "Compressed" marker or use `/fold` to view the compaction summary. Clicking to open it keeps your reading position when the marker and the start of the summary are already in view; otherwise, the view scrolls to show them.
 - If Last Words were generated, you can expand the completed compaction card to view them.
 
@@ -38,7 +38,7 @@ Compaction reduces context usage, but summaries cannot guarantee that every orig
 
 1. Enter `/agents compaction` in the input field to open the current agent's "Compaction" tab. To edit another agent, select it from the list on the left.
 2. Adjust "Last Words Max Output Tokens" as needed, entering an integer within the range allowed by the interface. The actual generation limit will not exceed the current model profile's maximum output tokens.
-3. To emphasize certain types of information in Last Words, fill in "Last Words Supplement (Optional emphasis)".
+3. To emphasize certain types of information in Last Words, fill in "Last Words Supplement (Optional emphasis)". This field is read-only on built-in agents—clone the agent first to customize it.
 4. Click "Save". The new settings take effect the next time this agent needs compaction.
 
 "Last Words Supplement (Optional emphasis)" specifies the information that Last Words should prioritize. For example, if you often use this agent to troubleshoot issues, you could enter:
