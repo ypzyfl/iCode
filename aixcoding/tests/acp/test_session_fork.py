@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,7 +33,7 @@ from chrys.foundation.events.types import (
 )
 from chrys.foundation.models.session_surface import SessionSurface
 from chrys.foundation.models.workflow_session import WorkflowIdentity, WorkspaceSnapshot
-from chrys.foundation.util.session_ids import session_short_id
+from chrys.foundation.util.session_ids import SESSION_SHORT_ID_LEN, session_short_id
 from chrys.kernel import Message
 from chrys.service.approval.policy import ApprovalMode
 from chrys.service.state.store import JsonFileStateStore, WorkflowSessionState
@@ -133,6 +135,7 @@ class _FakeManager:
         self._sessions: dict[str, _FakeManagedSession] = {}
         self._delete_claims: set[str] = set()
         self._saved_session_locks: dict[str, asyncio.Lock] = {}
+        self.mutating_sessions: list[str] = []
         self.closed_sessions: list[str] = []
         self.pause_failed_sub_agents = False
 
@@ -143,6 +146,58 @@ class _FakeManager:
     def _saved_session_lock(self, session_id: str) -> asyncio.Lock:
         key = session_short_id(session_id.strip()).lower()
         return self._saved_session_locks.setdefault(key, asyncio.Lock())
+
+    @contextlib.asynccontextmanager
+    async def _mutating_session(self, session: _FakeManagedSession) -> AsyncGenerator[None]:
+        async with session.mutation_lock:
+            if self._sessions.get(session.session_id) is not session or session.closing:
+                raise AcpSessionError(f"ACP session is not active: {session.session_id}")
+            self.mutating_sessions.append(session.session_id)
+            yield
+
+    def _resolve_active_session(self, session_id: str) -> _FakeManagedSession | None:
+        raw = (session_id or "").strip()
+        if not raw:
+            raise AcpSessionError("session_id is required.")
+        direct = self._sessions.get(raw)
+        if direct is not None:
+            if direct.closing:
+                raise AcpSessionError(f"ACP session is closing: {direct.session_id}")
+            return direct
+        normalized = raw.replace("-", "").lower()
+        if len(normalized) <= SESSION_SHORT_ID_LEN:
+            matches = [s for s in self._sessions.values() if session_short_id(s.session_id).lower() == normalized]
+        else:
+            matches = [
+                s
+                for s in self._sessions.values()
+                if s.session_id == raw or s.session_id.replace("-", "").lower() == normalized
+            ]
+        if len(matches) == 1:
+            if matches[0].closing:
+                raise AcpSessionError(f"ACP session is closing: {matches[0].session_id}")
+            return matches[0]
+        if len(matches) > 1:
+            raise AcpSessionError(f"Session id '{raw}' is ambiguous.")
+        return None
+
+    async def _resolve_session_meta(self, session_id: str) -> tuple[str, Any]:
+        raw = (session_id or "").strip()
+        if not raw:
+            raise AcpSessionError("session_id is required.")
+        sessions = await self._state_store.list_sessions(kind="chat")
+        normalized = raw.replace("-", "").lower()
+        if len(normalized) <= SESSION_SHORT_ID_LEN:
+            matches = [m for m in sessions if session_short_id(m.session_id).lower() == normalized]
+        else:
+            matches = [
+                m for m in sessions if m.session_id == raw or m.session_id.replace("-", "").lower() == normalized
+            ]
+        if len(matches) == 1:
+            return matches[0].session_id, matches[0]
+        if len(matches) > 1:
+            raise AcpSessionError(f"Session id '{raw}' is ambiguous.")
+        raise AcpSessionError(f"Session not found: {raw}")
 
     async def register_active(
         self,
@@ -331,6 +386,7 @@ async def test_fork_active_session_succeeds_and_activates_copy(tmp_path: Path) -
     assert response.field_meta == {"chrys": {"parentSessionId": parent_id}}
     assert response.modes is not None
     assert response.models is not None
+    assert manager.mutating_sessions == [parent_id]
     assert manager.get(parent_id).session_id == parent_id
     assert manager.get(response.session_id).session_id == response.session_id
     forked_state = await store.load_session(response.session_id)
@@ -360,7 +416,7 @@ async def test_fork_inactive_session_succeeds_and_writes_prelude(
     await _seed_chat_session(store, parent_id, workspace)
     server, manager, _client = _build_server(store)
 
-    response = await server.fork_session(cwd=str(workspace), session_id="33333333")
+    response = await server.fork_session(cwd=str(workspace), session_id="333333333333")
 
     assert response.session_id != parent_id
     assert response.field_meta == {"chrys": {"parentSessionId": parent_id}}

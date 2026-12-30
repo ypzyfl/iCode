@@ -117,3 +117,21 @@ check_docs: scanned 52 ADR(s), 75 design(s), 74 self-review(s) under aixcoding/d
 check_docs: OK
 gen_customizations: check OK — 231 registration row(s) / 327 marker(s) across 38 design(s), 31 retired id(s), 0 warning(s)
 ```
+
+## 2026-12-30 PR #206 Peer Review（review-6553835515）修复后复测
+
+处置项：blocker-1（改用 `manager._mutating_session`）、blocker-2（`desktop-integration-guide.md §2.4` 补充 `_reuse_active_session` 复用限制）、F1/F6（复用 `_resolve_active_session` 与 `_resolve_session_meta` 对齐上游 12 字符短 ID 语义且零额外 workflow 列表扫描）、F2（修正 `design.md` 预约栅栏措辞）、F3（检查 `record_fork` 返回值并记 detail 日志）、F4（`test-plan.md` 措辞与测试形态对齐）。
+
+命令与结果摘要：
+```text
+pytest aixcoding/tests/acp/ tests/app/acp/test_server_capabilities.py tests/architecture/test_layering.py -q
+  → 265 passed in 9.63s
+ruff check --no-fix & ruff format --check
+  → All checks passed! / 3 files already formatted
+ty check --error-on-warning (linux / darwin / win32)
+  → All checks passed! (x3)
+check_docs.py --closure
+  → check_docs: OK
+gen_customizations.py --strict
+  → check OK — 231 registration row(s) / 327 marker(s) across 38 design(s), 31 retired id(s), 0 warning(s)
+```

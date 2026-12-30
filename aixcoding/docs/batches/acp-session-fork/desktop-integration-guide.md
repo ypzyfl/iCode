@@ -92,7 +92,8 @@
 - **激活通知**：在返回 `ForkSessionResponse` 前，服务端会为新会话推送与 `session/new` 一致的初始状态通知：`chrys/runtime_update`、`session/update(plan)`、`session/update(available_commands_update)` 以及配置警告（如有）。
 - **不提前重放历史**：`session/fork` **不会**在返回 `ForkSessionResponse` 前推送 `user_message_chunk` / `agent_message_chunk` 历史重放块（避免客户端在收到新 `sessionId` 前丢失通知）。
 - **桌面端拿到 `newSessionId` 后的推荐做法**（三选一）：
-  1. **标准 ACP 重放（推荐）**：立即调用 `session/load({ sessionId: newSessionId, cwd })` —— 服务端检测到该会话已激活，**不会重启引擎**，直接复用现有会话并完整重放历史消息、工具卡片与 `turnId`/`turnNumber`。
+  1. **标准 ACP 重放（推荐）**：调用 `session/load({ sessionId: newSessionId, cwd })` —— 服务端检测到该会话已激活，**不会重启引擎**，直接复用现有会话并完整重放历史消息、工具卡片与 `turnId`/`turnNumber`。
+     - **复用限制（重要）**：复用已激活会话时**必须省略 `mcpServers` 与 `additionalDirectories`**（上游 `_reuse_active_session` 在收到非空 `mcpServers` 或与当前会话不匹配的 `additionalDirectories` 时会直接返回 `-32602` 拒绝，要求先 `session/close`）。若 `session/fork` 时携带了自定义 `mcpServers` 或 `additionalDirectories` 且不需要关闭重建，调用 `session/load` 时请仅传 `{ sessionId: newSessionId, cwd }`，或改用做法 2 / 做法 3。
   2. **结构化拉取**：调用扩展方法 `ext_method("session/history", { sessionId: newSessionId, cwd })`（线上 method 为 `"_session/history"`）获取完整 `turns[]` 与 `messages[]`（继承自父会话的 turn 会带 `inheritedFrom` 字段）。
   3. **UI 直接克隆**：若桌面端刚从当前打开的父会话触发复制，可直接克隆父会话消息列表展示并直接对 `newSessionId` 发送 `session/prompt`。
 

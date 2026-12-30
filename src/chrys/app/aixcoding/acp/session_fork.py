@@ -5,9 +5,10 @@
 Exposes Chrys's existing session-fork capability over the standard ACP
 ``session/fork`` request (``ForkSessionRequest`` / ``ForkSessionResponse``).
 Supports both active sessions (reusing upstream ``SessionFork`` /
-``on_session_fork`` under turn-admission fencing) and inactive saved sessions
-(via public ``StateStore.fork_session`` + ``record_fork``), then activates the
-forked session through ``AcpSessionManager.load_session``.
+``on_session_fork`` under ``_mutating_session`` + turn-admission fencing) and
+inactive saved sessions (via ``AcpSessionManager._resolve_session_meta``,
+``StateStore.fork_session`` and ``record_fork``), then activates the forked
+session through ``AcpSessionManager.load_session``.
 
 Design: aixcoding/docs/batches/acp-session-fork/design.md
 """
@@ -113,62 +114,20 @@ def _cwd_matches(expected_cwd: str, requested_cwd: str) -> bool:
     return same_directory(resolved_expected, requested_cwd)
 
 
-async def _resolve_saved_meta(state_store: StateStore, selector: str) -> SessionMeta:
-    """Resolve *selector* (canonical id or unique short prefix) from persisted sessions."""
+async def _resolve_saved_meta(manager: AcpSessionManager, selector: str) -> SessionMeta:
+    """Resolve *selector* using ``AcpSessionManager._resolve_session_meta`` parity.
+
+    Checks ``load_session_meta`` first so a direct workflow session id yields
+    the explicit Chat-only error without scanning ``list_sessions(kind="workflow")``.
+    """
     needle = selector.strip()
     if not needle:
         raise AcpSessionError("sessionId is required.")
-    direct = await state_store.load_session_meta(needle)
+    direct = await manager.state_store.load_session_meta(needle)
     if direct is not None and same_session_id(direct.session_id, needle):
         return direct
-    sessions = [
-        *(await state_store.list_sessions(kind="chat")),
-        *(await state_store.list_sessions(kind="workflow")),
-    ]
-    exact = [meta for meta in sessions if meta.session_id == needle]
-    if exact:
-        return exact[0]
-    lower = needle.casefold()
-    prefix_matches = [
-        meta
-        for meta in sessions
-        if same_session_id(meta.session_id, needle)
-        or (len(lower) >= 8 and meta.session_id.casefold().startswith(lower))
-        or session_short_id(meta.session_id).casefold() == lower
-    ]
-    if len(prefix_matches) == 1:
-        return prefix_matches[0]
-    if len(prefix_matches) > 1:
-        raise AcpSessionError(f"Ambiguous session id: {selector}")
-    raise AcpSessionError(f"Session not found: {selector}")
-
-
-def _lookup_managed_session(manager: AcpSessionManager, selector: str) -> ManagedSession | None:
-    """Find an active or closing managed session by canonical id or short id."""
-    needle = selector.strip()
-    sessions = manager._sessions
-    direct = sessions.get(needle)
-    if direct is not None:
-        return direct
-    matches = [
-        session
-        for session in sessions.values()
-        if same_session_id(session.session_id, needle)
-        or session_short_id(session.session_id).casefold() == needle.casefold()
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    if len(matches) > 1:
-        raise AcpSessionError(f"Ambiguous session id: {selector}")
-    return None
-
-
-def _assert_not_closing_or_deleting(manager: AcpSessionManager, session_id: str) -> None:
-    managed = _lookup_managed_session(manager, session_id)
-    if managed is not None and managed.closing:
-        raise AcpSessionError(f"ACP session is closing: {managed.session_id}")
-    if session_id in manager._delete_claims:
-        raise AcpSessionError(f"ACP session is closing: {session_id}")
+    _canonical_id, meta = await manager._resolve_session_meta(needle)
+    return meta
 
 
 async def _fork_active_session(
@@ -176,10 +135,8 @@ async def _fork_active_session(
     session: ManagedSession,
     resolved_cwd: str,
 ) -> tuple[str, str]:
-    """Fork an active session through upstream ``SessionFork`` under turn fencing."""
-    async with session.mutation_lock:
-        if manager._sessions.get(session.session_id) is not session or session.closing:
-            raise AcpSessionError(f"ACP session is closing: {session.session_id}")
+    """Fork an active session through upstream ``SessionFork`` under ``_mutating_session``."""
+    async with manager._mutating_session(session):
         workspace = session.host.engine.workspace
         active_cwd = workspace.primary_cwd if workspace is not None and workspace.primary_cwd else session.cwd
         if not _cwd_matches(active_cwd, resolved_cwd):
@@ -260,7 +217,7 @@ async def _fork_inactive_session(
         raise AcpSessionError(str(exc)) from exc
 
     try:
-        await record_fork(
+        prelude_written = await record_fork(
             fork_session_id=new_session_id,
             fork_session_dir=state_store.session_dir(new_session_id),
             fork_write_lock_path=None,
@@ -268,6 +225,12 @@ async def _fork_inactive_session(
             forked_at_sequence=0,
             session_start_info=None,
         )
+        if not prelude_written:
+            _detail_log.log(
+                DETAIL_LEVEL,
+                "Trajectory fork prelude was not written for inactive session %s",
+                new_session_id,
+            )
     except Exception:
         _detail_log.log(
             DETAIL_LEVEL,
@@ -315,30 +278,27 @@ async def handle_fork_session(
         if not selector:
             raise AcpSessionError("sessionId is required.")
 
-        managed = _lookup_managed_session(manager, selector)
-        if managed is not None:
-            if managed.closing:
-                raise AcpSessionError(f"ACP session is closing: {managed.session_id}")
-            parent_session_id, new_session_id = await _fork_active_session(manager, managed, resolved_cwd)
+        active = manager._resolve_active_session(selector)
+        if active is not None:
+            parent_session_id, new_session_id = await _fork_active_session(manager, active, resolved_cwd)
         else:
             async with contextlib.AsyncExitStack() as locks:
                 await locks.enter_async_context(manager._saved_session_lock(selector))
-                managed = _lookup_managed_session(manager, selector)
-                if managed is not None:
-                    if managed.closing:
-                        raise AcpSessionError(f"ACP session is closing: {managed.session_id}")
-                    parent_session_id, new_session_id = await _fork_active_session(manager, managed, resolved_cwd)
+                active = manager._resolve_active_session(selector)
+                if active is not None:
+                    parent_session_id, new_session_id = await _fork_active_session(manager, active, resolved_cwd)
                 else:
-                    meta = await _resolve_saved_meta(manager.state_store, selector)
+                    meta = await _resolve_saved_meta(manager, selector)
                     if session_short_id(meta.session_id).lower() != session_short_id(selector).lower():
                         await locks.enter_async_context(manager._saved_session_lock(meta.session_id))
-                    _assert_not_closing_or_deleting(manager, meta.session_id)
-                    active_canonical = manager._sessions.get(meta.session_id)
+                    active_canonical = manager._resolve_active_session(meta.session_id)
                     if active_canonical is not None:
                         parent_session_id, new_session_id = await _fork_active_session(
                             manager, active_canonical, resolved_cwd
                         )
                     else:
+                        if meta.session_id in manager._delete_claims:
+                            raise AcpSessionError(f"ACP session is closing: {meta.session_id}")
                         parent_session_id, new_session_id = await _fork_inactive_session(
                             manager.state_store, meta, resolved_cwd
                         )

@@ -43,8 +43,8 @@ Desktop Client ── JSON-RPC "session/fork" (sessionId, cwd, additionalDirecto
    - `session/fork` 激活新会话后，与 `new_session` 对齐：挂载标题/取消监听，推送 `warnings`、`chrys/runtime_update`、`plan` 与 `available_commands_update`，随后返回 `ForkSessionResponse`（含新 `sessionId`）。
    - 不在 `ForkSessionResponse` 返回之前向客户端推送大量 `replay_session_history` 块（客户端此时尚未收到新 `sessionId`）。客户端收到新 `sessionId` 后可按需：① 直接复用 UI 已有父会话消息并立即 `session/prompt`；② 调 `session/history` 拉取结构化历史；③ 调 `session/load`（复用已激活会话、零重启开销并触发完整标准 ACP 历史重放）。
 3. **活跃与非活跃会话双路径**：
-   - **活跃会话**：加 `mutation_lock` + `reserve_turn()` + `prompt_lock`（与 `rollback` 同构），校验 `cwd` 后通过 `EventBus` 发布 `SessionFork`，100% 复用上游 `on_session_fork`（等待 agent load 空闲、落盘保存、空会话检查、`fork_session`、trajectory prelude、workspace 归属）。
-   - **非活跃会话**：通过公开 `StateStore` API（`list_sessions(kind="chat")`、`load_session`、`fork_session`）与 `service/trajectory/fork.py::record_fork` 完成复制；先完成 cwd 与非空校验再写盘，避免产生孤立副本。
+   - **活跃会话**：通过 `manager._mutating_session(session)`（复刻上游 `audit_runtime` 兜底）+ `reserve_turn()` + `prompt_lock` 串行化（`reserve_turn()` 在 `prompt_lock` 全程持有，复制期间并发 `session/prompt` 直接返回 `-32602` 拒绝而非排队），校验 `cwd` 后通过 `EventBus` 发布 `SessionFork`，100% 复用上游 `on_session_fork`（等待 agent load 空闲、落盘保存、空会话检查、`fork_session`、trajectory prelude、workspace 归属）。
+   - **非活跃会话**：复用 `manager._resolve_active_session`（含 `_reject_closing`）与 `manager._resolve_session_meta`（精确规范 ID 或 12 字符短 ID；并先查 `state_store.load_session_meta` 使直接传入 Workflow 会话 ID 时返回明确的 Chat-only 报错而无需额外扫描 `list_sessions(kind="workflow")`），经 `StateStore.fork_session` 与 `service/trajectory/fork.py::record_fork`（检查返回 `bool` 并对 `False` 记 detail 日志）完成复制；先完成 `cwd` / `additionalDirectories` / `mcpServers` 与非空校验再写盘，避免产生孤立副本。
 4. **失败清理原子性**：若 `load_session` 激活新会话之后、响应返回之前的任何步骤失败（或任务取消），立即 `await manager.close(session.session_id, expected=session)`，防止泄漏无人引用的活跃会话。
 
 ## 备选方案对比

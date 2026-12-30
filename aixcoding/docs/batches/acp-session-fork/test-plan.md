@@ -7,7 +7,7 @@
 - 测试落点：`aixcoding/tests/acp/test_session_fork.py`（定制测试独立目录，不修改上游 `tests/`）。
 - 测试层级：
   1. **能力声明与协议路由测试**：验证 `initialize` 返回 `sessionCapabilities.fork`，以及通过真实 ACP SDK `build_agent_router(..., use_unstable_protocol=True)` 路由 `session/fork` 到 `ChrysAcpServer.fork_session`。
-  2. **行为锚定集成测试（禁 mock 锚点本身）**：使用真实 `JsonFileStateStore`、真实 `AcpSessionManager`、真实 `ChrysAcpServer` 与真实 `SessionFork` / `on_session_fork` / `load_session` 链路（仅 stub 客户端连接与模型/运行时最小依赖），验证活跃会话复制、非活跃会话复制、副本可继续 `session/load` / `session/history`、trajectory prelude 写入与 workspace 归属继承。
+  2. **行为锚定集成测试**：使用真实 `JsonFileStateStore`、真实 `WorkspaceRegistry`、真实 `ChrysAcpServer`、真实 `EventBus`、真实 `record_fork` 与真实 `AcpSessionManager`（锁与删除/关闭守卫锚定）；活跃会话引擎与 `load_session` 激活链路在轻量单测中使用同契约 manager/handler 替身覆盖协议与边界，完整引擎端到端由上游 CI 与桌面端联调覆盖。
   3. **异常与边界路径测试**：验证运行中回合、空会话、Workflow 会话、不存在会话、跨 cwd 会话、非法相对路径 cwd、以及激活后推送失败时的会话清理回滚。
 
 ## 覆盖矩阵
