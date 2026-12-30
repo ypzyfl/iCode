@@ -186,7 +186,7 @@ def _workflow(name="cd.yml"):
     return yaml.load((REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
-def test_only_main_cd_requests_large_macos_for_shared_ci():
+def test_cd_workflows_request_large_macos_for_shared_ci():
     shared = _workflow("ci.yml")
     assert "pull_request" in shared["on"]
     option = shared["on"]["workflow_call"]["inputs"]["use_large_macos"]
@@ -194,13 +194,16 @@ def test_only_main_cd_requests_large_macos_for_shared_ci():
     assert option["default"] == "false"
     assert option.get("required", "false") == "false"
 
-    cd = _workflow()
-    assert "use_large_macos" not in cd["on"]["workflow_dispatch"]["inputs"]
-    assert cd["jobs"]["ci"]["with"]["use_large_macos"] == "true"
-    for name in ("aixcoding-upstream-ci.yml", "aixcoding-otel-business-telemetry-cd.yml"):
-        caller = _workflow(name)["jobs"]["ci"]
+    for name in ("cd.yml", "aixcoding-otel-business-telemetry-cd.yml"):
+        workflow = _workflow(name)
+        assert "use_large_macos" not in workflow["on"]["workflow_dispatch"]["inputs"]
+        caller = workflow["jobs"]["ci"]
         assert caller["uses"] == "./.github/workflows/ci.yml"
-        assert "use_large_macos" not in caller.get("with", {})
+        assert caller["with"]["use_large_macos"] == "true"
+
+    upstream_bridge = _workflow("aixcoding-upstream-ci.yml")["jobs"]["ci"]
+    assert upstream_bridge["uses"] == "./.github/workflows/ci.yml"
+    assert "use_large_macos" not in upstream_bridge.get("with", {})
 
     jobs = shared["jobs"]
     for job, labels in (("test_macos", {"macos/1/tui", "macos/2/tui"}), ("test_macos_core", {"macos/core"})):

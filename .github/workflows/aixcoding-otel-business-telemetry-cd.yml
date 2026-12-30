@@ -1,33 +1,54 @@
 name: AIxCoding OTel business telemetry CD
-run-name: "OTel business telemetry CD — ${{ inputs.ref || 'main_aixcoding_cli' }} (${{ inputs.platform || 'all' }})"
+run-name: "OTel business telemetry CD — ${{ inputs.ref || github.ref_name }} (${{ inputs.platform || 'all' }}, ${{ inputs.release_mode || 'test' }}${{ inputs.skip_ci == true && ', skip-ci' || '' }})"
 
 # Manually dispatched variant derived from cd.yml; original release dispatch stays unchanged.
-# This workflow collects validation resource packages without publishing PyPI or a release.
+# Supports test validation resource packages as well as opt-in GitHub Release publishing.
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Branch or commit to build (default: main_aixcoding_cli)'
+        description: 'Branch or commit to build (default: selected ref)'
         type: string
-        default: main_aixcoding_cli
+        default: ''
+      release_mode:
+        description: 'Test build, update an existing release, or create a new release'
+        type: choice
+        default: test
+        options:
+          - test
+          - update-release
+          - create-release
       platform:
-        description: 'Platform to build'
+        description: '构建目标平台或单个安装包（默认：all）'
         type: choice
         default: all
         options:
           - all
-          - windows
-          - macos
           - linux
-      adapter_ref:
-        description: 'Immutable telemetry adapter commit (40-character SHA)'
+          - macos
+          - windows
+          - linux-x86_64
+          - linux-aarch64
+          - macos-aarch64
+          - macos-x86_64
+          - windows-x86_64
+          - windows-aarch64
+      adapter_release:
+        description: '埋点伴随包 Release 标签（如 v1.0.0rc2）'
         type: string
         required: true
-        default: 'ebe9895ff8573d9ef74b8923ef511cbbf33e60e7'
+        default: 'v1.0.0rc2'
+      # AIxCoding skip-ci: macOS runners on the Free plan can queue for over a
+      # day. Rerun the same SHA with CI skipped once an earlier run passed the
+      # Linux and Windows shards; the release build itself is unchanged.
+      skip_ci:
+        description: 'Skip the CI stage (use only after an earlier run of the same commit passed CI)'
+        type: boolean
+        default: false
 
 concurrency:
-  group: otel-business-telemetry-cd-${{ inputs.ref || github.ref }}-${{ github.workflow }}
-  cancel-in-progress: true
+  group: otel-business-telemetry-cd-${{ inputs.ref || github.ref }}-${{ github.workflow }}-${{ inputs.release_mode || 'test' }}-${{ inputs.platform || 'all' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -45,83 +66,158 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
+      ref: ${{ steps.resolve.outputs.ref }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      mode: ${{ steps.resolve.outputs.mode }}
     steps:
+      - id: resolve
+        env:
+          RELEASE_MODE: ${{ inputs.release_mode || 'test' }}
+          BUILD_REF: ${{ inputs.ref }}
+          BUILD_PLATFORM: ${{ inputs.platform || 'all' }}
+        shell: bash
+        run: |
+          tag=""
+          case "$RELEASE_MODE" in
+          update-release|create-release)
+            version_branch='^main_aixcoding_cli_([0-9]+\.[0-9]+\.[0-9]+)(_final)?$'
+            if [[ "$GITHUB_REPOSITORY" != "ypzyfl/iCode" || "$GITHUB_REF_TYPE" != "branch" ||
+                  "${BUILD_REF:-$GITHUB_REF_NAME}" != "$GITHUB_REF_NAME" ||
+                  ! "$GITHUB_REF_NAME" =~ $version_branch ]]; then
+              echo "::error::Select an AIxCoding version branch and leave ref blank or use the same branch name."
+              exit 1
+            fi
+            if [[ "$BUILD_PLATFORM" != all ]]; then
+              echo "::error::Release builds require all platforms."
+              exit 1
+            fi
+            tag="v${BASH_REMATCH[1]}"
+            BUILD_REF="$GITHUB_SHA"
+            ;;
+          test)
+            BUILD_REF="${BUILD_REF:-$GITHUB_SHA}"
+            ;;
+          *) echo "::error::Unknown release mode."; exit 1 ;;
+          esac
+          if [[ "$BUILD_REF" == *$'\n'* || "$BUILD_REF" == *$'\r'* ]]; then
+            echo "::error::The build ref must be a single line."
+            exit 1
+          fi
+          printf 'ref=%s\nmode=%s\ntag=%s\n' "$BUILD_REF" "$RELEASE_MODE" "$tag" >> "$GITHUB_OUTPUT"
+      - name: Check release destination
+        if: inputs.release_mode == 'update-release' || inputs.release_mode == 'create-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        shell: bash
+        run: &check-release-destination |
+          response=$(mktemp)
+          trap 'rm -f "$response"' EXIT
+          api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}"
+          release_status=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -o "$response" \
+            -w '%{http_code}' "$api/releases/tags/$TAG")
+          case "$RELEASE_MODE:$release_status" in
+          update-release:200)
+            jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false and .immutable == false' "$response" >/dev/null || {
+              echo "::error::$TAG must be an existing, published, mutable release."
+              exit 1
+            }
+            ;;
+          create-release:404)
+            tag_status=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -o "$response" \
+              -w '%{http_code}' "$api/git/ref/tags/$TAG")
+            if [[ "$tag_status" != 404 ]]; then
+              echo "::error::Cannot create $TAG. Expected a missing tag, got HTTP $tag_status."
+              exit 1
+            fi
+            existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+              --jq ".[] | select(.tag_name == \"$TAG\") | .id")
+            if [[ -n "$existing" ]]; then
+              echo "::error::A release already uses $TAG."
+              exit 1
+            fi
+            ;;
+          *) echo "::error::Cannot $RELEASE_MODE for $TAG. Release lookup returned HTTP $release_status."; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ steps.resolve.outputs.ref }}
           persist-credentials: false
       - id: commit
         shell: bash
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  # The companion is a private build input. Native builds remain in this repository.
+  # The companion is a versioned private release input. Native builds remain here.
   telemetry-wheel:
-    name: Build pinned telemetry companion
+    name: Fetch and verify pinned telemetry release
     runs-on: ubuntu-latest
     steps:
-      - name: Validate private input and immutable revision
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.13.17"
+          enable-cache: true
+      - name: Validate private release inputs
         shell: bash
         env:
           ADAPTER_TOKEN: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
-          ADAPTER_REF: ${{ inputs.adapter_ref }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
         run: |
           if [ -z "$ADAPTER_TOKEN" ]; then
-            echo "::error::Configure TELEMETRY_ADAPTER_READ_TOKEN with Contents:read on MEDADA/aixcoding-telemetry-adapter. This repository's GITHUB_TOKEN cannot read that private repository."
+            echo "::error::Configure TELEMETRY_ADAPTER_READ_TOKEN with Contents:read on MEDADA/aixcoding-telemetry-adapter."
             exit 1
           fi
-          if [[ ! "$ADAPTER_REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::adapter_ref must be an immutable 40-character commit SHA"
+          if [[ ! "$ADAPTER_RELEASE" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
+            echo "::error::Select a versioned adapter release (e.g. v1.0.0rc2)."
             exit 1
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: MEDADA/aixcoding-telemetry-adapter
-          ref: ${{ inputs.adapter_ref }}
-          token: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
-          persist-credentials: false
-          path: telemetry-source
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: "0.13.7"
-          enable-cache: true
-      - name: Build wheel and preparation tools only
+      - name: Download and verify release manifest
         shell: bash
         env:
-          ADAPTER_REF: ${{ inputs.adapter_ref }}
+          GH_TOKEN: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
         run: |
-          uv run --no-project --python 3.14.10 python telemetry-source/build_wheel.py
-          mkdir telemetry-dist
-          cp telemetry-source/dist/*.whl telemetry-dist/
-          cp telemetry-source/tools/prepare_distribution.py telemetry-source/tools/build_embedded_binary.py telemetry-source/tools/smoke_embedded_binary.py telemetry-dist/
-          uv run --no-project --python 3.14.10 python - <<'PYCODE'
-          import hashlib, json, os
-          from pathlib import Path
-          root = Path('telemetry-dist')
-          wheels = list(root.glob('*.whl'))
-          if len(wheels) != 1:
-              raise SystemExit('Expected exactly one companion wheel')
-          files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()}
-          (root / 'SHA256SUMS.txt').write_text(''.join(f'{digest}  {name}\n' for name, digest in sorted(files.items())), encoding='utf-8')
-          (root / 'provenance.json').write_text(json.dumps({'repository': 'MEDADA/aixcoding-telemetry-adapter', 'commit': os.environ['ADAPTER_REF'], 'files': files}, indent=2) + '\n', encoding='utf-8')
-          PYCODE
+          gh release download "$ADAPTER_RELEASE" --repo MEDADA/aixcoding-telemetry-adapter \
+            --pattern release-manifest.json --dir telemetry-dist
+          uv run --no-project --python 3.14.10 python aixcoding/tools/prepare_telemetry_release.py \
+            --directory telemetry-dist --tag "$ADAPTER_RELEASE" --manifest-only
+      - name: Download verified assets and unpack integration tools
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TELEMETRY_ADAPTER_READ_TOKEN }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
+        run: |
+          gh release download "$ADAPTER_RELEASE" --repo MEDADA/aixcoding-telemetry-adapter \
+            --pattern 'aixcoding*' --pattern verification.json --pattern SHA256SUMS.txt --dir telemetry-dist
+          uv run --no-project --python 3.14.10 python aixcoding/tools/prepare_telemetry_release.py \
+            --directory telemetry-dist --tag "$ADAPTER_RELEASE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: telemetry-wheel
           path: telemetry-dist/
           if-no-files-found: error
-          retention-days: 1
+          # Preserve validated inputs across queued builds and later failed-job reruns.
+          retention-days: 14
 
   # ── Run CI checks first ─────────────────────────────────────────────
+  # AIxCoding skip-ci: the ci job is skipped on request; downstream jobs
+  # explicitly accept that result so the build chain is not skipped with it.
   ci:
+    if: ${{ inputs.skip_ci != true }}
     needs: [telemetry-wheel, resolve-source]
     uses: ./.github/workflows/ci.yml
     with:
       build_ref: ${{ needs.resolve-source.outputs.sha }}
+      use_large_macos: true
 
   # ── Build Python wheel ──────────────────────────────────────────────
   build-wheel:
     name: Build wheel
-    needs: [ci, resolve-source]
+    needs: [telemetry-wheel, ci, resolve-source]
+    if: ${{ !cancelled() && needs.telemetry-wheel.result == 'success' && needs.resolve-source.result == 'success' && (needs.ci.result == 'success' || (inputs.skip_ci == true && needs.ci.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,7 +225,7 @@ jobs:
           ref: ${{ needs.resolve-source.outputs.sha }}
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
-          version: "0.13.7"
+          version: "0.13.17"
           enable-cache: true
           prune-cache: true
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -140,11 +236,10 @@ jobs:
         run: ./scripts/fetch_rg.sh --all
       - run: uv build --wheel
       - name: Check the release tag names the wheel's version
-        # Preserve the source CD tag/version consistency guard. This variant
-        # builds validation artifacts without publishing them to PyPI or a release.
-        if: startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.ref, 'v')
+        id: release-version
+        if: needs.resolve-source.outputs.tag != '' || startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.ref, 'v')
         env:
-          TAG: ${{ inputs.ref || github.ref_name }}
+          TAG: ${{ needs.resolve-source.outputs.tag || inputs.ref || github.ref_name }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/* && "$TAG" != "$GITHUB_REF_NAME" ]]; then
             echo "::error::this run is on the tag ${GITHUB_REF_NAME} but builds ${TAG}"
@@ -164,35 +259,56 @@ jobs:
           name: wheel
           path: dist/*.whl
 
-  # ── Compute build matrix (filter by platform input) ─────────────────
+  # ── Compute build matrix (filter by platform choice) ────────────────
+  # AIxCoding skip-ci: state the accepted upstream result; the implicit
+  # success() would still see the skipped ci and skip this job.
   compute-matrix:
     name: Compute build matrix
     runs-on: ubuntu-latest
     needs: build-wheel
+    if: ${{ !cancelled() && needs.build-wheel.result == 'success' }}
     outputs:
       matrix: ${{ steps.filter.outputs.matrix }}
+      expected_count: ${{ steps.filter.outputs.expected_count }}
     steps:
       - id: filter
         shell: bash
+        env:
+          TARGET_SELECTION: ${{ inputs.platform || 'all' }}
         run: |
-          platform="${{ inputs.platform || 'all' }}"
           # The macOS x86_64 leg runs on a native Intel runner rather than
           # cross-compiling from arm64: the offline flavor has to pip-install
           # (and occasionally compile) x86_64 wheels for the bundled interpreter.
           # Windows on Arm builds natively on windows-11-arm for the same reason.
           # Inherited CD release command naming
+          # AIxCoding macOS release runners: use native larger runners (aixcoding/docs/batches/macos-release-runners/design.md)
           all_targets='[
-            {"target":"x86_64-unknown-linux-musl","os":"ubuntu-latest","artifact":"aixcoding-cli-linux-x86_64","platform":"linux"},
-            {"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm","artifact":"aixcoding-cli-linux-aarch64","platform":"linux","glibc_floor":"2.18"},
-            {"target":"aarch64-apple-darwin","os":"macos-latest","artifact":"aixcoding-cli-macos-aarch64","platform":"macos"},
-            {"target":"x86_64-apple-darwin","os":"macos-15-intel","artifact":"aixcoding-cli-macos-x86_64","platform":"macos"},
-            {"target":"x86_64-pc-windows-msvc","os":"windows-latest","artifact":"aixcoding-cli-windows-x86_64.exe","platform":"windows"},
-            {"target":"aarch64-pc-windows-msvc","os":"windows-11-arm","artifact":"aixcoding-cli-windows-aarch64.exe","platform":"windows"}
+            {"key":"linux-x86_64","target":"x86_64-unknown-linux-musl","os":"ubuntu-latest","artifact":"aixcoding-cli-linux-x86_64","platform":"linux"},
+            {"key":"linux-aarch64","target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm","artifact":"aixcoding-cli-linux-aarch64","platform":"linux","glibc_floor":"2.18"},
+            {"key":"macos-aarch64","target":"aarch64-apple-darwin","os":"macos-15-xlarge","artifact":"aixcoding-cli-macos-aarch64","platform":"macos"},
+            {"key":"macos-x86_64","target":"x86_64-apple-darwin","os":"macos-15-large","artifact":"aixcoding-cli-macos-x86_64","platform":"macos"},
+            {"key":"windows-x86_64","target":"x86_64-pc-windows-msvc","os":"windows-latest","artifact":"aixcoding-cli-windows-x86_64.exe","platform":"windows"},
+            {"key":"windows-aarch64","target":"aarch64-pc-windows-msvc","os":"windows-11-arm","artifact":"aixcoding-cli-windows-aarch64.exe","platform":"windows"}
           ]'
-          if [ "$platform" = "all" ]; then
-            filtered="$all_targets"
-          else
-            filtered=$(echo "$all_targets" | jq -c "[.[] | select(.platform == \"$platform\")]")
+          case "$TARGET_SELECTION" in
+            all)
+              filtered=$(echo "$all_targets" | jq -c '[.[] | del(.key)]')
+              ;;
+            linux|macos|windows)
+              filtered=$(echo "$all_targets" | jq -c --arg p "$TARGET_SELECTION" '[.[] | select(.platform == $p) | del(.key)]')
+              ;;
+            linux-x86_64|linux-aarch64|macos-aarch64|macos-x86_64|windows-x86_64|windows-aarch64)
+              filtered=$(echo "$all_targets" | jq -c --arg k "$TARGET_SELECTION" '[.[] | select(.key == $k) | del(.key)]')
+              ;;
+            *)
+              echo "::error::Unsupported platform target: ${TARGET_SELECTION}"
+              exit 1
+              ;;
+          esac
+          expected_count=$(echo "$filtered" | jq -r 'length')
+          if [ "$expected_count" -eq 0 ]; then
+            echo "::error::No build targets matched selection: ${TARGET_SELECTION}"
+            exit 1
           fi
           targets=$(echo "$filtered" | jq -c '[.[].target]')
           # "offline" bundles every dependency into the binary. The "pip" and
@@ -201,11 +317,17 @@ jobs:
           matrix=$(jq -nc --argjson targets "$targets" --argjson include "$filtered" \
             '{"installer":["offline"],"target":$targets,"include":$include}')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "expected_count=$expected_count" >> "$GITHUB_OUTPUT"
 
   # ── Build PyApp binaries (6 platforms × 1 flavor = 6 jobs) ──────────
+  # AIxCoding skip-ci: state the accepted upstream results; the implicit
+  # success() would still see the skipped ci and skip this job.
   build-binaries:
     name: ${{ matrix.artifact }}-${{ matrix.installer }}
+    env:
+      WINDOWS_ARM_VCPKG_COMMIT: e182cb4dd2df2ab02f66a1aabd5f35bbdc9522c7 # OpenSSL 3.6.5
     needs: [compute-matrix, telemetry-wheel, resolve-source]
+    if: ${{ !cancelled() && needs.compute-matrix.result == 'success' && needs.telemetry-wheel.result == 'success' && needs.resolve-source.result == 'success' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.compute-matrix.outputs.matrix) }}
@@ -230,10 +352,15 @@ jobs:
           path: telemetry-wheel
 
       - name: Determine version
+        env:
+          BUILD_REF: ${{ inputs.ref }}
+          RELEASE_TAG: ${{ needs.resolve-source.outputs.tag }}
         shell: bash
         run: |
-          ref="${{ inputs.ref || '' }}"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          ref="$BUILD_REF"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            echo "PROJECT_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "PROJECT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           elif [[ "$ref" == v* ]]; then
             echo "PROJECT_VERSION=${ref#v}" >> "$GITHUB_ENV"
@@ -267,11 +394,34 @@ jobs:
           # line marks it required.
           tool: cross
 
+      # AIxCoding Windows ARM64 offline build: share the native dependency caches across runs.
+      - name: Configure Windows ARM64 build caches
+        id: windows-arm-cache
+        if: matrix.target == 'aarch64-pc-windows-msvc' && matrix.installer == 'offline'
+        shell: pwsh
+        run: |
+          $uvCache = Join-Path (Split-Path $env:RUNNER_TEMP -Qualifier) "\uv"
+          $vcpkgCache = Join-Path $env:RUNNER_TEMP "vcpkg-binary-cache"
+          New-Item -ItemType Directory -Path $vcpkgCache -Force | Out-Null
+          "uv_path=$uvCache" >> $env:GITHUB_OUTPUT
+          "vcpkg_path=$vcpkgCache" >> $env:GITHUB_OUTPUT
+          "image_version=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          "VCPKG_BINARY_SOURCES=clear;files,$vcpkgCache,readwrite" >> $env:GITHUB_ENV
+
+      - name: Cache Windows ARM64 OpenSSL binaries
+        if: steps.windows-arm-cache.outputs.vcpkg_path != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.windows-arm-cache.outputs.vcpkg_path }}
+          key: cd-vcpkg-openssl-arm64-windows-static-md-${{ env.WINDOWS_ARM_VCPKG_COMMIT }}-${{ steps.windows-arm-cache.outputs.image_version }}
+
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
-          version: "0.13.7"
+          version: "0.13.17"
           enable-cache: true
           prune-cache: true
+          cache-local-path: ${{ steps.windows-arm-cache.outputs.uv_path || '' }}
+          cache-suffix: ${{ steps.windows-arm-cache.outputs.uv_path != '' && format('cd-arm64-{0}-{1}-{2}', env.WINDOWS_ARM_VCPKG_COMMIT, steps.windows-arm-cache.outputs.image_version, hashFiles('repo/.python-version', 'repo/uv.lock', 'repo/scripts/offline_build_constraints.txt')) || '' }}
 
       - name: Prepare PyApp source
         shell: bash
@@ -365,27 +515,26 @@ jobs:
         run: echo "filename=$(ls *.whl)" >> "$GITHUB_OUTPUT"
 
       - name: Prepare source builds (Windows on Arm)
-        # PyPI has no Windows Arm64 wheels for cryptography, grpcio,
-        # setproctitle and watchdog, so the offline distribution builds them
-        # from their locked sdists; all but cryptography need nothing beyond the
-        # image's MSVC. cryptography links OpenSSL statically, as its own wheels
-        # do, from a build vcpkg makes here out of a pinned vcpkg commit's port,
-        # not the image's vcpkg, whose ports move with every runner update.
+        # grpcio, setproctitle and watchdog still build from source on Windows
+        # Arm64. Only older refs that build cryptography from source need
+        # the pinned static OpenSSL build.
         # uv builds each sdist inside its cache, and cl.exe cannot write a path
         # longer than 260 characters: under setup-uv's cache in RUNNER_TEMP the
         # deepest grpcio object file takes 263, so the cache moves to the drive
         # root, where it takes 243.
         if: matrix.target == 'aarch64-pc-windows-msvc'
         shell: pwsh
-        env:
-          VCPKG_COMMIT: e182cb4dd2df2ab02f66a1aabd5f35bbdc9522c7 # OpenSSL 3.6.5
         run: |
+          # The cp311 stable ABI wheel also runs on the bundled CPython 3.14.
+          if (Select-String -LiteralPath repo/uv.lock -Pattern '/cryptography-[^/"]+-cp311-abi3-win_arm64\.whl"' -Quiet) {
+            exit 0
+          }
           $vcpkg = Join-Path $env:RUNNER_TEMP "vcpkg"
           git init --quiet $vcpkg
-          git -C $vcpkg fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git $env:VCPKG_COMMIT
-          if ($LASTEXITCODE -ne 0) { throw "could not fetch vcpkg $env:VCPKG_COMMIT" }
+          git -C $vcpkg fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git $env:WINDOWS_ARM_VCPKG_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw "could not fetch vcpkg $env:WINDOWS_ARM_VCPKG_COMMIT" }
           git -C $vcpkg checkout --quiet FETCH_HEAD
-          if ($LASTEXITCODE -ne 0) { throw "could not check out vcpkg $env:VCPKG_COMMIT" }
+          if ($LASTEXITCODE -ne 0) { throw "could not check out vcpkg $env:WINDOWS_ARM_VCPKG_COMMIT" }
           & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw "could not bootstrap vcpkg" }
           & "$vcpkg\vcpkg.exe" install "--vcpkg-root=$vcpkg" openssl:arm64-windows-static-md
@@ -393,8 +542,6 @@ jobs:
           $openssl = Join-Path $vcpkg "installed\arm64-windows-static-md"
           "OPENSSL_DIR=$openssl" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "OPENSSL_STATIC=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $uvCache = Join-Path (Split-Path $env:RUNNER_TEMP -Qualifier) "\uv"
-          "UV_CACHE_DIR=$uvCache" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build offline distribution
         if: matrix.installer == 'offline'
@@ -603,23 +750,49 @@ jobs:
           if-no-files-found: warn
 
 
-  # Build-only delivery: publishing remains an explicit later decision.
+  # Collect verified telemetry binary resource packages in every mode.
+  # AIxCoding skip-ci: state accepted upstream results explicitly so a skipped
+  # ci job never cascades into skipping artifact collection.
   collect-telemetry-assets:
     name: Collect telemetry binary resource packages
-    needs: [build-wheel, build-binaries]
+    needs: [resolve-source, build-wheel, compute-matrix, build-binaries]
+    if: ${{ !cancelled() && needs.resolve-source.result == 'success' && needs.build-wheel.result == 'success' && needs.compute-matrix.result == 'success' && needs.build-binaries.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
       - name: Collect already verified resource packages and evidence
+        env:
+          EXPECTED_PACKAGE_COUNT: ${{ needs.compute-matrix.outputs.expected_count }}
+          BUILD_SHA: ${{ needs.resolve-source.outputs.sha }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
+          RELEASE_TAG: ${{ needs.resolve-source.outputs.tag }}
         run: |
           mkdir release
+          collected_count=0
           for dir in artifacts/aixcoding-cli-*/; do
             [ -d "$dir" ] || continue
             cp "$dir"/* release/
+            collected_count=$((collected_count + 1))
           done
+          if [ "$collected_count" -eq 0 ]; then
+            echo "::error::No binary package artifacts found to collect."
+            exit 1
+          fi
+          if [ -n "${EXPECTED_PACKAGE_COUNT:-}" ] && [ "$collected_count" -ne "$EXPECTED_PACKAGE_COUNT" ]; then
+            echo "::error::Expected ${EXPECTED_PACKAGE_COUNT} binary package(s), collected ${collected_count}."
+            exit 1
+          fi
+          if compgen -G 'artifacts/wheel/*.whl' >/dev/null; then
+            cp artifacts/wheel/*.whl release/
+          fi
           cp artifacts/telemetry-wheel/provenance.json release/telemetry-provenance.json
+          printf '# Build information\n\n- Version: %s\n- Commit: %s\n- Adapter release: %s\n- Run: %s/%s/actions/runs/%s (attempt %s)\n' \
+            "${RELEASE_TAG:-dev}" "${BUILD_SHA:-unknown}" "${ADAPTER_RELEASE:-unknown}" \
+            "${GITHUB_SERVER_URL:-https://github.com}" "${GITHUB_REPOSITORY:-ypzyfl/iCode}" \
+            "${GITHUB_RUN_ID:-local}" "${GITHUB_RUN_ATTEMPT:-1}" \
+            > release/BUILD_INFO.md
           cd release && sha256sum * > SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -627,3 +800,120 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: 14
+
+  # ── Create GitHub Release ───────────────────────────────────────────
+  release:
+    name: Publish release
+    if: ${{ !cancelled() && needs.resolve-source.outputs.tag != '' && needs.resolve-source.result == 'success' && needs.build-wheel.result == 'success' && needs.build-binaries.result == 'success' }}
+    needs: [resolve-source, build-wheel, build-binaries]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: cd-release-${{ needs.resolve-source.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      RELEASE_MODE: ${{ needs.resolve-source.outputs.mode }}
+      TAG: ${{ needs.resolve-source.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+
+      - name: Collect release assets
+        env:
+          BUILD_SHA: ${{ needs.resolve-source.outputs.sha }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
+        run: |
+          mkdir release
+          for dir in artifacts/aixcoding-cli-*/; do
+            [ -d "$dir" ] || continue
+            cp "$dir"/* release/
+          done
+          cp artifacts/wheel/*.whl release/
+          cp artifacts/telemetry-wheel/provenance.json release/telemetry-provenance.json
+          for os in linux macos windows; do
+            extension=tar.gz
+            [[ "$os" != windows ]] || extension=zip
+            for arch in x86_64 aarch64; do
+              asset="release/aixcoding-cli-$os-$arch-${TAG}-offline.$extension"
+              if [[ ! -s "$asset" ]]; then
+                echo "::error::Missing asset: $asset"
+                exit 1
+              fi
+            done
+          done
+          printf '# Build information\n\n- Version: %s\n- Commit: %s\n- Adapter release: %s\n- Run: %s/%s/actions/runs/%s (attempt %s)\n' \
+            "$TAG" "$BUILD_SHA" "$ADAPTER_RELEASE" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            > release/BUILD_INFO.md
+          cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Recheck release destination
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: *check-release-destination
+
+      - name: Download current release assets for recovery
+        if: needs.resolve-source.outputs.mode == 'update-release'
+        id: backup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          count=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
+          [[ "$count" =~ ^[0-9]+$ ]] || exit 1
+          if [[ "$count" != 0 ]]; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir previous-release
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save previous release assets
+        if: steps.backup.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: previous-release-${{ needs.resolve-source.outputs.tag }}-${{ github.run_attempt }}
+          path: previous-release/
+          if-no-files-found: error
+
+      - name: Update existing release assets
+        if: needs.resolve-source.outputs.mode == 'update-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          files=()
+          for asset in release/*; do
+            [[ "$asset" == release/SHA256SUMS.txt ]] || files+=("$asset")
+          done
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release/SHA256SUMS.txt
+
+      - name: Create new release and tag
+        if: needs.resolve-source.outputs.mode == 'create-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_SHA: ${{ needs.resolve-source.outputs.sha }}
+        shell: bash
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$TAG" -f sha="$BUILD_SHA" --silent
+          # Keep the reserved tag if publishing fails after creation; the run identifies its SHA.
+          echo "Created $TAG at $BUILD_SHA."
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes
+
+  # ── Prove the release gate opens without publishing ─────────────────
+  verify-release-gate:
+    name: Verify release gate (test mode)
+    if: ${{ !cancelled() && needs.resolve-source.outputs.mode == 'test' }}
+    needs: [resolve-source, build-wheel, build-binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert the release gate would open
+        run: |
+          test "${{ needs.resolve-source.result }}" = "success"
+          test "${{ needs.build-wheel.result }}" = "success"
+          test "${{ needs.build-binaries.result }}" = "success"
+
+
