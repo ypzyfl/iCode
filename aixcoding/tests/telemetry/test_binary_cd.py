@@ -86,6 +86,9 @@ def test_resource_package_preserves_binary_and_build_facts(tmp_path, platform, c
     for asset in artifact_dir.iterdir():
         asset.chmod(0o644)
     shutil.copytree(tmp_path / "telemetry-wheel", tmp_path / "artifacts/telemetry-wheel")
+    wheel_dir = tmp_path / "artifacts/wheel"
+    wheel_dir.mkdir(parents=True)
+    (wheel_dir / "icode_tui-0.41.0-py3-none-any.whl").write_bytes(b"wheel fixture")
     collector = data["jobs"]["collect-telemetry-assets"]["steps"][1]["run"]
     # Exercise the binary marker emitted by sha256sum on Windows, also on Unix CI.
     if checksum_mode == "binary":
@@ -96,11 +99,22 @@ def test_resource_package_preserves_binary_and_build_facts(tmp_path, platform, c
         assert git is not None, "Git for Windows is required by the workflow collector"
         bash = str(Path(git).resolve().parents[1] / "bin/bash.exe")
         assert Path(bash).is_file(), "Use Git Bash explicitly, avoiding the Windows WSL launcher"
-    collected = subprocess.run([bash, "-e", "-c", collector], cwd=tmp_path, capture_output=True, text=True, check=False)
+    collected = subprocess.run(
+        [bash, "-e", "-c", collector],
+        cwd=tmp_path,
+        env={**os.environ, "BUILD_SHA": "a" * 40, "ADAPTER_RELEASE": "v1.0.0rc2"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert collected.returncode == 0, collected.stderr
     delivered = tmp_path / "release"
     assert (delivered / archive.name).read_bytes() == archive.read_bytes()
+    assert (delivered / "icode_tui-0.41.0-py3-none-any.whl").read_bytes() == b"wheel fixture"
     assert (delivered / "telemetry-provenance.json").is_file()
+    build_info = (delivered / "BUILD_INFO.md").read_text(encoding="utf-8")
+    assert "Adapter release: v1.0.0rc2" in build_info
+    assert f"Commit: {'a' * 40}" in build_info
     sums = (delivered / "SHA256SUMS.txt").read_text().splitlines()
     assert sums
     for line in sums:
@@ -148,7 +162,10 @@ def test_workflow_dispatch_inputs_use_single_platform_choice():
     inputs = data["on"]["workflow_dispatch"]["inputs"]
     assert len(inputs) <= 10, f"GitHub Actions allows at most 10 workflow_dispatch inputs, got {len(inputs)}"
     assert "adapter_manifest_sha256" not in inputs
-    assert "adapter_release" in inputs
+    assert inputs["adapter_release"]["default"] == "v1.0.0rc2"
+    assert inputs["release_mode"]["type"] == "choice"
+    assert inputs["release_mode"]["default"] == "test"
+    assert inputs["release_mode"]["options"] == ["test", "update-release", "create-release"]
     assert inputs["skip_ci"]["type"] == "boolean"
     assert inputs["skip_ci"]["default"] == "false"
     spec = inputs["platform"]
@@ -165,6 +182,8 @@ def test_skip_ci_downstream_jobs_declare_explicit_conditions():
         "compute-matrix",
         "build-binaries",
         "collect-telemetry-assets",
+        "release",
+        "verify-release-gate",
     ):
         condition = jobs[job_name].get("if", "")
         assert "!cancelled()" in condition, f"{job_name} must declare an explicit !cancelled() condition for skip_ci"
@@ -290,12 +309,14 @@ def test_workflow_stays_aligned_with_upstream_cd_and_ci_contracts():
     upstream_cd = yaml.load((workflows_dir / "cd.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     upstream_ci = yaml.load((workflows_dir / "ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
-    # Reusable CI call must only pass inputs declared by ci.yml and obey the ADR
-    # restricting use_large_macos to main cd.yml.
+    # Reusable CI call must only pass inputs declared by ci.yml and enable large macOS runners
+    # per ADR-otel-cd-release-parity--release-and-ci-policy.
     allowed_ci_inputs = set(upstream_ci["on"]["workflow_call"]["inputs"])
     ci_with = telemetry_cd["jobs"]["ci"].get("with", {})
     assert set(ci_with) <= allowed_ci_inputs
-    assert "use_large_macos" not in ci_with
+    assert ci_with.get("use_large_macos") == "true"
+    assert telemetry_cd["jobs"]["release"]["permissions"] == {"contents": "write"}
+    assert "verify-release-gate" in telemetry_cd["jobs"]
 
     # macOS release runners and Windows ARM64 vcpkg pin must match cd.yml.
     filter_run = next(s["run"] for s in telemetry_cd["jobs"]["compute-matrix"]["steps"] if s.get("id") == "filter")

@@ -1,7 +1,7 @@
 # ADR-cd-ci-macos-runners--resource-policy：按调用入口分配 macOS 资源
 
 - 责任人：张治洲
-- 状态：已确认
+- 状态：被取代（被 ADR-otel-cd-release-parity--release-and-ci-policy 取代）
 - 确认日期：2026-12-29
 - 确认意见：无特殊意见
 

@@ -56,6 +56,8 @@ _JOB_WRITE_GRANTS = frozenset(
         ("cd.yml", "publish-pypi", "id-token"),
         ("cd.yml", "release", "contents"),
         ("pillow-manylinux2014.yml", "publish", "contents"),
+        # AIxCoding otel-cd-release-parity: allow telemetry CD release job to publish GitHub releases
+        ("aixcoding-otel-business-telemetry-cd.yml", "release", "contents"),
     }
 )
 

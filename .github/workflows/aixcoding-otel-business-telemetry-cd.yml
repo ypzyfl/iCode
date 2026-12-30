@@ -1,8 +1,8 @@
 name: AIxCoding OTel business telemetry CD
-run-name: "OTel business telemetry CD — ${{ inputs.ref || github.ref_name }} (${{ inputs.platform || 'all' }}${{ inputs.skip_ci == true && ', skip-ci' || '' }})"
+run-name: "OTel business telemetry CD — ${{ inputs.ref || github.ref_name }} (${{ inputs.platform || 'all' }}, ${{ inputs.release_mode || 'test' }}${{ inputs.skip_ci == true && ', skip-ci' || '' }})"
 
 # Manually dispatched variant derived from cd.yml; original release dispatch stays unchanged.
-# This workflow collects validation resource packages without publishing PyPI or a release.
+# Supports test validation resource packages as well as opt-in GitHub Release publishing.
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +10,14 @@ on:
         description: 'Branch or commit to build (default: selected ref)'
         type: string
         default: ''
+      release_mode:
+        description: 'Test build, update an existing release, or create a new release'
+        type: choice
+        default: test
+        options:
+          - test
+          - update-release
+          - create-release
       platform:
         description: '构建目标平台或单个安装包（默认：all）'
         type: choice
@@ -26,10 +34,10 @@ on:
           - windows-x86_64
           - windows-aarch64
       adapter_release:
-        description: '埋点伴随包 Release 标签（如 v1.0.0rc1）'
+        description: '埋点伴随包 Release 标签（如 v1.0.0rc2）'
         type: string
         required: true
-        default: 'v1.0.0rc1'
+        default: 'v1.0.0rc2'
       # AIxCoding skip-ci: macOS runners on the Free plan can queue for over a
       # day. Rerun the same SHA with CI skipped once an earlier run passed the
       # Linux and Windows shards; the release build itself is unchanged.
@@ -39,7 +47,7 @@ on:
         default: false
 
 concurrency:
-  group: otel-business-telemetry-cd-${{ inputs.ref || github.ref }}-${{ github.workflow }}-${{ inputs.platform || 'all' }}
+  group: otel-business-telemetry-cd-${{ inputs.ref || github.ref }}-${{ github.workflow }}-${{ inputs.release_mode || 'test' }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: false
 
 permissions:
@@ -58,6 +66,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
+      ref: ${{ steps.resolve.outputs.ref }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      mode: ${{ steps.resolve.outputs.mode }}
       ci_platform: ${{ steps.select-targets.outputs.ci_platform }}
     steps:
       - id: select-targets
@@ -85,9 +96,84 @@ jobs:
               ;;
           esac
           echo "ci_platform=${ci_platform}" >> "$GITHUB_OUTPUT"
+      - id: resolve
+        env:
+          RELEASE_MODE: ${{ inputs.release_mode || 'test' }}
+          BUILD_REF: ${{ inputs.ref }}
+          BUILD_PLATFORM: ${{ inputs.platform || 'all' }}
+        shell: bash
+        run: |
+          tag=""
+          case "$RELEASE_MODE" in
+          update-release|create-release)
+            version_branch='^main_aixcoding_cli_([0-9]+\.[0-9]+\.[0-9]+)(_final)?$'
+            if [[ "$GITHUB_REPOSITORY" != "ypzyfl/iCode" || "$GITHUB_REF_TYPE" != "branch" ||
+                  "${BUILD_REF:-$GITHUB_REF_NAME}" != "$GITHUB_REF_NAME" ||
+                  ! "$GITHUB_REF_NAME" =~ $version_branch ]]; then
+              echo "::error::Select an AIxCoding version branch and leave ref blank or use the same branch name."
+              exit 1
+            fi
+            if [[ "$BUILD_PLATFORM" != all ]]; then
+              echo "::error::Release builds require all platforms."
+              exit 1
+            fi
+            tag="v${BASH_REMATCH[1]}"
+            BUILD_REF="$GITHUB_SHA"
+            ;;
+          test)
+            if [[ "$GITHUB_REPOSITORY" == openJiuwen-ai/iCode &&
+                  ( ( "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == v* ) || "$BUILD_REF" == v* ) ]]; then
+              RELEASE_MODE=upstream-tag
+              tag="${BUILD_REF:-$GITHUB_REF_NAME}"
+            fi
+            BUILD_REF="${BUILD_REF:-$GITHUB_SHA}"
+            ;;
+          *) echo "::error::Unknown release mode."; exit 1 ;;
+          esac
+          if [[ "$BUILD_REF" == *$'\n'* || "$BUILD_REF" == *$'\r'* ]]; then
+            echo "::error::The build ref must be a single line."
+            exit 1
+          fi
+          printf 'ref=%s\nmode=%s\ntag=%s\n' "$BUILD_REF" "$RELEASE_MODE" "$tag" >> "$GITHUB_OUTPUT"
+      - name: Check release destination
+        if: inputs.release_mode == 'update-release' || inputs.release_mode == 'create-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        shell: bash
+        run: &check-release-destination |
+          response=$(mktemp)
+          trap 'rm -f "$response"' EXIT
+          api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}"
+          release_status=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -o "$response" \
+            -w '%{http_code}' "$api/releases/tags/$TAG")
+          case "$RELEASE_MODE:$release_status" in
+          update-release:200)
+            jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false and .immutable == false' "$response" >/dev/null || {
+              echo "::error::$TAG must be an existing, published, mutable release."
+              exit 1
+            }
+            ;;
+          create-release:404)
+            tag_status=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -o "$response" \
+              -w '%{http_code}' "$api/git/ref/tags/$TAG")
+            if [[ "$tag_status" != 404 ]]; then
+              echo "::error::Cannot create $TAG. Expected a missing tag, got HTTP $tag_status."
+              exit 1
+            fi
+            existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+              --jq ".[] | select(.tag_name == \"$TAG\") | .id")
+            if [[ -n "$existing" ]]; then
+              echo "::error::A release already uses $TAG."
+              exit 1
+            fi
+            ;;
+          *) echo "::error::Cannot $RELEASE_MODE for $TAG. Release lookup returned HTTP $release_status."; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ steps.resolve.outputs.ref }}
           persist-credentials: false
       - id: commit
         shell: bash
@@ -116,7 +202,7 @@ jobs:
             exit 1
           fi
           if [[ ! "$ADAPTER_RELEASE" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
-            echo "::error::Select a versioned adapter release (e.g. v1.0.0rc1)."
+            echo "::error::Select a versioned adapter release (e.g. v1.0.0rc2)."
             exit 1
           fi
       - name: Download and verify release manifest
@@ -156,6 +242,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       build_ref: ${{ needs.resolve-source.outputs.sha }}
+      use_large_macos: true
 
   # ── Build Python wheel ──────────────────────────────────────────────
   build-wheel:
@@ -180,11 +267,10 @@ jobs:
         run: ./scripts/fetch_rg.sh --all
       - run: uv build --wheel
       - name: Check the release tag names the wheel's version
-        # Preserve the source CD tag/version consistency guard. This variant
-        # builds validation artifacts without publishing them to PyPI or a release.
-        if: startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.ref, 'v')
+        id: release-version
+        if: needs.resolve-source.outputs.tag != '' || startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.ref, 'v')
         env:
-          TAG: ${{ inputs.ref || github.ref_name }}
+          TAG: ${{ needs.resolve-source.outputs.tag || inputs.ref || github.ref_name }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/* && "$TAG" != "$GITHUB_REF_NAME" ]]; then
             echo "::error::this run is on the tag ${GITHUB_REF_NAME} but builds ${TAG}"
@@ -297,10 +383,15 @@ jobs:
           path: telemetry-wheel
 
       - name: Determine version
+        env:
+          BUILD_REF: ${{ inputs.ref }}
+          RELEASE_TAG: ${{ needs.resolve-source.outputs.tag }}
         shell: bash
         run: |
-          ref="${{ inputs.ref || '' }}"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          ref="$BUILD_REF"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            echo "PROJECT_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "PROJECT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           elif [[ "$ref" == v* ]]; then
             echo "PROJECT_VERSION=${ref#v}" >> "$GITHUB_ENV"
@@ -695,8 +786,8 @@ jobs:
   # ci job never cascades into skipping artifact collection.
   collect-telemetry-assets:
     name: Collect telemetry binary resource packages
-    needs: [build-wheel, compute-matrix, build-binaries]
-    if: ${{ !cancelled() && needs.build-wheel.result == 'success' && needs.compute-matrix.result == 'success' && needs.build-binaries.result == 'success' }}
+    needs: [resolve-source, build-wheel, compute-matrix, build-binaries]
+    if: ${{ !cancelled() && needs.resolve-source.result == 'success' && needs.build-wheel.result == 'success' && needs.compute-matrix.result == 'success' && needs.build-binaries.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -705,6 +796,9 @@ jobs:
       - name: Collect already verified resource packages and evidence
         env:
           EXPECTED_PACKAGE_COUNT: ${{ needs.compute-matrix.outputs.expected_count }}
+          BUILD_SHA: ${{ needs.resolve-source.outputs.sha }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
+          RELEASE_TAG: ${{ needs.resolve-source.outputs.tag }}
         run: |
           mkdir release
           collected_count=0
@@ -721,7 +815,15 @@ jobs:
             echo "::error::Expected ${EXPECTED_PACKAGE_COUNT} binary package(s), collected ${collected_count}."
             exit 1
           fi
+          if compgen -G 'artifacts/wheel/*.whl' >/dev/null; then
+            cp artifacts/wheel/*.whl release/
+          fi
           cp artifacts/telemetry-wheel/provenance.json release/telemetry-provenance.json
+          printf '# Build information\n\n- Version: %s\n- Commit: %s\n- Adapter release: %s\n- Run: %s/%s/actions/runs/%s (attempt %s)\n' \
+            "${RELEASE_TAG:-dev}" "${BUILD_SHA:-unknown}" "${ADAPTER_RELEASE:-unknown}" \
+            "${GITHUB_SERVER_URL:-https://github.com}" "${GITHUB_REPOSITORY:-ypzyfl/iCode}" \
+            "${GITHUB_RUN_ID:-local}" "${GITHUB_RUN_ATTEMPT:-1}" \
+            > release/BUILD_INFO.md
           cd release && sha256sum * > SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -729,5 +831,131 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: 14
+
+  # ── Create GitHub Release ───────────────────────────────────────────
+  release:
+    name: Publish release
+    if: ${{ !cancelled() && needs.resolve-source.outputs.tag != '' && needs.resolve-source.result == 'success' && needs.build-wheel.result == 'success' && needs.build-binaries.result == 'success' }}
+    needs: [resolve-source, build-wheel, build-binaries]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: cd-release-${{ needs.resolve-source.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      RELEASE_MODE: ${{ needs.resolve-source.outputs.mode }}
+      TAG: ${{ needs.resolve-source.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+
+      - name: Collect release assets
+        env:
+          BUILD_SHA: ${{ needs.resolve-source.outputs.sha }}
+          ADAPTER_RELEASE: ${{ inputs.adapter_release }}
+        run: |
+          mkdir release
+          for dir in artifacts/aixcoding-cli-*/; do
+            [ -d "$dir" ] || continue
+            cp "$dir"/* release/
+          done
+          cp artifacts/wheel/*.whl release/
+          cp artifacts/telemetry-wheel/provenance.json release/telemetry-provenance.json
+          if [[ "$RELEASE_MODE" != upstream-tag ]]; then
+            for os in linux macos windows; do
+              extension=tar.gz
+              [[ "$os" != windows ]] || extension=zip
+              for arch in x86_64 aarch64; do
+                asset="release/aixcoding-cli-$os-$arch-${TAG}-offline.$extension"
+                if [[ ! -s "$asset" ]]; then
+                  echo "::error::Missing asset: $asset"
+                  exit 1
+                fi
+              done
+            done
+            printf '# Build information\n\n- Version: %s\n- Commit: %s\n- Adapter release: %s\n- Run: %s/%s/actions/runs/%s (attempt %s)\n' \
+              "$TAG" "$BUILD_SHA" "$ADAPTER_RELEASE" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+              > release/BUILD_INFO.md
+          fi
+          cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Recheck release destination
+        if: needs.resolve-source.outputs.mode != 'upstream-tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: *check-release-destination
+
+      - name: Download current release assets for recovery
+        if: needs.resolve-source.outputs.mode == 'update-release'
+        id: backup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          count=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
+          [[ "$count" =~ ^[0-9]+$ ]] || exit 1
+          if [[ "$count" != 0 ]]; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir previous-release
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save previous release assets
+        if: steps.backup.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: previous-release-${{ needs.resolve-source.outputs.tag }}-${{ github.run_attempt }}
+          path: previous-release/
+          if-no-files-found: error
+
+      - name: Update existing release assets
+        if: needs.resolve-source.outputs.mode == 'update-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          files=()
+          for asset in release/*; do
+            [[ "$asset" == release/SHA256SUMS.txt ]] || files+=("$asset")
+          done
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release/SHA256SUMS.txt
+
+      - name: Create new release and tag
+        if: needs.resolve-source.outputs.mode == 'create-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_SHA: ${{ needs.resolve-source.outputs.sha }}
+        shell: bash
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$TAG" -f sha="$BUILD_SHA" --silent
+          # Keep the reserved tag if publishing fails after creation; the run identifies its SHA.
+          echo "Created $TAG at $BUILD_SHA."
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes
+
+      - name: Publish upstream release from tag
+        if: needs.resolve-source.outputs.mode == 'upstream-tag'
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          tag_name: ${{ needs.resolve-source.outputs.tag }}
+          generate_release_notes: true
+          files: release/*
+
+  # ── Prove the release gate opens without publishing ─────────────────
+  verify-release-gate:
+    name: Verify release gate (test mode)
+    if: ${{ !cancelled() && needs.resolve-source.outputs.mode == 'test' }}
+    needs: [resolve-source, build-wheel, build-binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert the release gate would open
+        run: |
+          test "${{ needs.resolve-source.result }}" = "success"
+          test "${{ needs.build-wheel.result }}" = "success"
+          test "${{ needs.build-binaries.result }}" = "success"
 
 
