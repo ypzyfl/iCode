@@ -63,30 +63,31 @@ def _details(profile_id: str, *, source: str = "active", name: str = "DeepSeek V
 @pytest.mark.parametrize(
     ("efforts", "default", "state", "suffix", "tooltip_line"),
     [
-        (["low", "medium", "high"], "medium", "off", " ·关闭", "思考：关闭 — 运行 /think 切换"),
+        (["low", "medium", "high"], "medium", "off", " · 关闭", "思考：关闭 — 运行 /think 切换"),
         (
             ["low", "medium", "high"],
             "medium",
             "high",
-            " ·high",
+            " · high",
             "思考：开启（档位：high） — 运行 /think 切换",
         ),
         (
             ["low", "medium", "high"],
             "medium",
             "default",
-            " ·medium",
+            " · medium",
             "思考：开启（档位：medium） — 运行 /think 切换",
         ),
         (
             ["low", "medium", "high"],
             "medium",
             "",
-            " ·medium",
+            " · medium",
             "思考：开启（档位：medium） — 运行 /think 切换",
         ),
-        ([], "", "", " ·思考", "思考：开启 — 运行 /think 切换"),
-        (["low"], "", "default", " ·思考", "思考：开启 — 运行 /think 切换"),
+        (["low", "medium", "high"], "", "", " · 思考", "思考：开启 — 运行 /think 切换"),
+        ([], "", "", " · 思考", "思考：开启 — 运行 /think 切换"),
+        (["low"], "", "default", " · 思考", "思考：开启 — 运行 /think 切换"),
     ],
 )
 def test_label_suffix_per_state(
@@ -113,7 +114,7 @@ def test_locked_label_carries_suffix_and_full_tooltip(models_dir: Path) -> None:
     indicator = compute_model_indicator_state(_details("deepseek-v4", source="agent"), True, "Code", _EN)
 
     assert indicator.mode == "locked"
-    assert indicator.label == "DeepSeek V4 ·high"
+    assert indicator.label == "DeepSeek V4 · high"
     lines = indicator.tooltip.splitlines()
     assert "思考：开启（档位：high） — 运行 /think 切换" in lines
     assert any("Code" in line for line in lines)
@@ -137,13 +138,13 @@ def test_tooltip_carries_full_text(models_dir: Path) -> None:
 
     indicator = compute_model_indicator_state(_details("deepseek-v4", name="DeepSeek V4.1 Flash"), True, "Code", _EN)
 
-    assert indicator.label == "DeepSeek V4.1 Flash ·high"
+    assert indicator.label == "DeepSeek V4.1 Flash · high"
     assert indicator.tooltip.splitlines()[-1] == "思考：开启（档位：high） — 运行 /think 切换"
 
 
 def test_suffix_cache_refreshes_after_rewrite(models_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write_model(models_dir, "deepseek-v4", efforts=["low", "medium", "high"], default="medium")
-    assert think_actions.model_label_suffix("deepseek-v4") == " ·medium"
+    assert think_actions.model_label_suffix("deepseek-v4") == " · medium"
 
     reads = 0
     real_read = think_actions.read_profile_reasoning
@@ -154,9 +155,9 @@ def test_suffix_cache_refreshes_after_rewrite(models_dir: Path, monkeypatch: pyt
         return real_read(profile_id, directory)
 
     monkeypatch.setattr(think_actions, "read_profile_reasoning", _counting_read)
-    assert think_actions.model_label_suffix("deepseek-v4") == " ·medium"
+    assert think_actions.model_label_suffix("deepseek-v4") == " · medium"
     assert reads == 0, "unchanged file fingerprint must be served from the process cache"
 
     catalog_module.rewrite_profile_reasoning("deepseek-v4", "off")
-    assert think_actions.model_label_suffix("deepseek-v4") == " ·关闭"
+    assert think_actions.model_label_suffix("deepseek-v4") == " · 关闭"
     assert reads == 1

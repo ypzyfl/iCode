@@ -48,6 +48,7 @@ ACP 侧 `reload_settings` 的“重扫后重建”依赖真实引擎，不在定
 | 12. 门禁全绿 | `verification.md` 记录：ruff check / format、ty 三平台、`scripts/i18n.py check`、`check_docs.py --closure`、`gen_customizations.py --strict`、`check_r2_diff.py`、`check_r3_markers.py`、`verify.py --smart` | 门禁 |
 | 13. `reasoning` 字面 `false` 落盘 `think:false`，缺失或非布尔不写 | `tests/reasoning/test_catalog_reasoning_fields.py::test_reasoning_false_composes_think_false`、`::test_missing_or_non_boolean_reasoning_writes_no_chat_options`；`tests/catalog/test_catalog_sync.py`（既有“均不写”用例按新规则调整：仅 `false` 改为写 `think:false`） | 单元 / 行为锚定 |
 | 补充（2026-12-28 第二轮修复）：保留字档位、TUI 写阶段兜底与 toast、ACP 重写线程、文件名大小写 | `tests/reasoning/test_catalog_reasoning_fields.py::test_reserved_level_names_are_dropped_with_detail_log`；`tests/tui/test_think_actions.py::test_unexpected_rewrite_error_is_reported_not_raised`、`::test_toasts_with_dynamic_text_disable_markup`；`tests/acp/test_set_model_reasoning.py::test_rewrite_runs_off_the_event_loop`；`tests/reasoning/test_reasoning_compose.py::test_sync_keeps_state_across_file_name_case` | 单元 / 行为锚定 |
+| 补充（2026-12-30 交互优化）：有默认档时省略“默认”项并直接选中默认档；标签后缀空格对称 | `tests/tui/test_think_actions.py::test_options_for_two_or_more_levels`、`::test_options_without_named_default_keep_default_row`、`::test_set_rewrites_file_refreshes_and_reloads`、`::test_invalid_argument_warns`；`tests/tui/test_model_label_suffix.py::test_label_suffix_per_state`、`::test_suffix_cache_refreshes_after_rewrite` | 单元 / 行为锚定 |
 
 ## 异常与降级路径
 
@@ -67,7 +68,7 @@ ACP 侧 `reload_settings` 的“重扫后重建”依赖真实引擎，不在定
 状态（2026-12-28）：第 5 步已由脚本对真实引擎执行（隔离配置目录，29 项检查全过，见 `verification.md`）；第 1–4 步由责任人在实机完成（责任人 2026-12-28 告知）。
 
 1. 按 `aixcoding/mock/README.md` 启动 mock 目录服务（dispatch 响应含两个新字段），启动 TUI 并指向该 dispatch 地址，确认模型 YAML 含 `reasoning_efforts` 与 `default_reasoning_effort`。
-2. TUI：执行 `/think`，依次选“关闭 / 默认 / 某档位 / 开启”，核对状态栏后缀与 tooltip，并打开模型 YAML 核对 `reasoning_state` 与 `chat_options`；以 `CHRYS_DEBUG_LLM_RAW_HTTP_LOG=1` 运行一轮对话，核对请求体中的 `think` 与 `reasoning_effort`。
+2. TUI：执行 `/think`，依次选“关闭 / 默认（若未声明默认档）/ 某档位 / 开启”，核对状态栏后缀与 tooltip，并打开模型 YAML 核对 `reasoning_state` 与 `chat_options`；以 `CHRYS_DEBUG_LLM_RAW_HTTP_LOG=1` 运行一轮对话，核对请求体中的 `think` 与 `reasoning_effort`。
 3. TUI：切到“关闭”后等待一次目录同步（或重启 TUI 触发启动同步），确认 YAML 里的 `reasoning_state: off` 与合成的 `chat_options` 被保留。
 4. TUI：切到档位数组为空的模型，确认 `/think` 只有“关闭 / 开启”；回合运行中确认 `/think` 不可用。
 5. ACP：以 `aixcoding-cli acp` 启动进程，脚本依次发送 `initialize`、`session/new`（核对 `models.availableModels[*]._meta.chrys.reasoning` 与 `initialize` 的方法通告）、`_session/set_model_reasoning`（线上方法名带 `_` 前缀，不带会得到 `-32601 Method not found`；核对返回、YAML 变化与 `_chrys/runtime_update`），再发一次非法档位核对 `invalid_params`。

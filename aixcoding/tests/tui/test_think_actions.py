@@ -96,10 +96,14 @@ def test_options_for_two_or_more_levels(models_dir: Path) -> None:
     host = _host()
 
     options = think_actions.think_options(host)
-    assert [value for value, _label in options] == ["off", "default", "low", "medium", "high"]
+    assert [value for value, _label in options] == ["off", "low", "medium", "high"]
     labels = _labels(options)
-    assert labels["off"].startswith("  ") and labels["default"].startswith("● 默认")
-    assert think_actions.current_think(host) == "default"
+    assert labels["off"].startswith("  ") and labels["medium"].startswith("● medium")
+    assert think_actions.current_think(host) == "medium"
+
+    catalog_module.rewrite_profile_reasoning("deepseek-v4", "default")
+    assert think_actions.current_think(host) == "medium"
+    assert _labels(think_actions.think_options(host))["medium"].startswith("● medium")
 
     catalog_module.rewrite_profile_reasoning("deepseek-v4", "high")
     assert think_actions.current_think(host) == "high"
@@ -108,6 +112,16 @@ def test_options_for_two_or_more_levels(models_dir: Path) -> None:
     catalog_module.rewrite_profile_reasoning("deepseek-v4", "off")
     assert think_actions.current_think(host) == "off"
     assert _labels(think_actions.think_options(host))["off"] == "● 关闭"
+
+
+def test_options_without_named_default_keep_default_row(models_dir: Path) -> None:
+    _write_model(models_dir, "deepseek-v4", efforts=["low", "high"])
+    host = _host()
+
+    options = think_actions.think_options(host)
+    assert [value for value, _label in options] == ["off", "default", "low", "high"]
+    assert _labels(options)["default"].startswith("● 默认")
+    assert think_actions.current_think(host) == "default"
 
 
 def test_options_for_at_most_one_level(models_dir: Path) -> None:
@@ -153,9 +167,11 @@ def test_invalid_argument_warns(models_dir: Path) -> None:
 
     think_actions.set_think(host, "turbo")
     think_actions.set_think(host, "   ")
+    think_actions.set_think(host, "default")
     assert host.notifications == [
-        ("用法：/think <off|default|low|high>", "warning"),
-        ("用法：/think <off|default|low|high>", "warning"),
+        ("用法：/think <off|low|high>", "warning"),
+        ("用法：/think <off|low|high>", "warning"),
+        ("用法：/think <off|low|high>", "warning"),
     ]
     assert host.events == []
     assert path.read_text(encoding="utf-8") == original
@@ -205,9 +221,11 @@ def test_set_rewrites_file_refreshes_and_reloads(models_dir: Path) -> None:
     assert host.notifications[-1] == ("已切换思考状态：high", "information")
     assert load_profile_from_yaml(path).chat_options == '{"extra_body":{"think":true},"reasoning_effort":"high"}'
 
-    think_actions.set_think(host, "default")
-    assert host.notifications[-1] == ("已切换思考状态：默认", "information")
-    assert load_profile_from_yaml(path).chat_options == THINK_ON_CHAT_OPTIONS
+    _write_model(models_dir, "deepseek-nodefault", efforts=["low", "high"])
+    nodefault = _host("deepseek-nodefault")
+    think_actions.set_think(nodefault, "default")
+    assert nodefault.notifications[-1] == ("已切换思考状态：默认", "information")
+    assert load_profile_from_yaml(models_dir / "deepseek-nodefault.yaml").chat_options == THINK_ON_CHAT_OPTIONS
 
     _write_model(models_dir, "qwen-36", efforts=[])
     qwen = _host("qwen-36")
@@ -248,7 +266,7 @@ def test_toasts_with_dynamic_text_disable_markup(models_dir: Path) -> None:
     think_actions.set_think(host, "a[b]")
 
     assert host.notifications == [
-        ("用法：/think <off|default|low|a[b]>", "warning"),
+        ("用法：/think <off|low|a[b]>", "warning"),
         ("已切换思考状态：a[b]", "information"),
     ]
     assert host.markup_flags == [False, False]

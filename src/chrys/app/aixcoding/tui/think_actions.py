@@ -48,9 +48,9 @@ MAN_THINK_BODY = msg(
     fallback=(
         "查看或设置当前模型的思考模式与强度。\n\n"
         "无参数时列出可选项并标记当前值；带参数时\n"
-        "直接设置。档位数不少于两个时可选关闭、\n"
-        "默认或具体档位；档位数不超过一个时只有\n"
-        "关闭与开启。\n\n"
+        "直接设置。档位数不少于两个时可选关闭与\n"
+        "各档位（未声明默认档时另有“默认”）；档位\n"
+        "数不超过一个时只有关闭与开启。\n\n"
         "设置会立即写入当前模型的配置文件，并重载\n"
         "模型配置，使下一回合生效。\n"
         "非思考模型会提示当前模型不支持思考设置。"
@@ -65,9 +65,9 @@ _OPTION_OFF = "关闭"
 _OPTION_DEFAULT = "默认"
 _OPTION_ON = "开启"
 
-_SUFFIX_OFF = " ·关闭"
-_SUFFIX_THINKING = " ·思考"
-_SUFFIX_EFFORT = " ·{effort}"
+_SUFFIX_OFF = " · 关闭"
+_SUFFIX_THINKING = " · 思考"
+_SUFFIX_EFFORT = " · {effort}"
 
 _TOOLTIP_OFF = "思考：关闭 — 运行 /think 切换"
 _TOOLTIP_ON = "思考：开启 — 运行 /think 切换"
@@ -174,7 +174,7 @@ def set_think(host: ThinkActionHost, arg: str) -> None:
 
 
 def model_label_suffix(profile_id: str) -> str:
-    """Status-bar label suffix: `` ·关闭`` / `` ·<档>`` / `` ·思考`` / ``""``."""
+    """Status-bar label suffix: `` · 关闭`` / `` · <档>`` / `` · 思考`` / ``""``."""
     settings = _settings_for(profile_id)
     if settings is None:
         return ""
@@ -242,12 +242,18 @@ def _settings_for(profile_id: str) -> ReasoningSettings | None:
     return settings
 
 
+def _has_named_default(spec: ReasoningSpec) -> bool:
+    """Whether the declared default is one of the declared levels."""
+    return bool(spec.default_effort) and spec.default_effort in spec.efforts
+
+
 def _option_entries(spec: ReasoningSpec) -> list[tuple[str, str]]:
-    """``(value, label)`` rows: levels at least two expose default + each level."""
+    """``(value, label)`` rows: levels at least two expose each level, plus default when unnamed."""
     if len(spec.efforts) >= 2:
+        default_rows = [] if _has_named_default(spec) else [(STATE_DEFAULT, _OPTION_DEFAULT)]
         return [
             (STATE_OFF, _OPTION_OFF),
-            (STATE_DEFAULT, _OPTION_DEFAULT),
+            *default_rows,
             *[(effort, effort) for effort in spec.efforts],
         ]
     return [(STATE_OFF, _OPTION_OFF), (_VALUE_ON, _OPTION_ON)]
@@ -260,6 +266,8 @@ def _current_choice(settings: ReasoningSettings) -> str:
         return _VALUE_ON
     if settings.state in settings.spec.efforts:
         return settings.state
+    if _has_named_default(settings.spec):
+        return settings.spec.default_effort
     return STATE_DEFAULT
 
 
