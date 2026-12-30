@@ -457,6 +457,8 @@ class ChrysAcpServer:
                 mcpCapabilities=acp_schema.McpCapabilities(http=True, sse=False),
                 sessionCapabilities=acp_schema.SessionCapabilities(
                     close=acp_schema.SessionCloseCapabilities(),
+                    # AIxCoding acp: advertise session/fork capability (src/chrys/app/aixcoding/acp/session_fork)
+                    fork=acp_schema.SessionForkCapabilities(),
                     list=acp_schema.SessionListCapabilities(),
                     additionalDirectories=acp_schema.SessionAdditionalDirectoriesCapabilities(),
                 ),
@@ -651,6 +653,27 @@ class ChrysAcpServer:
             if isinstance(exc, Exception):
                 raise _request_error(exc) from exc
             raise
+
+    # AIxCoding acp: session/fork handler (src/chrys/app/aixcoding/acp/session_fork)
+    async def fork_session(
+        self,
+        cwd: str,
+        session_id: str,
+        additional_directories: list[str] | None = None,
+        mcp_servers: list[acp_schema.HttpMcpServer | acp_schema.SseMcpServer | acp_schema.McpServerStdio] | None = None,
+        **kwargs: Any,
+    ) -> acp_schema.ForkSessionResponse:
+        """Fork an existing Chrys session and activate the copy."""
+        _ = kwargs
+        from chrys.app.aixcoding.acp.session_fork import handle_fork_session
+
+        return await handle_fork_session(
+            self,
+            cwd=cwd,
+            session_id=session_id,
+            additional_directories=additional_directories,
+            mcp_servers=mcp_servers,
+        )
 
     async def list_sessions(
         self,
