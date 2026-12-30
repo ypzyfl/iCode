@@ -27,3 +27,16 @@
 - 未修项（次要问题，记录供责任人确认）：
   - `aixcoding/tests/acp/test_session_fork.py` | 完整引擎启动的 `AcpSessionManager.load_session` 与 `SessionLifecycleManager.on_session_fork` 在轻量单测中仍使用轻量 manager/handler 替身（真实 `ChrysAcpServer`、`JsonFileStateStore`、`EventBus`、`build_agent_router`、`record_fork`、`WorkspaceRegistry` 及 `AcpSessionManager._delete_claims` 已真实调用） | 启动完整 `AgentEngine` 依赖模型配置与完整运行时初始化，轻量单测已覆盖协议路由、磁盘复制、锁与边界，完整端到端联调由桌面端联调与上游 CI 覆盖。
   - `src/chrys/app/aixcoding/acp/session_fork.py` | 非活跃会话空检查未单独扫描 side-questions 且缺失 `primary_cwd` 报错复用"不同工作区"提示 | 桌面端 ACP 不暴露 side-questions 且目录缺失时同样拒绝写盘，不构成风险。
+
+## 2026-12-30 评审结论：通过（PR #206 Peer Review 修复增量复核，commit `15c617d0`）
+
+- 轮次：第 3 轮（承接 PR #206 `review-6553835515` 裁决修复）
+- 方案与实现评估：零上游改动，全面收口 peer review 提出的 2 项 blocker 与 5 项非 blocker 改进；文档（`design.md`、`test-plan.md`、`desktop-integration-guide.md`）与实现已完全对齐。
+- blocker 处置：
+  1. **blocker-1（活跃分支绕过 `_mutating_session` 运行时审计兜底）**：`session_fork.py::_fork_active_session` 已改用 `async with manager._mutating_session(session):`，并新增测试断言活跃复制经过 `_mutating_session`；验证见 `verification.md` 2026-12-30 节（265 passed，ty 三平台全绿）。
+  2. **blocker-2（对接文档 §2.4 与 `_reuse_active_session` 矛盾）**：`desktop-integration-guide.md §2.4` 已补充说明复用已激活会话调用 `session/load` 时必须省略 `mcpServers` 与 `additionalDirectories`，否则改用 `_session/history` 或 UI 克隆。
+- 其余非 blocker 处置（F1–F4, F6）：
+  - F1 / F6：`session_fork.py` 复用 `manager._resolve_active_session` 与 `manager._resolve_session_meta`（精确规范 ID 或 12 字符短 ID，移除额外 `list_sessions(kind="workflow")` 扫描，仅先查 `load_session_meta` 保留 Workflow 明确报错）。
+  - F2 / F4：修订 `design.md` 预约栅栏与 workflow 校验表述（待责任人重签头部日期）并同步修订 `test-plan.md` §2 措辞，与单测替身形态一致。
+  - F3：检查 `record_fork(...)` 返回值，返回 `False` 时记录 `aixcoding.detail.acp` 日志。
+- 未修项：无新增未修项（沿用上轮单测轻量化说明，完整引擎联调由 CI 与桌面端联调覆盖）。
