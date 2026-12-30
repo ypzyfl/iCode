@@ -69,33 +69,7 @@ jobs:
       ref: ${{ steps.resolve.outputs.ref }}
       tag: ${{ steps.resolve.outputs.tag }}
       mode: ${{ steps.resolve.outputs.mode }}
-      ci_platform: ${{ steps.select-targets.outputs.ci_platform }}
     steps:
-      - id: select-targets
-        name: Validate selected target and derive CI platform
-        shell: bash
-        env:
-          TARGET_SELECTION: ${{ inputs.platform || 'all' }}
-        run: |
-          case "$TARGET_SELECTION" in
-            all)
-              ci_platform="all"
-              ;;
-            linux|linux-x86_64|linux-aarch64)
-              ci_platform="linux"
-              ;;
-            macos|macos-aarch64|macos-x86_64)
-              ci_platform="macos"
-              ;;
-            windows|windows-x86_64|windows-aarch64)
-              ci_platform="windows"
-              ;;
-            *)
-              echo "::error::Unsupported platform target: ${TARGET_SELECTION}"
-              exit 1
-              ;;
-          esac
-          echo "ci_platform=${ci_platform}" >> "$GITHUB_OUTPUT"
       - id: resolve
         env:
           RELEASE_MODE: ${{ inputs.release_mode || 'test' }}
@@ -121,11 +95,6 @@ jobs:
             BUILD_REF="$GITHUB_SHA"
             ;;
           test)
-            if [[ "$GITHUB_REPOSITORY" == openJiuwen-ai/iCode &&
-                  ( ( "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == v* ) || "$BUILD_REF" == v* ) ]]; then
-              RELEASE_MODE=upstream-tag
-              tag="${BUILD_REF:-$GITHUB_REF_NAME}"
-            fi
             BUILD_REF="${BUILD_REF:-$GITHUB_SHA}"
             ;;
           *) echo "::error::Unknown release mode."; exit 1 ;;
@@ -863,26 +832,23 @@ jobs:
           done
           cp artifacts/wheel/*.whl release/
           cp artifacts/telemetry-wheel/provenance.json release/telemetry-provenance.json
-          if [[ "$RELEASE_MODE" != upstream-tag ]]; then
-            for os in linux macos windows; do
-              extension=tar.gz
-              [[ "$os" != windows ]] || extension=zip
-              for arch in x86_64 aarch64; do
-                asset="release/aixcoding-cli-$os-$arch-${TAG}-offline.$extension"
-                if [[ ! -s "$asset" ]]; then
-                  echo "::error::Missing asset: $asset"
-                  exit 1
-                fi
-              done
+          for os in linux macos windows; do
+            extension=tar.gz
+            [[ "$os" != windows ]] || extension=zip
+            for arch in x86_64 aarch64; do
+              asset="release/aixcoding-cli-$os-$arch-${TAG}-offline.$extension"
+              if [[ ! -s "$asset" ]]; then
+                echo "::error::Missing asset: $asset"
+                exit 1
+              fi
             done
-            printf '# Build information\n\n- Version: %s\n- Commit: %s\n- Adapter release: %s\n- Run: %s/%s/actions/runs/%s (attempt %s)\n' \
-              "$TAG" "$BUILD_SHA" "$ADAPTER_RELEASE" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
-              > release/BUILD_INFO.md
-          fi
+          done
+          printf '# Build information\n\n- Version: %s\n- Commit: %s\n- Adapter release: %s\n- Run: %s/%s/actions/runs/%s (attempt %s)\n' \
+            "$TAG" "$BUILD_SHA" "$ADAPTER_RELEASE" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            > release/BUILD_INFO.md
           cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       - name: Recheck release destination
-        if: needs.resolve-source.outputs.mode != 'upstream-tag'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -936,14 +902,6 @@ jobs:
           echo "Created $TAG at $BUILD_SHA."
           gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes
-
-      - name: Publish upstream release from tag
-        if: needs.resolve-source.outputs.mode == 'upstream-tag'
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
-        with:
-          tag_name: ${{ needs.resolve-source.outputs.tag }}
-          generate_release_notes: true
-          files: release/*
 
   # ── Prove the release gate opens without publishing ─────────────────
   verify-release-gate:

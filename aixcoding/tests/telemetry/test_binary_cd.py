@@ -93,12 +93,7 @@ def test_resource_package_preserves_binary_and_build_facts(tmp_path, platform, c
     # Exercise the binary marker emitted by sha256sum on Windows, also on Unix CI.
     if checksum_mode == "binary":
         collector = collector.replace("sha256sum *", "sha256sum --binary *")
-    bash = "bash"
-    if os.name == "nt":
-        git = shutil.which("git")
-        assert git is not None, "Git for Windows is required by the workflow collector"
-        bash = str(Path(git).resolve().parents[1] / "bin/bash.exe")
-        assert Path(bash).is_file(), "Use Git Bash explicitly, avoiding the Windows WSL launcher"
+    bash = _bash_executable()
     collected = subprocess.run(
         [bash, "-e", "-c", collector],
         cwd=tmp_path,
@@ -141,11 +136,17 @@ _PLATFORM_CHOICE_OPTIONS = [
 def _bash_executable() -> str:
     if os.name != "nt":
         return "bash"
+    bash_on_path = shutil.which("bash")
+    if bash_on_path and "system32" not in bash_on_path.lower():
+        return bash_on_path
     git = shutil.which("git")
     assert git is not None, "Git for Windows is required by the workflow scripts"
-    bash = str(Path(git).resolve().parents[1] / "bin/bash.exe")
-    assert Path(bash).is_file(), "Use Git Bash explicitly, avoiding the Windows WSL launcher"
-    return bash
+    git_path = Path(git).resolve()
+    for parent in git_path.parents:
+        candidate = parent / "bin/bash.exe"
+        if candidate.is_file():
+            return str(candidate)
+    raise AssertionError(f"Use Git Bash explicitly, could not locate bin/bash.exe from {git_path}")
 
 
 def _parse_github_output(path: Path) -> dict[str, str]:
@@ -190,10 +191,9 @@ def test_skip_ci_downstream_jobs_declare_explicit_conditions():
 
 
 @pytest.mark.parametrize(
-    ("selection", "expected_ci_platform", "expected_targets"),
+    ("selection", "expected_targets"),
     [
         (
-            "all",
             "all",
             [
                 "x86_64-unknown-linux-musl",
@@ -206,44 +206,30 @@ def test_skip_ci_downstream_jobs_declare_explicit_conditions():
         ),
         (
             "linux",
-            "linux",
             ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"],
         ),
         (
-            "macos",
             "macos",
             ["aarch64-apple-darwin", "x86_64-apple-darwin"],
         ),
         (
             "windows",
-            "windows",
             ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"],
         ),
-        ("linux-x86_64", "linux", ["x86_64-unknown-linux-musl"]),
-        ("linux-aarch64", "linux", ["aarch64-unknown-linux-musl"]),
-        ("macos-aarch64", "macos", ["aarch64-apple-darwin"]),
-        ("macos-x86_64", "macos", ["x86_64-apple-darwin"]),
-        ("windows-x86_64", "windows", ["x86_64-pc-windows-msvc"]),
-        ("windows-aarch64", "windows", ["aarch64-pc-windows-msvc"]),
+        ("linux-x86_64", ["x86_64-unknown-linux-musl"]),
+        ("linux-aarch64", ["aarch64-unknown-linux-musl"]),
+        ("macos-aarch64", ["aarch64-apple-darwin"]),
+        ("macos-x86_64", ["x86_64-apple-darwin"]),
+        ("windows-x86_64", ["x86_64-pc-windows-msvc"]),
+        ("windows-aarch64", ["aarch64-pc-windows-msvc"]),
     ],
 )
-def test_platform_choice_derives_ci_platform_and_matrix(tmp_path, selection, expected_ci_platform, expected_targets):
+def test_platform_choice_derives_matrix(tmp_path, selection, expected_targets):
     data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    select_step = next(step for step in data["jobs"]["resolve-source"]["steps"] if step.get("id") == "select-targets")
+    assert "ci_platform" not in data["jobs"]["resolve-source"].get("outputs", {})
     filter_step = next(step for step in data["jobs"]["compute-matrix"]["steps"] if step.get("id") == "filter")
     env = {**os.environ, "TARGET_SELECTION": selection}
     bash = _bash_executable()
-
-    select_out = tmp_path / "select.out"
-    res_select = subprocess.run(
-        [bash, "-e", "-o", "pipefail", "-c", select_step["run"]],
-        env={**env, "GITHUB_OUTPUT": str(select_out)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res_select.returncode == 0, res_select.stderr + res_select.stdout
-    assert _parse_github_output(select_out)["ci_platform"] == expected_ci_platform
 
     if shutil.which("jq") is None:
         pytest.skip("jq is required to run compute-matrix filter script")
@@ -266,20 +252,18 @@ def test_platform_choice_derives_ci_platform_and_matrix(tmp_path, selection, exp
 
 def test_platform_choice_rejects_unknown_value(tmp_path):
     data = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    select_step = next(step for step in data["jobs"]["resolve-source"]["steps"] if step.get("id") == "select-targets")
     filter_step = next(step for step in data["jobs"]["compute-matrix"]["steps"] if step.get("id") == "filter")
     env = {**os.environ, "TARGET_SELECTION": "solaris-sparc", "GITHUB_OUTPUT": str(tmp_path / "out")}
     bash = _bash_executable()
-    for step in (select_step, filter_step):
-        result = subprocess.run(
-            [bash, "-e", "-o", "pipefail", "-c", step["run"]],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode != 0
-        assert "Unsupported platform target: solaris-sparc" in result.stdout
+    result = subprocess.run(
+        [bash, "-e", "-o", "pipefail", "-c", filter_step["run"]],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "Unsupported platform target: solaris-sparc" in result.stdout
 
 
 def test_collector_enforces_expected_package_count(tmp_path):
@@ -349,3 +333,14 @@ def test_workflow_stays_aligned_with_upstream_cd_and_ci_contracts():
         return step["run"]
 
     assert _win_arm_prep(telemetry_cd) == _win_arm_prep(upstream_cd)
+
+    # Release destination precheck/recheck must match cd.yml verbatim, and no upstream-only release action is included.
+    def _step_run(doc: dict, job: str, name: str) -> str:
+        return next(s["run"] for s in doc["jobs"][job]["steps"] if s.get("name") == name)
+
+    cd_check = _step_run(upstream_cd, "resolve-build", "Check release destination")
+    assert _step_run(telemetry_cd, "resolve-source", "Check release destination") == cd_check
+    assert _step_run(telemetry_cd, "release", "Recheck release destination") == cd_check
+    assert all(
+        "softprops/action-gh-release" not in step.get("uses", "") for step in telemetry_cd["jobs"]["release"]["steps"]
+    )

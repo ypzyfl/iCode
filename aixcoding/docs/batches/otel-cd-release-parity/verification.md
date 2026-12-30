@@ -43,3 +43,14 @@
 
 ### 未覆盖项（需远端 Actions 实测）
 - 真实 GitHub Actions 环境下的 `release_mode=create-release` / `update-release` 发布写权限与 `use_large_macos: true` 调度标签需在推送后通过实际 workflow 运行核验。
+
+## 2026-12-30 第 2 轮评审意见修复后复验（基准 `91596677`）
+
+修复 B1–B3（补全双 AI 评审记录、`design.md` 补列随分支带入的 3 个历史文件、移除未消费的 `ci_platform`/`select-targets` 并追加 MADR 记录）及 S2/S4/N1/N3 后复跑：
+
+- `ruff format --check` & `ruff check --no-fix`：`3 files already formatted`、`All checks passed!`
+- 定向 `pytest`（`aixcoding/tests/telemetry/`、`aixcoding/tests/tools/test_cd_release_versions.py`、`tests/architecture/test_workflow_action_pins.py`）：**`88 passed in 2.10s`**
+- `aixcoding/tools/gen_customizations.py --strict`：**`OK`**（230 registration rows / 326 markers / 0 warnings）
+- `aixcoding/tools/check_r2_diff.py --base 91596677`：**`OK`**（`upstream_changed=1`，仅已批准的 `tests/architecture/test_workflow_action_pins.py`）
+- `aixcoding/tools/check_r3_markers.py --base 91596677`：**`OK`**（`upstream_changed=1 marker_checked=1`）
+- `aixcoding/tools/check_docs.py --closure`：**`OK`**（52 ADR / 75 design / 74 self-review）

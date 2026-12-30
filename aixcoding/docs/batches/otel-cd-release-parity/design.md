@@ -12,7 +12,7 @@
 核心改动：
 1. **发布模式与发版任务**：新增 `release_mode`（`test` / `update-release` / `create-release`）、在 `resolve-source` 中复刻 `cd.yml` 的分支/平台校验与 `&check-release-destination` 目标预检、在 `build-binaries` 中优先使用解析后的正式 `RELEASE_TAG` 命名版本，新增 `release`（`permissions: contents: write`，复刻复检、旧资产备份、`--clobber` 更新、建 Tag 发布与 6 平台归档校验）及 `verify-release-gate`。
 2. **共享 CI 大规格 macOS 资源**：在埋点 CD 的 `jobs.ci.with` 传入 `use_large_macos: true`（与 `cd.yml` 对齐），普通 PR 与 `aixcoding-upstream-ci.yml` 保持默认 `macos-latest`。
-3. **产物完整性与默认值**：`collect-telemetry-assets` 与 `release` 均包含 `icode_tui-*.whl` 与 `BUILD_INFO.md`（追加 `Adapter release` 字段）；`adapter_release` 默认值更新为 `v1.0.0rc2`。
+3. **产物完整性与默认值**：`collect-telemetry-assets` 与 `release` 均包含 `icode_tui-*.whl` 与 `BUILD_INFO.md`（追加 `Adapter release` 字段）；`adapter_release` 默认值更新为 `v1.0.0rc2`（当前 `0.41.0` 处于 RC 验收期，对应已验证通过最新宿主指纹的伴随包版本，待真机验收完成后切换正式 `1.0.0`）；同步清理未消费的 `select-targets`/`ci_platform` 死输出及永不命中的 `upstream-tag` 分支。
 4. **安全权限白名单与策略更新**：在上游守卫 `tests/architecture/test_workflow_action_pins.py` 的 `_JOB_WRITE_GRANTS` 白名单中显式放行 `("aixcoding-otel-business-telemetry-cd.yml", "release", "contents")`；新增 [ADR-otel-cd-release-parity--release-and-ci-policy](../../standards/adr/otel-cd-release-parity--release-and-ci-policy.md) 取代 [ADR-cd-ci-macos-runners--resource-policy](../../standards/adr/cd-ci-macos-runners--resource-policy.md)。
 
 ## 方案对比与归属（R1、R12）
@@ -33,9 +33,13 @@
 
 ## 定制文件与改动清单
 
-- `.github/workflows/aixcoding-otel-business-telemetry-cd.yml`：补齐 `release_mode`、`resolve-source` 解析与目标预检、`ci.with.use_large_macos: true`、`collect-telemetry-assets` 补齐 `wheel` 与 `BUILD_INFO.md`、`release`、`verify-release-gate` 及 `adapter_release` 默认值 `v1.0.0rc2`。
-- `aixcoding/tests/telemetry/test_binary_cd.py`：补齐 `release_mode`、`release` / `verify-release-gate`、`BUILD_INFO.md`、`wheel` 与 `use_large_macos: true` 契约测试。
-- `aixcoding/tests/tools/test_cd_release_versions.py`：更新 `test_only_main_cd_requests_large_macos_for_shared_ci` 断言，使主 CD 与埋点 CD 均启用 `use_large_macos: true`，同时保持 `aixcoding-upstream-ci.yml` 与直接 PR 不传该参数。
+- `.github/workflows/aixcoding-otel-business-telemetry-cd.yml`：补齐 `release_mode`、`resolve-source` 解析与目标预检、`ci.with.use_large_macos: true`、`collect-telemetry-assets` 补齐 `wheel` 与 `BUILD_INFO.md`、`release`、`verify-release-gate` 及 `adapter_release` 默认值 `v1.0.0rc2`；移除死输出 `ci_platform` 与上游专属 `upstream-tag` 分支。
+- `aixcoding/tests/telemetry/test_binary_cd.py`：补齐 `release_mode`、`release` / `verify-release-gate`、`BUILD_INFO.md`、`wheel`、`use_large_macos: true`、目标预检/复检对齐断言，以及 Windows Git Bash 兼容修复。
+- `aixcoding/tests/tools/test_cd_release_versions.py`：更新并重命名 `test_cd_workflows_request_large_macos_for_shared_ci`，使主 CD 与埋点 CD 均启用 `use_large_macos: true`，同时保持 `aixcoding-upstream-ci.yml` 与直接 PR 不传该参数。
+- 随 `0.41.0` 埋点分支带入的既有定制能力（前期已在 `feat/otel-business-telemetry-binary-cd` 与 MADR 2026-12-22/29 登记，随本 PR 合入主线）：
+  - `aixcoding/tools/prepare_telemetry_release.py`（免填外部 SHA-256 的版本化伴随包校验与工具解包）
+  - `aixcoding/tests/telemetry/test_release_input.py`（伴随包清单与归档校验单测）
+  - `aixcoding/docs/madr/2026-11-23-otel-business-telemetry-binary-cd.md`（追加 2026-12-22、2026-12-29、2026-12-30 记录）
 - 新增 [ADR-otel-cd-release-parity--release-and-ci-policy](../../standards/adr/otel-cd-release-parity--release-and-ci-policy.md)，签认后将旧 [ADR-cd-ci-macos-runners--resource-policy](../../standards/adr/cd-ci-macos-runners--resource-policy.md) 头部状态标记为被取代（保留正文与原署名）。
 - `aixcoding/docs/batches/otel-cd-release-parity/` 下维护六份批次文档。
 

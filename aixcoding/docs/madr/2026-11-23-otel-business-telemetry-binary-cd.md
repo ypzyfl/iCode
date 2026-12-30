@@ -55,3 +55,8 @@
 - 在 `main_aixcoding_cli_0.41.0`（基于 `main_aixcoding_cli` `f1225aa0`，iCode `0.41.0`）上落位 `feat/otel-business-telemetry-binary-cd` 的最新定制能力（`adapter_release` 免填 SHA256、10 项 `platform` 下拉框、`skip_ci`、`expected_count`、`prepare_telemetry_release.py` 及单测），并同步 `cd.yml` 在 `0.41.0` 的两项升级：`setup-uv` 升至 `0.13.17`、`Prepare source builds (Windows on Arm)` 在 `uv.lock` 含预编译 `cryptography-*-cp311-abi3-win_arm64.whl` 时跳过 vcpkg/OpenSSL 源码编译。
 - 保持零上游文件改动：复用上游 `ci.yml` 时仅传入其声明的 `build_ref` 参数，并在 `test_binary_cd.py` 新增与 `cd.yml` / `ci.yml` 的契约对齐回归测试。
 
+
+## 2026-12-30 移除未消费的 ci_platform 输出并对齐主 CD 发布能力
+
+- 移除 `resolve-source` 中未被共享 `ci.yml` 消费的 `select-targets` 步骤与 `ci_platform` 输出（单平台构建仍调用全平台共享 CI，保持 `ci.yml` 零上游改动；10 项 `platform` 参数校验继续由 `compute-matrix` 执行并拦截非法值）。
+- 对齐主 `cd.yml` 的 `release_mode`（`test` / `update-release` / `create-release`）、`release` 与 `verify-release-gate`、以及共享 CI `use_large_macos: true` 策略（见 `aixcoding/docs/batches/otel-cd-release-parity/design.md` 与 `ADR-otel-cd-release-parity--release-and-ci-policy`），移除永不命中的 `upstream-tag` 分支。

@@ -186,7 +186,7 @@ def _workflow(name="cd.yml"):
     return yaml.load((REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
-def test_only_main_cd_requests_large_macos_for_shared_ci():
+def test_cd_workflows_request_large_macos_for_shared_ci():
     shared = _workflow("ci.yml")
     assert "pull_request" in shared["on"]
     option = shared["on"]["workflow_call"]["inputs"]["use_large_macos"]
